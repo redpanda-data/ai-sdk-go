@@ -54,11 +54,37 @@ stats="$(jq -n -r --arg ws "${GITHUB_WORKSPACE:-$PWD}" '
     ] | .[]
 ' "$execution")"
 
+# The cost split per model, from the result's token totals priced at the
+# base commit's catalogue rates (microcents per million tokens, so dollars =
+# tokens × rate / 1e14). Cache writes are at the 5-minute rate, plus the 1-hour
+# rate for any 1-hour writes. A model the catalogue doesn't price shows "?".
+split="$(jq -n -r --slurpfile snap <(git show HEAD:catalog/snapshot.json) '
+  def safe($re): if type == "string" and test($re) then . else "other" end;
+  def usd: "$" + (. * 100 | round / 100 | tostring);
+  def tok: if . >= 1e6 then (. / 1e4 | round / 100 | tostring) + "M" else (. / 1e3 | round | tostring) + "k" end;
+  ($snap[0].providers[] | select(.provider == "anthropic") | .offerings | map({key: .id, value: .pricing.default.base}) | from_entries) as $rates
+  | [inputs] | map(if type == "array" then .[] else . end)
+  | (map(select(.type == "result")) | last | .modelUsage // {}) | to_entries
+  | if length == 0 then "No per-model usage recorded." else
+      "| Model | Uncached input | Re-reading (cache reads) | Cache writes | Output | Total (CLI) |",
+      "|---|---|---|---|---|---|",
+      (.[] | (.key | sub("\\[.*$"; "") | safe("^[a-z0-9.-]{1,60}$")) as $m | .value as $u | $rates[$m] as $b
+        | ($u.cacheCreationEphemeral1hInputTokens // 0) as $w1
+        | ($u.cacheCreationEphemeral5mInputTokens // (($u.cacheCreationInputTokens // 0) - $w1)) as $w5
+        | def cost($n; $rate): if $b == null then "?" else ($n * $rate / 1e14 | usd) end;
+          "| \($m) | \(cost($u.inputTokens // 0; $b.input_microcents_per_million)) (\($u.inputTokens // 0 | tok)) | \(cost($u.cacheReadInputTokens // 0; $b.cached_input_microcents_per_million)) (\($u.cacheReadInputTokens // 0 | tok)) | \(if $b == null then "?" else (($w5 * $b.cache_creation_5m_microcents_per_million + $w1 * $b.cache_creation_1h_microcents_per_million) / 1e14 | usd) end) (\($w5 + $w1 | tok)) | \(cost($u.outputTokens // 0; $b.output_microcents_per_million)) (\($u.outputTokens // 0 | tok)) | \($u.costUSD // 0 | usd) |")
+    end
+' "$execution" 2>/dev/null || echo "No cost split: the usage couldn't be read.")"
+
 denied="$(grep '^@@DENIED@@' <<<"$stats" | sed 's/^@@DENIED@@//')"
 {
   echo "### Agent run"
   echo
   grep -v '^@@DENIED@@' <<<"$stats"
+  echo
+  echo "### Cost split"
+  echo
+  echo "$split"
   echo
   echo "### Report"
   echo

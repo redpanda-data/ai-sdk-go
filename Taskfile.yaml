@@ -187,6 +187,15 @@ tasks:
     cmds:
       - 'GOROOT={{.GO_ROOT}} GOTOOLCHAIN=local {{.GO_BIN}} run ./cmd/catalog-snapshot -check -out catalog/snapshot.json'
 
+  catalog:verify:
+    desc: Check an uncommitted catalogue change as the reconcile check job does, printing only failures
+    deps:
+      - install:go
+      - install:golangci-lint
+      - install:addlicense
+    cmds:
+      - 'GOROOT={{.GO_ROOT}} GOTOOLCHAIN=local PATH={{.GO_ROOT}}/bin:$PATH .github/reconcile-models/verify.sh'
+
   ci:
     desc: Run all CI checks (license, lint, test:unit, catalog:check, examples:build)
     cmds:

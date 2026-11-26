@@ -53,3 +53,6 @@ go.work.sum
 
 # Fireworks contract recording checkpoint; promote reviewed evidence manually
 /providers/fireworks/testdata/contracts/incomplete.json
+
+# Inputs the reconcile workflow prepares for its agent (prepare-inputs.sh, the gate's page text)
+/.reconcile/

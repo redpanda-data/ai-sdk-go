@@ -248,9 +248,19 @@ jobs:
         if: inputs.mode == 'replay'
         continue-on-error: true
         run: GOTOOLCHAIN=local .github/reconcile-models/replay.sh "$PROVIDER" "$RUNNER_TEMP/record/record.json" out
+      # The gate's visible text of each named page, fetched minutes ago, so the
+      # agent greps files instead of curling every page again. Without it (a
+      # failed gate) the agent curls, as before.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+        if: steps.replay.outcome != 'success'
+        continue-on-error: true
+        with:
+          name: reconcile-gate-${{ env.PROVIDER }}
+          path: .reconcile/gate
       - name: Prepare prompt and schema
         id: inputs
         run: |
+          .github/reconcile-models/prepare-inputs.sh "$PROVIDER"
           {
             echo "prompt<<EOF_PROMPT"
             sources=.github/reconcile-models/named-sources.json
@@ -264,6 +274,8 @@ jobs:
           } >>"$GITHUB_OUTPUT"
       # Read(//proc/**): any process's environment is readable under /proc,
       # including this step's model key. The shell already runs without it.
+      # --max-budget-usd stops a runaway run: 12 is 1.7x the costliest vendor
+      # run measured (6.98 USD), so normal runs and reruns never reach it.
       - name: Run reconcile-models
         id: claude
         if: steps.replay.outcome != 'success'
@@ -276,8 +288,9 @@ jobs:
           claude_args: >-
             --model claude-opus-5-5
             --max-turns 300
+            --max-budget-usd 12
             --append-system-prompt-file .github/reconcile-models/RULES.md
-            --allowedTools "Skill,Read,Grep,Glob,${{ steps.inputs.outputs.edits }},Edit(./catalog/facts_data.go),Bash(curl:*),Bash(grep:*),Bash(jq:*),Bash(task catalog:snapshot),Bash(task test:unit),Bash(task lint:new),Bash(git diff:*)"
+            --allowedTools "Skill,Read,Grep,Glob,${{ steps.inputs.outputs.edits }},Edit(./catalog/facts_data.go),Bash(curl:*),Bash(grep:*),Bash(jq:*),Bash(task catalog:snapshot),Bash(task catalog:verify),Bash(git diff:*)"
             --disallowedTools "WebFetch,WebSearch,Bash(git push:*),Bash(git commit:*),Bash(gh:*),AskUserQuestion,Task,Agent,Read(//proc/**)"
             --json-schema '${{ steps.inputs.outputs.schema }}'
       - name: Collect patch and report
