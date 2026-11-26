@@ -38,6 +38,11 @@ step "task catalog:check" '^$' task catalog:check
 # shellcheck disable=SC2086
 step "go test -short ($(wc -w <<<"$affected" | tr -d ' ') packages)" '^(ok |\?|=== |--- PASS|PASS$)|no test files' \
   go test -short -count=1 $affected
-# shellcheck disable=SC2086
-step "golangci-lint --new" '^$' .build/.bin/golangci-lint run --fix --new --timeout 10m $lint_pkgs ./catalog/...
+# With nothing uncommitted, --new would lint the last commit's changes instead.
+if [[ -n "$(git status --porcelain -- providers/ catalog/facts_data.go)" ]]; then
+  # shellcheck disable=SC2086
+  step "golangci-lint --new" '^$' .build/.bin/golangci-lint run --fix --new --timeout 10m $lint_pkgs ./catalog/...
+else
+  echo "ok: golangci-lint --new (nothing changed)"
+fi
 step "task license:check" '^$' task license:check

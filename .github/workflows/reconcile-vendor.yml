@@ -248,18 +248,23 @@ jobs:
         if: inputs.mode == 'replay'
         continue-on-error: true
         run: GOTOOLCHAIN=local .github/reconcile-models/replay.sh "$PROVIDER" "$RUNNER_TEMP/record/record.json" out
-      # The gate's visible text of each named page, fetched minutes ago, so the
-      # agent greps files instead of curling every page again. Without it (a
-      # failed gate) the agent curls, as before.
+      # The gate's visible text of each named page, fetched by this run's gate
+      # job, so the agent greps files instead of curling every page again.
+      # Without it (a failed gate) the agent curls, as before.
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
         if: steps.replay.outcome != 'success'
         continue-on-error: true
         with:
           name: reconcile-gate-${{ env.PROVIDER }}
-          path: .reconcile/gate
+          path: ${{ runner.temp }}/gate
       - name: Prepare prompt and schema
         id: inputs
         run: |
+          # Only this run's pages: the artifact also holds last week's baseline.
+          if [[ -d "$RUNNER_TEMP/gate/text" ]]; then
+            mkdir -p .reconcile/gate
+            cp -R "$RUNNER_TEMP/gate/text" "$RUNNER_TEMP/gate/fingerprints.json" .reconcile/gate/
+          fi
           .github/reconcile-models/prepare-inputs.sh "$PROVIDER"
           {
             echo "prompt<<EOF_PROMPT"

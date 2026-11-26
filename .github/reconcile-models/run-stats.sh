@@ -68,7 +68,8 @@ split="$(jq -n -r --slurpfile snap <(git show HEAD:catalog/snapshot.json) '
   | if length == 0 then "No per-model usage recorded." else
       "| Model | Uncached input | Re-reading (cache reads) | Cache writes | Output | Total (CLI) |",
       "|---|---|---|---|---|---|",
-      (.[] | (.key | sub("\\[.*$"; "") | safe("^[a-z0-9.-]{1,60}$")) as $m | .value as $u | $rates[$m] as $b
+      (.[] | (.key | sub("\\[.*$"; "") | safe("^[a-z0-9.-]{1,60}$")) as $m | .value as $u
+        | ($rates[$m] // $rates[$m | sub("-[0-9]{8}$"; "")]) as $b
         | ($u.cacheCreationEphemeral1hInputTokens // 0) as $w1
         | ($u.cacheCreationEphemeral5mInputTokens // (($u.cacheCreationInputTokens // 0) - $w1)) as $w5
         | def cost($n; $rate): if $b == null then "?" else ($n * $rate / 1e14 | usd) end;

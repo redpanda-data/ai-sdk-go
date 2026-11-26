@@ -5,8 +5,9 @@
 # their id (Bedrock's regional profiles) share one line.
 # Usage: jq -r --arg prefix anthropic/claude- -f catalog-view.jq catalog/snapshot.json
 
-# microcents per million tokens -> dollars per million tokens
-def usd: . / 100000000 | tostring;
+# microcents per million tokens -> dollars per million tokens; -1 is
+# pricing.RateFree, a rate that is intentionally zero.
+def usd: if . == -1 then "free" else "$" + (. / 100000000 | tostring) end;
 
 # Short names for the longest, most repeated keys; the header lists them.
 def short: {
@@ -26,16 +27,17 @@ def render:
       elif keys == ["base"] then .base | render
       else to_entries
         | map(if (.key | endswith("_microcents_per_million"))
-              then "\(.key | sub("_microcents_per_million$"; "") | short)=$\(.value | usd)"
+              then "\(.key | sub("_microcents_per_million$"; "") | short)=\(.value | usd)"
               else "\(.key | short)=\(.value | render)" end)
         | "{" + join(" ") + "}" end
   elif type == "array" then "[" + (map(render) | join(",")) + "]"
   else tostring end;
 
-def left_out: ["wire_apis", "token_counting", "display_name", "aliases", "attributes"];
+def left_out: ["wire_apis", "display_name", "aliases", "attributes"];
 
 "# Current catalogue values for \($prefix)* models, generated from catalog/snapshot.json.",
-"# Prices are $ per million tokens. Left out: \(left_out | join(", ")), location data",
+"# Prices are $ per million tokens (free: intentionally zero). Left out: \(left_out | join(", ")),",
+"# the facts' publisher and description, location data",
 "# (providers/vertex/locations.go, providers/bedrock/cross_region.go), and every field",
 "# that is false or empty: a capability not shown is false. Short names: in, out, read",
 "# (cached input), w5m and w1h (cache writes), max_in, max_out, params (supported_params),",

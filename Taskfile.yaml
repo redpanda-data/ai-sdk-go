@@ -189,6 +189,7 @@ tasks:
 
   catalog:verify:
     desc: Check an uncommitted catalogue change as the reconcile check job does, printing only failures
+    silent: true
     deps:
       - install:go
       - install:golangci-lint
