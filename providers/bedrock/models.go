@@ -1341,12 +1341,29 @@ var bedrockFamilies = []family{
 		WireAPIs:     converseWireAPIs,
 		Model:        catalog.ModelNova2Lite,
 		DisplayName:  "Amazon Nova 2 Lite",
-		Profiles:     []string{"global", "us", "eu", "jp"},
+		Profiles:     []string{"global", "us", "eu"},
 		Capabilities: nova2LiteCaps,
 		Modalities:   nova2LiteModalities,
 		Constraints:  nova2LiteConstraints,
 		GlobalRates:  &pricing.RateCard{Base: pricing.NewRates(0.30, 2.50, 0.075)},
 		Rates:        pricing.RateCard{Base: pricing.NewRates(0.33, 2.75, 0.0825)},
+	},
+	{
+		// Amazon Nova 2 Lite, JP profile. Its only source region is Tokyo
+		// (the card's Geo: JP table), which AWS prices above us-east-1, so
+		// it gets its own family and rates. Rates from
+		// https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrock/current/ap-northeast-1/index.json
+		// (APN1-Nova2.0Lite-input-tokens, -output-tokens,
+		// -cache-read-input-token-count; read 2026-11-30).
+		BareID:       ModelNova2Lite,
+		WireAPIs:     converseWireAPIs,
+		Model:        catalog.ModelNova2Lite,
+		DisplayName:  "Amazon Nova 2 Lite",
+		Profiles:     []string{"jp"},
+		Capabilities: nova2LiteCaps,
+		Modalities:   nova2LiteModalities,
+		Constraints:  nova2LiteConstraints,
+		Rates:        pricing.RateCard{Base: pricing.NewRates(0.396, 3.311, 0.099)},
 	},
 	{
 		// Mistral Large 3 — on-demand / in-region, BARE ID only (no

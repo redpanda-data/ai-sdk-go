@@ -7131,9 +7131,9 @@
           "pricing": {
             "default": {
               "base": {
-                "input_microcents_per_million": 33000000,
-                "output_microcents_per_million": 275000000,
-                "cached_input_microcents_per_million": 8250000
+                "input_microcents_per_million": 39600000,
+                "output_microcents_per_million": 331100000,
+                "cached_input_microcents_per_million": 9900000
               }
             }
           },
