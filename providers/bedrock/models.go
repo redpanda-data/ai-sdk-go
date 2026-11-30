@@ -195,6 +195,10 @@ const (
 
 	// ModelClaudeOpus45 is the bare Bedrock ID for Claude Opus 4.5
 	// (inference-profile-only — invoke via one of the prefixed variants).
+	//
+	// Deprecated: AWS moved Claude Opus 4.5 to Legacy on 2026-11-23; it
+	// reaches end of life on Bedrock on 2027-05-23. Use
+	// [ModelClaudeOpus55Global].
 	ModelClaudeOpus45       = "anthropic.claude-opus-4-5-20251101-v1:0"
 	ModelClaudeOpus45Global = "global." + ModelClaudeOpus45
 	ModelClaudeOpus45US     = "us." + ModelClaudeOpus45
@@ -1176,8 +1180,17 @@ var bedrockFamilies = []family{
 		Modalities:    claudeModalities,
 		Constraints:   claudeContext200kConstraints,
 		Reasoning:     claude45Thinking,
-		GlobalRates:   &pricing.RateCard{Base: pricing.NewRates(5.00, 25.00, 0.50).WithCacheCreation(6.25, 10.00, 0)},
-		Rates:         pricing.RateCard{Base: pricing.NewRates(5.50, 27.50, 0.55).WithCacheCreation(6.875, 11.00, 0)},
+		// Legacy date and EOL date from
+		// https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html
+		// (read 2026-11-30). AWS names no replacement; claude-opus-5-5 is
+		// Anthropic's pick on its model-deprecations page.
+		Life: catalog.Lifecycle{
+			Deprecated: catalog.MustDate("2026-11-23"),
+			Retires:    catalog.MustDate("2027-05-23"),
+			ReplacedBy: ModelClaudeOpus55Global,
+		},
+		GlobalRates: &pricing.RateCard{Base: pricing.NewRates(5.00, 25.00, 0.50).WithCacheCreation(6.25, 10.00, 0)},
+		Rates:       pricing.RateCard{Base: pricing.NewRates(5.50, 27.50, 0.55).WithCacheCreation(6.875, 11.00, 0)},
 	},
 	{
 		// Claude Sonnet 5.5 — inference-profile-only on bedrock-runtime. AWS

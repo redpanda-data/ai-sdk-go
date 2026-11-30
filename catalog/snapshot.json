@@ -1275,11 +1275,14 @@
           },
           "lifecycle": {
             "stage": "ga",
-            "available": "2025-11-24"
+            "available": "2025-11-24",
+            "deprecated": "2026-11-23",
+            "retires": "2027-01-22",
+            "replaced_by": "claude-opus-5-5"
           },
           "derived": {
             "price_tier": "high",
-            "replacement": "anthropic/claude-opus-4-6"
+            "replacement": "anthropic/claude-opus-5-5"
           }
         },
         {
@@ -3625,7 +3628,10 @@
             }
           },
           "lifecycle": {
-            "stage": "ga"
+            "stage": "ga",
+            "deprecated": "2026-11-23",
+            "retires": "2027-05-23",
+            "replaced_by": "global.anthropic.claude-opus-5-5"
           },
           "attributes": [
             {
@@ -3635,7 +3641,7 @@
           ],
           "derived": {
             "price_tier": "high",
-            "replacement": "anthropic/claude-opus-4-6"
+            "replacement": "anthropic/claude-opus-5-5"
           }
         },
         {
@@ -5069,7 +5075,10 @@
             }
           },
           "lifecycle": {
-            "stage": "ga"
+            "stage": "ga",
+            "deprecated": "2026-11-23",
+            "retires": "2027-05-23",
+            "replaced_by": "global.anthropic.claude-opus-5-5"
           },
           "attributes": [
             {
@@ -5079,7 +5088,7 @@
           ],
           "derived": {
             "price_tier": "high",
-            "replacement": "anthropic/claude-opus-4-6"
+            "replacement": "anthropic/claude-opus-5-5"
           }
         },
         {
@@ -9271,7 +9280,10 @@
             }
           },
           "lifecycle": {
-            "stage": "ga"
+            "stage": "ga",
+            "deprecated": "2026-11-23",
+            "retires": "2027-05-23",
+            "replaced_by": "global.anthropic.claude-opus-5-5"
           },
           "attributes": [
             {
@@ -9281,7 +9293,7 @@
           ],
           "derived": {
             "price_tier": "high",
-            "replacement": "anthropic/claude-opus-4-6"
+            "replacement": "anthropic/claude-opus-5-5"
           }
         },
         {
@@ -14214,11 +14226,14 @@
           },
           "lifecycle": {
             "stage": "ga",
-            "available": "2025-11-24"
+            "available": "2025-11-24",
+            "deprecated": "2026-11-23",
+            "retires": "2027-01-22",
+            "replaced_by": "claude-opus-5-5"
           },
           "derived": {
             "price_tier": "high",
-            "replacement": "anthropic/claude-opus-4-6"
+            "replacement": "anthropic/claude-opus-5-5"
           }
         },
         {

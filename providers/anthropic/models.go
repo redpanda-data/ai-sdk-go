@@ -45,7 +45,12 @@ const (
 	ModelClaudeOpus48   = "claude-opus-4-8"
 	ModelClaudeOpus47   = "claude-opus-4-7"
 	ModelClaudeOpus46   = "claude-opus-4-6"
-	ModelClaudeOpus45   = "claude-opus-4-5"
+
+	// ModelClaudeOpus45 is Claude Opus 4.5.
+	//
+	// Deprecated: Anthropic deprecated Claude Opus 4.5 on 2026-11-23; it
+	// retires 2027-01-22. Use [ModelClaudeOpus55].
+	ModelClaudeOpus45 = "claude-opus-4-5"
 
 	// ModelClaudeOpus41 is Claude Opus 4.1.
 	//
@@ -695,8 +700,17 @@ func entries() []catalog.Entry {
 				Efforts: []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh},
 				Budget:  true,
 			},
+			// The model-deprecations page deprecates claude-opus-4-5-20251101,
+			// the snapshot this alias resolves to, on November 23, 2026 and
+			// retires it on an exact date, January 22, 2027, with
+			// claude-opus-5-5 as the recommended replacement
+			// (https://platform.claude.com/docs/en/about-claude/model-deprecations,
+			// read 2026-11-30).
 			Life: catalog.Lifecycle{
-				Available: catalog.MustDate("2025-11-24"),
+				Available:  catalog.MustDate("2025-11-24"),
+				Deprecated: catalog.MustDate("2026-11-23"),
+				Retires:    catalog.MustDate("2027-01-22"),
+				ReplacedBy: ModelClaudeOpus55,
 			},
 			Pricing: pricing.FlatInfoFromRates(
 				pricing.NewRates(5.00, 25.00, 0.50).
