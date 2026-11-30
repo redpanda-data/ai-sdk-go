@@ -64,8 +64,10 @@ const (
 	ModelClaudeOpus48      = "claude-opus-4-8"
 	ModelClaudeOpus47      = "claude-opus-4-7"
 	ModelClaudeOpus46      = "claude-opus-4-6"
-	ModelClaudeOpus45      = "claude-opus-4-5@20251101"
-	ModelClaudeSonnet55    = "claude-sonnet-5-5"
+	// Deprecated: Google retires Claude Opus 4.5 on 2027-01-22. Use
+	// [ModelClaudeOpus55].
+	ModelClaudeOpus45   = "claude-opus-4-5@20251101"
+	ModelClaudeSonnet55 = "claude-sonnet-5-5"
 	ModelClaudeSonnet5     = "claude-sonnet-5"
 	ModelClaudeSonnet46    = "claude-sonnet-4-6"
 	// Deprecated: Google retires Claude Sonnet 4.5 on 2026-11-30. Use
@@ -791,11 +793,20 @@ func entries() []catalog.Entry {
 				Efforts: []llm.ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh},
 				Budget:  true,
 			},
-			// Claude Opus 4.5 GA on the model page (docs.cloud.google.com/
-			// gemini-enterprise-agent-platform/models/partner-models/claude/
-			// opus-4-5, read 2026-09-28); retirement floor "not sooner than:
-			// November 24, 2026".
-			Life:    catalog.Lifecycle{Available: catalog.MustDate("2025-11-24")},
+			// Google's partner-model deprecations page says it is "deprecated
+			// as of November 23, 2026" and will "be shut down on January 22,
+			// 2027", both exact dates
+			// (https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/deprecations/partner-models,
+			// read 2026-11-30); the model page gives launch stage deprecated
+			// and the same retirement date. ReplacedBy is Anthropic's pick on
+			// https://platform.claude.com/docs/en/about-claude/model-deprecations
+			// (read 2026-11-30).
+			Life: catalog.Lifecycle{
+				Available:  catalog.MustDate("2025-11-24"),
+				Deprecated: catalog.MustDate("2026-11-23"),
+				Retires:    catalog.MustDate("2027-01-22"),
+				ReplacedBy: ModelClaudeOpus55,
+			},
 			Pricing: claudeOpusPricing("us-east5", "europe-west1", "asia-southeast1"),
 		},
 		{

@@ -571,8 +571,11 @@ var defaultRegistry = Registry{
 		// (https://ai.google.dev/gemini-api/docs/whats-new-gemini-4-neon, read
 		// 2026-11-23). gemini-4-neon became generally available on 2026-11-18
 		// per https://ai.google.dev/gemini-api/docs/changelog (read 2026-11-23),
-		// its first mention. No knowledge cutoff on the Gemini API's pages.
+		// its first mention. Knowledge cutoff date "March 2026" per
+		// https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/4-neon
+		// (read 2026-11-30); the Gemini API's pages give none.
 		Released:    MustDate("2026-11-18"),
+		Knowledge:   MustDate("2026-03-31"),
 		Description: "Gemini 4 Neon brings frontier-level intelligence with fast end-to-end task completion across complex software engineering, knowledge work, and science workflows, featuring a unified 1M-token context window and long decode up to 1M tokens.",
 	},
 	ModelGemini4Hydrogen: {
@@ -586,8 +589,11 @@ var defaultRegistry = Registry{
 		// https://ai.google.dev/gemini-api/docs/models, read 2026-11-16).
 		// gemini-4-hydrogen became generally available on 2026-11-12 per
 		// https://ai.google.dev/gemini-api/docs/changelog (read 2026-11-16), its
-		// first mention. No knowledge cutoff on the Gemini API's pages.
+		// first mention. Knowledge cutoff date "March 2026" per
+		// https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/4-hydrogen
+		// (read 2026-11-30); the Gemini API's pages give none.
 		Released:    MustDate("2026-11-12"),
+		Knowledge:   MustDate("2026-03-31"),
 		Description: "Gemini 4 Hydrogen brings cutting-edge intelligence to everyone, with speed and efficiency for everyday coding and agentic workflows, featuring a unified 1M-token context window and long decode up to 1M tokens.",
 	},
 	ModelGemini4Carbon: {
@@ -601,8 +607,11 @@ var defaultRegistry = Registry{
 		// https://ai.google.dev/gemini-api/docs/deprecations, read 2026-11-12).
 		// gemini-4-carbon became generally available on 2026-11-10 per
 		// https://ai.google.dev/gemini-api/docs/changelog (read 2026-11-12), its
-		// first mention. No knowledge cutoff on the Gemini API's pages.
+		// first mention. Knowledge cutoff date "March 2026" per
+		// https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/4-carbon
+		// (read 2026-11-30); the Gemini API's pages give none.
 		Released:    MustDate("2026-11-10"),
+		Knowledge:   MustDate("2026-03-31"),
 		Description: "Gemini 4 Carbon is Google's strongest reasoning model, built for sustained agentic workflows across complex software engineering, multimodal knowledge work, scientific reasoning, and cybersecurity defense.",
 	},
 	ModelGemini4Argon: {

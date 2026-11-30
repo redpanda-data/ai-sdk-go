@@ -195,6 +195,10 @@ const (
 
 	// ModelClaudeOpus45 is the bare Bedrock ID for Claude Opus 4.5
 	// (inference-profile-only — invoke via one of the prefixed variants).
+	//
+	// Deprecated: AWS moved Claude Opus 4.5 to Legacy on 2026-11-23; it
+	// reaches end of life on Bedrock on 2027-05-23. Use
+	// [ModelClaudeOpus55Global].
 	ModelClaudeOpus45       = "anthropic.claude-opus-4-5-20251101-v1:0"
 	ModelClaudeOpus45Global = "global." + ModelClaudeOpus45
 	ModelClaudeOpus45US     = "us." + ModelClaudeOpus45
@@ -1176,8 +1180,17 @@ var bedrockFamilies = []family{
 		Modalities:    claudeModalities,
 		Constraints:   claudeContext200kConstraints,
 		Reasoning:     claude45Thinking,
-		GlobalRates:   &pricing.RateCard{Base: pricing.NewRates(5.00, 25.00, 0.50).WithCacheCreation(6.25, 10.00, 0)},
-		Rates:         pricing.RateCard{Base: pricing.NewRates(5.50, 27.50, 0.55).WithCacheCreation(6.875, 11.00, 0)},
+		// Legacy date and EOL date from
+		// https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html
+		// (read 2026-11-30). AWS names no replacement; claude-opus-5-5 is
+		// Anthropic's pick on its model-deprecations page.
+		Life: catalog.Lifecycle{
+			Deprecated: catalog.MustDate("2026-11-23"),
+			Retires:    catalog.MustDate("2027-05-23"),
+			ReplacedBy: ModelClaudeOpus55Global,
+		},
+		GlobalRates: &pricing.RateCard{Base: pricing.NewRates(5.00, 25.00, 0.50).WithCacheCreation(6.25, 10.00, 0)},
+		Rates:       pricing.RateCard{Base: pricing.NewRates(5.50, 27.50, 0.55).WithCacheCreation(6.875, 11.00, 0)},
 	},
 	{
 		// Claude Sonnet 5.5 — inference-profile-only on bedrock-runtime. AWS
@@ -1328,12 +1341,29 @@ var bedrockFamilies = []family{
 		WireAPIs:     converseWireAPIs,
 		Model:        catalog.ModelNova2Lite,
 		DisplayName:  "Amazon Nova 2 Lite",
-		Profiles:     []string{"global", "us", "eu", "jp"},
+		Profiles:     []string{"global", "us", "eu"},
 		Capabilities: nova2LiteCaps,
 		Modalities:   nova2LiteModalities,
 		Constraints:  nova2LiteConstraints,
 		GlobalRates:  &pricing.RateCard{Base: pricing.NewRates(0.30, 2.50, 0.075)},
 		Rates:        pricing.RateCard{Base: pricing.NewRates(0.33, 2.75, 0.0825)},
+	},
+	{
+		// Amazon Nova 2 Lite, JP profile. Its only source region is Tokyo
+		// (the card's Geo: JP table), which AWS prices above us-east-1, so
+		// it gets its own family and rates. Rates from
+		// https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrock/current/ap-northeast-1/index.json
+		// (APN1-Nova2.0Lite-input-tokens, -output-tokens,
+		// -cache-read-input-token-count; read 2026-11-30).
+		BareID:       ModelNova2Lite,
+		WireAPIs:     converseWireAPIs,
+		Model:        catalog.ModelNova2Lite,
+		DisplayName:  "Amazon Nova 2 Lite",
+		Profiles:     []string{"jp"},
+		Capabilities: nova2LiteCaps,
+		Modalities:   nova2LiteModalities,
+		Constraints:  nova2LiteConstraints,
+		Rates:        pricing.RateCard{Base: pricing.NewRates(0.396, 3.311, 0.099)},
 	},
 	{
 		// Mistral Large 3 — on-demand / in-region, BARE ID only (no
