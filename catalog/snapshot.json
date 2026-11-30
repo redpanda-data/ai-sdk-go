@@ -16586,7 +16586,7 @@
             "streaming": true,
             "structured_output": true,
             "system_prompts": true,
-            "tool_search": false,
+            "tool_search": true,
             "tools": true,
             "vision": true
           },
@@ -16675,7 +16675,7 @@
             "streaming": true,
             "structured_output": true,
             "system_prompts": true,
-            "tool_search": false,
+            "tool_search": true,
             "tools": true,
             "vision": true
           },
@@ -16760,7 +16760,7 @@
             "streaming": true,
             "structured_output": true,
             "system_prompts": true,
-            "tool_search": false,
+            "tool_search": true,
             "tools": true,
             "vision": true
           },

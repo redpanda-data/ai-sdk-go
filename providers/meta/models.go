@@ -59,7 +59,10 @@ func entries() []catalog.Entry {
 		},
 		// https://dev.meta.ai/docs/models
 		Capabilities: llm.ModelCapabilities{
-			Streaming: true, Tools: true, JSONMode: true, StructuredOutput: true,
+			// Hosted tool search on the Responses API per
+			// https://dev.meta.ai/docs/tool-calling (read 2026-11-30).
+			ToolSearchProtocol: llm.ToolSearchProtocolOpenAI,
+			Streaming:          true, Tools: true, JSONMode: true, StructuredOutput: true,
 			Vision: true, Audio: true, MultiTurn: true, SystemPrompts: true, Reasoning: true,
 		},
 		Modalities: catalog.Modalities{
@@ -94,7 +97,10 @@ func entries() []catalog.Entry {
 		// https://dev.meta.ai/docs/models (read 2026-11-05): text, image, video,
 		// audio and PDF in, text out; tool calling and structured output.
 		Capabilities: llm.ModelCapabilities{
-			Streaming: true, Tools: true, JSONMode: true, StructuredOutput: true,
+			// Hosted tool search on the Responses API per
+			// https://dev.meta.ai/docs/tool-calling (read 2026-11-30).
+			ToolSearchProtocol: llm.ToolSearchProtocolOpenAI,
+			Streaming:          true, Tools: true, JSONMode: true, StructuredOutput: true,
 			Vision: true, Audio: true, MultiTurn: true, SystemPrompts: true, Reasoning: true,
 		},
 		Modalities: catalog.Modalities{
@@ -133,7 +139,10 @@ func entries() []catalog.Entry {
 		// video, audio and PDF in, text out; tool calling and structured output.
 		// It "accepts the same request body as Muse Spark".
 		Capabilities: llm.ModelCapabilities{
-			Streaming: true, Tools: true, JSONMode: true, StructuredOutput: true,
+			// Hosted tool search on the Responses API per
+			// https://dev.meta.ai/docs/tool-calling (read 2026-11-30).
+			ToolSearchProtocol: llm.ToolSearchProtocolOpenAI,
+			Streaming:          true, Tools: true, JSONMode: true, StructuredOutput: true,
 			Vision: true, Audio: true, MultiTurn: true, SystemPrompts: true, Reasoning: true,
 		},
 		Modalities: catalog.Modalities{
