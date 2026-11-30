@@ -261,21 +261,24 @@
       "publisher": "google",
       "description": "Gemini 4 Carbon is Google's strongest reasoning model, built for sustained agentic workflows across complex software engineering, multimodal knowledge work, scientific reasoning, and cybersecurity defense.",
       "series": "gemini-carbon",
-      "released": "2026-11-10"
+      "released": "2026-11-10",
+      "knowledge": "2026-03-31"
     },
     "google/gemini-4-hydrogen": {
       "display_name": "Gemini 4 Hydrogen",
       "publisher": "google",
       "description": "Gemini 4 Hydrogen brings cutting-edge intelligence to everyone, with speed and efficiency for everyday coding and agentic workflows, featuring a unified 1M-token context window and long decode up to 1M tokens.",
       "series": "gemini-flash",
-      "released": "2026-11-12"
+      "released": "2026-11-12",
+      "knowledge": "2026-03-31"
     },
     "google/gemini-4-neon": {
       "display_name": "Gemini 4 Neon",
       "publisher": "google",
       "description": "Gemini 4 Neon brings frontier-level intelligence with fast end-to-end task completion across complex software engineering, knowledge work, and science workflows, featuring a unified 1M-token context window and long decode up to 1M tokens.",
       "series": "gemini-neon",
-      "released": "2026-11-18"
+      "released": "2026-11-18",
+      "knowledge": "2026-03-31"
     },
     "google/gemma-4-26b-a4b": {
       "display_name": "Gemma 4 26B A4B",
