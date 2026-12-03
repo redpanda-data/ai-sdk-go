@@ -161,6 +161,9 @@ func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]openai.ChatCompl
 				if rm.config.SupportsReasoning && p.ID == "" && p.Signature == "" && len(p.Metadata) == 0 {
 					reasoning.WriteString(p.Text)
 				}
+			case *llm.ImagePart:
+				return nil, errors.New("image parts are not supported by the OpenAI-compatible provider")
+
 			default:
 				return nil, fmt.Errorf("unknown part type: %T", part)
 			}

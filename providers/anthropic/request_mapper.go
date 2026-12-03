@@ -15,6 +15,7 @@
 package anthropic
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -360,6 +361,14 @@ func (rm *RequestMapper) mapUserMessage(msg llm.Message) (anthropic.BetaMessageP
 				},
 			})
 
+		case *llm.ImagePart:
+			image, err := mapImageBlock(p)
+			if err != nil {
+				return apiMsg, err
+			}
+
+			apiMsg.Content = append(apiMsg.Content, anthropic.BetaContentBlockParamUnion{OfImage: image})
+
 		case *llm.ToolResponsePart:
 			block, err := rm.mapToolResultBlock(p)
 			if err != nil {
@@ -493,6 +502,27 @@ func (rm *RequestMapper) mapToolResultBlock(part *llm.ToolResponsePart) (anthrop
 		}},
 	}
 
+	if err := part.Validate(); err != nil {
+		return anthropic.BetaContentBlockParamUnion{}, fmt.Errorf("%w: %w", llm.ErrRequestMapping, err)
+	}
+
+	for _, c := range part.Content {
+		switch v := c.(type) {
+		case *llm.TextPart:
+			content = append(content, anthropic.BetaToolResultBlockParamContentUnion{
+				OfText: &anthropic.BetaTextBlockParam{Type: constant.Text(""), Text: v.Text},
+			})
+
+		case *llm.ImagePart:
+			image, err := mapImageBlock(v)
+			if err != nil {
+				return anthropic.BetaContentBlockParamUnion{}, err
+			}
+
+			content = append(content, anthropic.BetaToolResultBlockParamContentUnion{OfImage: image})
+		}
+	}
+
 	return anthropic.BetaContentBlockParamUnion{
 		OfToolResult: &anthropic.BetaToolResultBlockParam{
 			Type:      constant.ToolResult(""),
@@ -501,6 +531,32 @@ func (rm *RequestMapper) mapToolResultBlock(part *llm.ToolResponsePart) (anthrop
 			IsError:   param.NewOpt(part.IsError),
 		},
 	}, nil
+}
+
+// mapImageBlock converts an image part to an image block with a base64 or URL source.
+func mapImageBlock(p *llm.ImagePart) (*anthropic.BetaImageBlockParam, error) {
+	if err := p.Validate(); err != nil {
+		return nil, fmt.Errorf("%w: %w", llm.ErrRequestMapping, err)
+	}
+
+	block := &anthropic.BetaImageBlockParam{Type: constant.Image("")}
+
+	if p.URL != "" {
+		block.Source = anthropic.BetaImageBlockParamSourceUnion{
+			OfURL: &anthropic.BetaURLImageSourceParam{URL: p.URL},
+		}
+
+		return block, nil
+	}
+
+	block.Source = anthropic.BetaImageBlockParamSourceUnion{
+		OfBase64: &anthropic.BetaBase64ImageSourceParam{
+			Data:      base64.StdEncoding.EncodeToString(p.Data),
+			MediaType: anthropic.BetaBase64ImageSourceMediaType(p.MediaType),
+		},
+	}
+
+	return block, nil
 }
 
 // applyResponseFormat sets Anthropic's output_config.format from a

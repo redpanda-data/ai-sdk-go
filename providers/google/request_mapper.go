@@ -260,6 +260,9 @@ func (rm *RequestMapper) mapParts(parts []llm.Part) ([]*genai.Part, error) {
 			_ = p
 			continue
 
+		case *llm.ImagePart:
+			return nil, errors.New("image parts are not supported by the Google provider")
+
 		default:
 			return nil, fmt.Errorf("unsupported part type: %T", part)
 		}

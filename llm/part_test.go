@@ -37,6 +37,7 @@ func TestMarshalPart_TypedNil(t *testing.T) {
 		{"text", (*llm.TextPart)(nil)},
 		{"tool_request", (*llm.ToolRequestPart)(nil)},
 		{"tool_response", (*llm.ToolResponsePart)(nil)},
+		{"image", (*llm.ImagePart)(nil)},
 		{"reasoning", (*llm.ReasoningPart)(nil)},
 		{"plain nil", nil},
 	}

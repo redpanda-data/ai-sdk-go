@@ -53,7 +53,8 @@ func (a *LLMAgent) effectiveResultCap(countedRequest, numCalls int) int {
 // capToolResult replaces a result over the cap with a truncation marker.
 // The part's identity and error flag survive; zero cap means uncapped.
 func capToolResult(part *llm.ToolResponsePart, capTokens int) *llm.ToolResponsePart {
-	if capTokens <= 0 || tokens.Part(part) <= capTokens {
+	resultOnly := &llm.ToolResponsePart{Name: part.Name, Result: part.Result}
+	if capTokens <= 0 || tokens.Part(resultOnly) <= capTokens {
 		return part
 	}
 
@@ -62,8 +63,9 @@ func capToolResult(part *llm.ToolResponsePart, capTokens int) *llm.ToolResponseP
 		Name:    part.Name,
 		Result:  marshalMarker(part, markerTruncated),
 		IsError: part.IsError,
+		Content: part.Content,
 	}
-	if tokens.Part(replacement) <= capTokens {
+	if tokens.Part(&llm.ToolResponsePart{Name: replacement.Name, Result: replacement.Result}) <= capTokens {
 		return replacement
 	}
 

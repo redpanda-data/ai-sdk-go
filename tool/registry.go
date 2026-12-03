@@ -281,7 +281,7 @@ func (r *registry) Execute(ctx context.Context, req *llm.ToolRequestPart) (*llm.
 	}
 
 	// Execute the tool
-	result, err := registered.tool.Execute(executeCtx, req.Arguments)
+	result, content, err := executeTool(executeCtx, registered.tool, req.Arguments)
 
 	var resultErr *ResultError
 	if errors.As(err, &resultErr) {
@@ -290,7 +290,7 @@ func (r *registry) Execute(ctx context.Context, req *llm.ToolRequestPart) (*llm.
 			return errorToolResponse(req, fmt.Sprintf("failed to process response: %v", sizeErr)), nil
 		}
 
-		return &llm.ToolResponsePart{ID: req.ID, Name: req.Name, Result: processedResult, IsError: true}, nil
+		return &llm.ToolResponsePart{ID: req.ID, Name: req.Name, Result: processedResult, IsError: true, Content: content}, nil
 	}
 
 	// Handle execution errors
@@ -312,10 +312,21 @@ func (r *registry) Execute(ctx context.Context, req *llm.ToolRequestPart) (*llm.
 
 	// Success
 	return &llm.ToolResponsePart{
-		ID:     req.ID,
-		Name:   req.Name,
-		Result: processedResult,
+		ID:      req.ID,
+		Name:    req.Name,
+		Result:  processedResult,
+		Content: content,
 	}, nil
+}
+
+func executeTool(ctx context.Context, t Tool, args json.RawMessage) (json.RawMessage, []llm.Part, error) {
+	if ct, ok := t.(ContentTool); ok {
+		return ct.ExecuteContent(ctx, args)
+	}
+
+	result, err := t.Execute(ctx, args)
+
+	return result, nil, err
 }
 
 // errorToolResponse builds a ToolResponsePart carrying an error payload.

@@ -17,6 +17,7 @@ package llm
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -79,6 +80,25 @@ type ToolResponsePart struct {
 	// IsError indicates the tool reported a failure.
 	// When true, Result typically contains an error payload.
 	IsError bool `json:"is_error,omitempty"`
+
+	// Content carries additional content the model reads after Result, such
+	// as screenshots. Only *TextPart and *ImagePart are allowed.
+	Content []Part `json:"content,omitempty"`
+}
+
+// ImagePart contains an image, either inline bytes or a URL. Exactly one of
+// Data and URL must be set. Images are accepted in RoleUser messages and in
+// ToolResponsePart.Content.
+type ImagePart struct {
+	// MediaType is the MIME type of the image, such as "image/png".
+	// Required with Data; optional with URL.
+	MediaType string `json:"media_type,omitempty"`
+
+	// Data holds the raw image bytes. It is base64-encoded in JSON.
+	Data []byte `json:"data,omitempty"`
+
+	// URL references an image the provider fetches itself.
+	URL string `json:"url,omitempty"`
 }
 
 // ToolSearchPart preserves one provider-hosted discovery call or result in
@@ -125,12 +145,132 @@ func NewToolResponsePart(id, name string, result json.RawMessage, isError bool) 
 	return &ToolResponsePart{ID: id, Name: name, Result: result, IsError: isError}
 }
 
+// NewImagePart creates an ImagePart from raw image bytes and their MIME type.
+func NewImagePart(mediaType string, data []byte) *ImagePart {
+	return &ImagePart{MediaType: mediaType, Data: data}
+}
+
+// Validate reports whether exactly one of Data and URL is set and, for Data,
+// that MediaType is present.
+func (p *ImagePart) Validate() error {
+	if p == nil {
+		return errors.New("llm: nil ImagePart")
+	}
+
+	hasData, hasURL := len(p.Data) > 0, p.URL != ""
+
+	switch {
+	case hasData == hasURL:
+		return errors.New("llm: ImagePart requires exactly one of Data and URL")
+	case hasData && p.MediaType == "":
+		return errors.New("llm: ImagePart with Data requires MediaType")
+	}
+
+	return nil
+}
+
+// Validate reports whether Content holds only valid *TextPart and *ImagePart
+// values.
+func (p *ToolResponsePart) Validate() error {
+	if p == nil {
+		return errors.New("llm: nil ToolResponsePart")
+	}
+
+	for i, c := range p.Content {
+		switch v := c.(type) {
+		case *TextPart:
+			if v == nil {
+				return fmt.Errorf("llm: tool response content[%d]: nil TextPart", i)
+			}
+		case *ImagePart:
+			if err := v.Validate(); err != nil {
+				return fmt.Errorf("llm: tool response content[%d]: %w", i, err)
+			}
+		default:
+			return fmt.Errorf("llm: tool response content[%d]: unsupported part type %T", i, c)
+		}
+	}
+
+	return nil
+}
+
+// toolResponseWire is the JSON shape of a ToolResponsePart; Content uses the
+// discriminated Part envelope. Type is set only inside MarshalPart.
+type toolResponseWire struct {
+	Type    string            `json:"type,omitempty"`
+	ID      string            `json:"id"`
+	Name    string            `json:"name"`
+	Result  json.RawMessage   `json:"result,omitempty"`
+	IsError bool              `json:"is_error,omitempty"`
+	Content []json.RawMessage `json:"content,omitempty"`
+}
+
+// MarshalJSON encodes the part with Content in the discriminated Part envelope.
+func (p ToolResponsePart) MarshalJSON() ([]byte, error) {
+	w, err := p.wire("")
+	if err != nil {
+		return nil, err
+	}
+
+	return json.Marshal(w)
+}
+
+// UnmarshalJSON decodes a part encoded by MarshalJSON.
+func (p *ToolResponsePart) UnmarshalJSON(data []byte) error {
+	var w toolResponseWire
+
+	err := json.Unmarshal(data, &w)
+	if err != nil {
+		return err
+	}
+
+	out := ToolResponsePart{ID: w.ID, Name: w.Name, Result: w.Result, IsError: w.IsError}
+
+	for _, raw := range w.Content {
+		c, err := UnmarshalPart(raw)
+		if err != nil {
+			return err
+		}
+
+		out.Content = append(out.Content, c)
+	}
+
+	err = out.Validate()
+	if err != nil {
+		return err
+	}
+
+	*p = out
+
+	return nil
+}
+
+func (p *ToolResponsePart) wire(typ string) (toolResponseWire, error) {
+	if err := p.Validate(); err != nil {
+		return toolResponseWire{}, err
+	}
+
+	w := toolResponseWire{Type: typ, ID: p.ID, Name: p.Name, Result: p.Result, IsError: p.IsError}
+
+	for _, c := range p.Content {
+		raw, err := MarshalPart(c)
+		if err != nil {
+			return toolResponseWire{}, err
+		}
+
+		w.Content = append(w.Content, raw)
+	}
+
+	return w, nil
+}
+
 // NewReasoningPart creates a ReasoningPart with the given text.
 func NewReasoningPart(text string) *ReasoningPart {
 	return &ReasoningPart{Text: text}
 }
 
 func (*TextPart) isPart()         {}
+func (*ImagePart) isPart()        {}
 func (*ToolRequestPart) isPart()  {}
 func (*ToolResponsePart) isPart() {}
 func (*ReasoningPart) isPart()    {}
@@ -157,6 +297,7 @@ const (
 	partTypeToolResponse = "tool_response"
 	partTypeReasoning    = "reasoning"
 	partTypeToolSearch   = "tool_search"
+	partTypeImage        = "image"
 )
 
 // MarshalPart encodes a Part as a flat JSON object with a discriminator:
@@ -206,13 +347,24 @@ func MarshalPart(p Part) ([]byte, error) {
 			return []byte("null"), nil
 		}
 
+		w, err := v.wire(partTypeToolResponse)
+		if err != nil {
+			return nil, err
+		}
+
+		return json.Marshal(w)
+
+	case *ImagePart:
+		if v == nil {
+			return []byte("null"), nil
+		}
+
 		return json.Marshal(struct {
-			Type    string          `json:"type"`
-			ID      string          `json:"id"`
-			Name    string          `json:"name"`
-			Result  json.RawMessage `json:"result,omitempty"`
-			IsError bool            `json:"is_error,omitempty"`
-		}{partTypeToolResponse, v.ID, v.Name, v.Result, v.IsError})
+			Type      string `json:"type"`
+			MediaType string `json:"media_type,omitempty"`
+			Data      []byte `json:"data,omitempty"`
+			URL       string `json:"url,omitempty"`
+		}{partTypeImage, v.MediaType, v.Data, v.URL})
 
 	case *ReasoningPart:
 		if v == nil {
@@ -291,6 +443,16 @@ func UnmarshalPart(data []byte) (Part, error) {
 
 		return &v, nil
 
+	case partTypeImage:
+		var v ImagePart
+
+		err := json.Unmarshal(data, &v)
+		if err != nil {
+			return nil, fmt.Errorf("llm: decode image part: %w", err)
+		}
+
+		return &v, nil
+
 	case partTypeReasoning:
 		var v ReasoningPart
 
@@ -353,6 +515,23 @@ func ClonePart(p Part) Part {
 
 		out := *v
 		out.Result = cloneRawMessage(v.Result)
+
+		if v.Content != nil {
+			out.Content = make([]Part, len(v.Content))
+			for i, c := range v.Content {
+				out.Content[i] = ClonePart(c)
+			}
+		}
+
+		return &out
+
+	case *ImagePart:
+		if v == nil {
+			return nil
+		}
+
+		out := *v
+		out.Data = slices.Clone(v.Data)
 
 		return &out
 

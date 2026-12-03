@@ -15,6 +15,7 @@
 package openai
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -140,15 +141,43 @@ func (rm *RequestMapper) ToProvider(req *llm.Request) (responses.ResponseNewPara
 
 // mapMessagesToInputItems converts messages to the Responses API input format.
 // This method handles all message types including regular messages, tool requests, and tool responses.
-// TODO: only text/tool/reasoning parts are mapped. The catalog
-// advertises image (and on some models audio/video/document) input
-// because the models accept it; llm.Part has no binary part yet.
+// Only text, image, tool and reasoning parts are mapped. The catalog
+// advertises audio/video/document input on some models, but llm.Part has no
+// part for them yet.
 func (rm *RequestMapper) mapMessagesToInputItems(messages []llm.Message) ([]responses.ResponseInputItemUnionParam, error) {
 	items := make([]responses.ResponseInputItemUnionParam, 0, len(messages)*2) // Pre-allocate for potential expansion
 
 	for _, msg := range messages {
+		var pending responses.ResponseInputMessageContentListParam
+
+		flush := func() error {
+			if len(pending) == 0 {
+				return nil
+			}
+
+			item, err := rm.mapContentListMessage(pending, msg.Role)
+			if err != nil {
+				return err
+			}
+
+			items = append(items, item)
+			pending = nil
+
+			return nil
+		}
+
+		withImages := hasImagePart(msg)
+
 		// Process each part in the message content
 		for _, part := range msg.Content {
+			switch part.(type) {
+			case *llm.TextPart, *llm.ImagePart:
+			default:
+				if err := flush(); err != nil {
+					return nil, err
+				}
+			}
+
 			switch p := part.(type) {
 			case *llm.ToolSearchPart:
 				if p != nil && p.Provider == ProviderName {
@@ -156,12 +185,36 @@ func (rm *RequestMapper) mapMessagesToInputItems(messages []llm.Message) ([]resp
 				}
 
 			case *llm.TextPart:
+				if withImages {
+					pending = append(pending, responses.ResponseInputContentUnionParam{
+						OfInputText: &responses.ResponseInputTextParam{Text: p.Text},
+					})
+
+					continue
+				}
+
 				item, err := rm.mapTextMessage(p, msg.Role)
 				if err != nil {
 					return nil, err
 				}
 
 				items = append(items, item)
+
+			case *llm.ImagePart:
+				if msg.Role != llm.RoleUser {
+					return nil, fmt.Errorf("%w: image parts require RoleUser, got %s", llm.ErrRequestMapping, msg.Role)
+				}
+
+				if err := p.Validate(); err != nil {
+					return nil, fmt.Errorf("%w: %w", llm.ErrRequestMapping, err)
+				}
+
+				pending = append(pending, responses.ResponseInputContentUnionParam{
+					OfInputImage: &responses.ResponseInputImageParam{
+						Detail:   responses.ResponseInputImageDetailAuto,
+						ImageURL: param.NewOpt(imageURL(p)),
+					},
+				})
 
 			case *llm.ToolRequestPart:
 				// Tool requests must be in RoleAssistant messages
@@ -196,9 +249,47 @@ func (rm *RequestMapper) mapMessagesToInputItems(messages []llm.Message) ([]resp
 				return nil, fmt.Errorf("failed mapping unknown part type: %T", part)
 			}
 		}
+
+		if err := flush(); err != nil {
+			return nil, err
+		}
 	}
 
 	return items, nil
+}
+
+func hasImagePart(msg llm.Message) bool {
+	for _, part := range msg.Content {
+		if _, ok := part.(*llm.ImagePart); ok {
+			return true
+		}
+	}
+
+	return false
+}
+
+func imageURL(p *llm.ImagePart) string {
+	if p.URL != "" {
+		return p.URL
+	}
+
+	return "data:" + p.MediaType + ";base64," + base64.StdEncoding.EncodeToString(p.Data)
+}
+
+// mapContentListMessage converts a run of text and image parts to one message
+// input item with a content list.
+func (rm *RequestMapper) mapContentListMessage(content responses.ResponseInputMessageContentListParam, role llm.MessageRole) (responses.ResponseInputItemUnionParam, error) {
+	apiRole, err := rm.mapRoleToAPI(role)
+	if err != nil {
+		return responses.ResponseInputItemUnionParam{}, err
+	}
+
+	return responses.ResponseInputItemUnionParam{
+		OfMessage: &responses.EasyInputMessageParam{
+			Role:    apiRole,
+			Content: responses.EasyInputMessageContentUnionParam{OfInputItemContentList: content},
+		},
+	}, nil
 }
 
 // mapTextMessage converts a text part to an API message input item.
@@ -248,19 +339,61 @@ func (*RequestMapper) mapToolResponseMessage(part *llm.ToolResponsePart) (respon
 		return responses.ResponseInputItemUnionParam{}, errors.New("nil ToolResponsePart")
 	}
 
-	output := string(part.Result)
+	output := responses.ResponseInputItemFunctionCallOutputOutputUnionParam{
+		OfString: param.NewOpt(string(part.Result)),
+	}
+
+	if len(part.Content) > 0 {
+		list, err := mapToolOutputContent(part)
+		if err != nil {
+			return responses.ResponseInputItemUnionParam{}, err
+		}
+
+		output = responses.ResponseInputItemFunctionCallOutputOutputUnionParam{
+			OfResponseFunctionCallOutputItemArray: list,
+		}
+	}
 
 	functionOutput := &responses.ResponseInputItemFunctionCallOutputParam{
 		CallID: part.ID,
-		Output: responses.ResponseInputItemFunctionCallOutputOutputUnionParam{
-			OfString: param.NewOpt(output),
-		},
-		Type: constant.FunctionCallOutput(""),
+		Output: output,
+		Type:   constant.FunctionCallOutput(""),
 	}
 
 	return responses.ResponseInputItemUnionParam{
 		OfFunctionCallOutput: functionOutput,
 	}, nil
+}
+
+// mapToolOutputContent builds the array form of a function call output: the
+// result as input_text, then one item per content part.
+func mapToolOutputContent(part *llm.ToolResponsePart) (responses.ResponseFunctionCallOutputItemListParam, error) {
+	if err := part.Validate(); err != nil {
+		return nil, fmt.Errorf("%w: %w", llm.ErrRequestMapping, err)
+	}
+
+	list := responses.ResponseFunctionCallOutputItemListParam{
+		{OfInputText: &responses.ResponseInputTextContentParam{Text: string(part.Result)}},
+	}
+
+	for _, c := range part.Content {
+		switch v := c.(type) {
+		case *llm.TextPart:
+			list = append(list, responses.ResponseFunctionCallOutputItemUnionParam{
+				OfInputText: &responses.ResponseInputTextContentParam{Text: v.Text},
+			})
+
+		case *llm.ImagePart:
+			list = append(list, responses.ResponseFunctionCallOutputItemUnionParam{
+				OfInputImage: &responses.ResponseInputImageContentParam{
+					Detail:   responses.ResponseInputImageContentDetailAuto,
+					ImageURL: param.NewOpt(imageURL(v)),
+				},
+			})
+		}
+	}
+
+	return list, nil
 }
 
 // appendReasoningItem adds a reasoning part to items as part of the

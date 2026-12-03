@@ -205,6 +205,10 @@ func (t *snapshotTool) Definition() llm.ToolDefinition {
 	return cloneDefinition(t.definition)
 }
 
+func (t *snapshotTool) ExecuteContent(ctx context.Context, args json.RawMessage) (json.RawMessage, []llm.Part, error) {
+	return executeTool(ctx, t.Tool, args)
+}
+
 // liveTool executes a definition listed by a source without Snapshot through
 // that source's Execute, so its policies apply and it resolves the tool per call.
 type liveTool struct {
@@ -217,17 +221,23 @@ func (t *liveTool) Definition() llm.ToolDefinition {
 }
 
 func (t *liveTool) Execute(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+	result, _, err := t.ExecuteContent(ctx, args)
+
+	return result, err
+}
+
+func (t *liveTool) ExecuteContent(ctx context.Context, args json.RawMessage) (json.RawMessage, []llm.Part, error) {
 	resp, err := t.source.Execute(ctx, &llm.ToolRequestPart{Name: t.definition.Name, Arguments: args})
 
 	switch {
 	case err != nil:
-		return nil, err
+		return nil, nil, err
 	case resp == nil:
-		return nil, nil
+		return nil, nil, nil
 	case resp.IsError:
-		return nil, &ResultError{Result: resp.Result}
+		return nil, resp.Content, &ResultError{Result: resp.Result}
 	default:
-		return resp.Result, nil
+		return resp.Result, resp.Content, nil
 	}
 }
 

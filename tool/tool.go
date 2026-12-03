@@ -37,3 +37,14 @@ type Tool interface {
 	// Input and output are JSON for maximum flexibility across tool types
 	Execute(ctx context.Context, args json.RawMessage) (json.RawMessage, error)
 }
+
+// ContentTool is a Tool that also returns content beyond its JSON result, such
+// as screenshots. The registry calls ExecuteContent instead of Execute and
+// sets the parts on llm.ToolResponsePart.Content. Only *llm.TextPart and
+// *llm.ImagePart are allowed. Like Execute, it may return a *ResultError, and
+// the parts then accompany the error result.
+type ContentTool interface {
+	Tool
+
+	ExecuteContent(ctx context.Context, args json.RawMessage) (json.RawMessage, []llm.Part, error)
+}

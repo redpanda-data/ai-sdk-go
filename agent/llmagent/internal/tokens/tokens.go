@@ -31,6 +31,10 @@ const (
 
 	// PerMessageOverhead covers per-message framing (role, delimiters).
 	PerMessageOverhead = 5
+
+	// ImageTokens is the flat estimate for one image part; the encoded bytes
+	// say little about what the provider bills.
+	ImageTokens = 1600
 )
 
 // Text estimates tokens for a string, rounding up.
@@ -90,7 +94,19 @@ func Part(part llm.Part) int {
 			return 0
 		}
 
-		return Text(p.Name) + Text(string(p.Result))
+		total := Text(p.Name) + Text(string(p.Result))
+		for _, c := range p.Content {
+			total += Part(c)
+		}
+
+		return total
+
+	case *llm.ImagePart:
+		if p == nil {
+			return 0
+		}
+
+		return ImageTokens
 
 	default:
 		raw, err := json.Marshal(part)

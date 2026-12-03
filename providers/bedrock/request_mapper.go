@@ -360,6 +360,9 @@ func (rm *RequestMapper) mapUserMessage(msg llm.Message) (types.Message, error) 
 				Value: rm.mapToolResultBlock(p),
 			})
 
+		case *llm.ImagePart:
+			return apiMsg, errors.New("image parts are not supported by the Bedrock provider")
+
 		default:
 			return apiMsg, fmt.Errorf("unsupported part type in user message: %T", part)
 		}
