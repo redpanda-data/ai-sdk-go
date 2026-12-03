@@ -273,15 +273,20 @@ jobs:
             owned="$(jq -r --arg p "$PROVIDER" '.[$p].providers | join(", ")' "$sources")"
             sed -e "s/{{PROVIDER}}/${PROVIDER}/g" -e "s/{{HOSTS}}/${hosts}/g" -e "s/{{PROVIDERS}}/${owned}/g" .github/reconcile-models/prompt.md
             echo "EOF_PROMPT"
+            echo "editor_prompt<<EOF_PROMPT"
+            sed -e "s/{{PROVIDER}}/${PROVIDER}/g" -e "s/{{PROVIDERS}}/${owned}/g" .github/reconcile-models/prompt-editor.md
+            echo "EOF_PROMPT"
             echo "schema=$(jq -c . .github/reconcile-models/report.schema.json)"
             # Edit rights on the Go files of each owned provider.
             echo "edits=$(jq -r --arg p "$PROVIDER" '.[$p].providers | map("Edit(./providers/\(.)/*.go)") | join(",")' "$sources")"
           } >>"$GITHUB_OUTPUT"
+      # The judge decides every row from the pack and the pages, with no edit
+      # tools; the editor below applies its report.
       # Read(//proc/**): any process's environment is readable under /proc,
       # including this step's model key. The shell already runs without it.
       # --max-budget-usd stops a runaway run: 12 is 1.7x the costliest vendor
       # run measured (6.98 USD), so normal runs and reruns never reach it.
-      - name: Run reconcile-models
+      - name: Run the judge
         id: claude
         if: steps.replay.outcome != 'success'
         uses: anthropics/claude-code-action@6fed3ca145920b639991cb756090506e1bcaf515  # v1
@@ -295,15 +300,52 @@ jobs:
             --max-turns 300
             --max-budget-usd 12
             --append-system-prompt-file .github/reconcile-models/RULES.md
-            --allowedTools "Skill,Read,Grep,Glob,${{ steps.inputs.outputs.edits }},Edit(./catalog/facts_data.go),Bash(curl:*),Bash(grep:*),Bash(jq:*),Bash(task catalog:snapshot),Bash(task catalog:verify),Bash(git diff:*)"
-            --disallowedTools "WebFetch,WebSearch,Bash(git push:*),Bash(git commit:*),Bash(gh:*),AskUserQuestion,Task,Agent,Read(//proc/**)"
+            --allowedTools "Skill,Read,Grep,Glob,Bash(curl:*),Bash(grep:*),Bash(jq:*)"
+            --disallowedTools "Edit,Write,NotebookEdit,WebFetch,WebSearch,Bash(git push:*),Bash(git commit:*),Bash(gh:*),AskUserQuestion,Task,Agent,Read(//proc/**)"
             --json-schema '${{ steps.inputs.outputs.schema }}'
+      - name: Hand the judge's report to the editor
+        id: handoff
+        if: steps.replay.outcome != 'success' && steps.claude.outputs.structured_output != ''
+        env:
+          REPORT: ${{ steps.claude.outputs.structured_output }}
+        run: |
+          printf '%s' "$REPORT" >.reconcile/judge-report.json
+          echo "changes=$(jq '.changes | length' .reconcile/judge-report.json)" >>"$GITHUB_OUTPUT"
+      # The editor applies the judge's changes in a fresh context, on Sonnet,
+      # with edit rights and the check but no curl: it never sees page text.
+      # CLI 2.1.296 or later prices Sonnet's cache reads right; older CLIs
+      # overstate its cost and this cap.
+      - name: Run the editor
+        id: editor
+        if: steps.handoff.outputs.changes != '' && steps.handoff.outputs.changes != '0'
+        uses: anthropics/claude-code-action@6fed3ca145920b639991cb756090506e1bcaf515  # v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token: ${{ github.token }}
+          prompt: ${{ steps.inputs.outputs.editor_prompt }}
+          settings: '{"disableAllHooks": true}'
+          claude_args: >-
+            --model claude-sonnet-5-5
+            --max-turns 100
+            --max-budget-usd 4
+            --append-system-prompt-file .github/reconcile-models/RULES.md
+            --allowedTools "Skill,Read,Grep,Glob,${{ steps.inputs.outputs.edits }},Edit(./catalog/facts_data.go),Bash(task catalog:verify),Bash(git diff:*)"
+            --disallowedTools "Write,NotebookEdit,WebFetch,WebSearch,Bash(curl:*),Bash(git push:*),Bash(git commit:*),Bash(gh:*),AskUserQuestion,Task,Agent,Read(//proc/**)"
+            --json-schema '${{ steps.inputs.outputs.schema }}'
+      - name: Check the editor kept the judge's rows
+        if: steps.editor.outcome == 'success'
+        env:
+          REPORT: ${{ steps.editor.outputs.structured_output }}
+        run: |
+          printf '%s' "$REPORT" >.reconcile/editor-report.json
+          .github/reconcile-models/check-editor-report.sh .reconcile/judge-report.json .reconcile/editor-report.json
       - name: Collect patch and report
         # Also after a failed agent step, so the run leaves evidence to
         # inspect, but never over a replay.
         if: always() && steps.replay.outcome != 'success'
         env:
-          REPORT: ${{ steps.claude.outputs.structured_output }}
+          # The editor's report when it ran, else the judge's (no changes).
+          REPORT: ${{ steps.editor.outputs.structured_output || steps.claude.outputs.structured_output }}
         # Start from an empty out/ and hand over only these two files, so
         # nothing else the agent wrote reaches the check job.
         run: |
@@ -319,7 +361,14 @@ jobs:
         continue-on-error: true
         env:
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
-        run: .github/reconcile-models/run-stats.sh "$EXECUTION_FILE" out/report.json
+          EDITOR_FILE: ${{ steps.editor.outputs.execution_file }}
+        run: |
+          echo "## Judge" >>"$GITHUB_STEP_SUMMARY"
+          .github/reconcile-models/run-stats.sh "$EXECUTION_FILE" out/report.json
+          if [[ -n "$EDITOR_FILE" ]]; then
+            echo "## Editor" >>"$GITHUB_STEP_SUMMARY"
+            .github/reconcile-models/run-stats.sh "$EDITOR_FILE" out/report.json
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         if: always()
         with:
