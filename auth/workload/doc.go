@@ -50,7 +50,9 @@
 // The token URL must use https, except on a loopback host. A pod inside an
 // Istio ambient mesh, where ztunnel wraps plain http in mTLS, can pass
 // WithInsecureInMesh to use an in-mesh URL such as
-// http://aigw.<namespace>.svc.cluster.local.
+// http://aigw.<namespace>.svc.cluster.local. A token request that the issuer
+// rate-limits is retried once after a Retry-After of up to 5s when the context
+// allows; otherwise the *TokenError carries RetryAfter.
 //
 // An agent that acts for a user exchanges the token it received for an
 // on-behalf-of token for its next hop (RFC 8693). The user stays the subject,
@@ -62,8 +64,10 @@
 //	    return err
 //	}
 //
-//	transport, err := issuer.OnBehalfOf(subject, "https://tools.example.com", []string{"read"}, nil)
+//	transport, err := issuer.OnBehalfOf(subject, "https://tools.example.com", []string{"read", "write"}, nil)
 //	if err != nil {
 //	    return err
 //	}
+//
+//	granted, err := transport.Scope(ctx) // can be narrower, such as [read]
 package workload

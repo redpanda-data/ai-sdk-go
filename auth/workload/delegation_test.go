@@ -17,6 +17,7 @@ package workload
 import (
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -160,4 +161,119 @@ func TestSubjectToken(t *testing.T) {
 		require.NoError(t, err, header)
 		assert.Equal(t, want, got, header)
 	}
+}
+
+func TestOnBehalfOfReportsTheGrantedScope(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeIssuer(t)
+	granted := "read"
+	f.grantedScope = &granted
+	issuer, err := NewIssuer(f.tokenURL(), writeAssertion(t, t.TempDir(), f.assertion), WithExperimentalDPoP())
+	require.NoError(t, err)
+
+	delegation, err := issuer.OnBehalfOf(subject, nextHop, []string{"read", "write"}, nil)
+	require.NoError(t, err)
+
+	// The issuer narrows read write to read; Scope exchanges on its first call.
+	scope, err := delegation.Scope(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"read"}, scope)
+
+	require.Equal(t, http.StatusNoContent, getStatus(t, &http.Client{Transport: delegation}, f.server.URL+"/svc/a"))
+
+	scope, err = delegation.Scope(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"read"}, scope)
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	assert.Equal(t, [][]string{{"read write"}, {"read write"}}, f.scopes)
+	assert.Equal(t, 1, f.issued)
+}
+
+func TestOnBehalfOfReportsAnEmptyScope(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeIssuer(t)
+	issuer, err := NewIssuer(f.tokenURL(), writeAssertion(t, t.TempDir(), f.assertion), WithExperimentalDPoP())
+	require.NoError(t, err)
+
+	delegation, err := issuer.OnBehalfOf(subject, nextHop, nil, nil)
+	require.NoError(t, err)
+
+	scope, err := delegation.Scope(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, scope)
+}
+
+func TestOnBehalfOfRefusesAReplyThatIsNotAnAccessToken(t *testing.T) {
+	t.Parallel()
+
+	for _, issued := range []string{"", "urn:ietf:params:oauth:token-type:refresh_token", "urn:ietf:params:oauth:token-type:id_token"} {
+		f := newFakeIssuer(t)
+		f.issuedTokenType = issued
+		client := newOBOClient(t, f, []string{"read"})
+
+		err := getErr(t, client, f.server.URL+"/svc/a")
+		require.ErrorContains(t, err, "issued_token_type", issued)
+
+		f.mu.Lock()
+		assert.Zero(t, f.resourceCalls, issued)
+		f.mu.Unlock()
+	}
+}
+
+func TestOnBehalfOfScopeAndRoundTripRunTogether(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeIssuer(t)
+	issuer, err := NewIssuer(f.tokenURL(), writeAssertion(t, t.TempDir(), f.assertion), WithExperimentalDPoP())
+	require.NoError(t, err)
+
+	delegation, err := issuer.OnBehalfOf(subject, nextHop, []string{"read"}, nil)
+	require.NoError(t, err)
+
+	client := &http.Client{Transport: delegation}
+
+	var wg sync.WaitGroup
+	for range 8 {
+		// require must not run off the test goroutine, so check errors by hand.
+		wg.Go(func() {
+			scope, err := delegation.Scope(t.Context())
+			if err != nil {
+				t.Error(err)
+
+				return
+			}
+
+			assert.Equal(t, []string{"read"}, scope)
+		})
+		wg.Go(func() {
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, f.server.URL+"/svc/a", nil)
+			if err != nil {
+				t.Error(err)
+
+				return
+			}
+
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Error(err)
+
+				return
+			}
+
+			assert.Equal(t, http.StatusNoContent, resp.StatusCode)
+			assert.NoError(t, resp.Body.Close())
+		})
+	}
+
+	wg.Wait()
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	assert.Equal(t, 1, f.issued)
 }

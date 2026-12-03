@@ -630,3 +630,154 @@ func TestMissingAssertionFileFailsTokenRequest(t *testing.T) {
 
 	assert.Zero(t, f.tokenRequests)
 }
+
+// recordSleeps makes issuer record its waits instead of sleeping.
+func recordSleeps(issuer *Issuer) *[]time.Duration {
+	var mu sync.Mutex
+
+	slept := &[]time.Duration{}
+	issuer.sleep = func(_ context.Context, d time.Duration) error {
+		mu.Lock()
+		defer mu.Unlock()
+
+		*slept = append(*slept, d)
+
+		return nil
+	}
+
+	return slept
+}
+
+func TestTransportRetriesOnceAfterAShortRetryAfter(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeIssuer(t)
+	f.limited, f.retryAfter = map[int]bool{1: true}, "1"
+	issuer, client := newTestClient(t, f)
+	slept := recordSleeps(issuer)
+
+	require.Equal(t, http.StatusNoContent, getStatus(t, client, f.server.URL+"/svc/tools"))
+	assert.Equal(t, []time.Duration{time.Second}, *slept)
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	// The 429, the nonce refusal, then the token.
+	assert.Equal(t, 3, f.tokenRequests)
+	assert.Equal(t, 1, f.issued)
+}
+
+func TestTransportGivesUpOnARateLimit(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		limited    map[int]bool
+		status     int
+		retryAfter string
+		timeout    time.Duration
+		wantWait   time.Duration
+		wantSleeps int
+		wantTries  int
+	}{
+		{name: "retry after too long", limited: map[int]bool{1: true}, retryAfter: "30", wantWait: 30 * time.Second, wantTries: 1},
+		{name: "no retry after", limited: map[int]bool{1: true}, wantTries: 1},
+		{name: "second refusal", limited: map[int]bool{1: true, 2: true}, retryAfter: "1", wantWait: time.Second, wantSleeps: 1, wantTries: 2},
+		{name: "refusal after the nonce retry", limited: map[int]bool{1: true, 3: true}, retryAfter: "1", wantWait: time.Second, wantSleeps: 1, wantTries: 3},
+		{name: "context too short", limited: map[int]bool{1: true}, retryAfter: "2", timeout: 2500 * time.Millisecond, wantWait: 2 * time.Second, wantTries: 1},
+		{name: "503 is not retried", limited: map[int]bool{1: true}, status: http.StatusServiceUnavailable, retryAfter: "1", wantWait: time.Second, wantTries: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newFakeIssuer(t)
+			f.limited, f.limitStatus, f.retryAfter = tt.limited, tt.status, tt.retryAfter
+			issuer, _ := newTestClient(t, f)
+			slept := recordSleeps(issuer)
+			ctx := t.Context()
+
+			if tt.timeout > 0 {
+				var cancel context.CancelFunc
+
+				ctx, cancel = context.WithTimeout(ctx, tt.timeout)
+				defer cancel()
+			}
+
+			_, err := issuer.token(ctx, testAudience)
+
+			wantStatus := tt.status
+			if wantStatus == 0 {
+				wantStatus = http.StatusTooManyRequests
+			}
+
+			var tokenErr *TokenError
+			require.ErrorAs(t, err, &tokenErr)
+			assert.Equal(t, wantStatus, tokenErr.StatusCode)
+			assert.Equal(t, "temporarily_unavailable", tokenErr.Code)
+			assert.Equal(t, tt.wantWait, tokenErr.RetryAfter)
+			assert.Len(t, *slept, tt.wantSleeps)
+
+			f.mu.Lock()
+			defer f.mu.Unlock()
+
+			assert.Equal(t, tt.wantTries, f.tokenRequests)
+		})
+	}
+}
+
+func TestTransportStopsARateLimitWaitWhenContextEnds(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeIssuer(t)
+	f.limited, f.retryAfter = map[int]bool{1: true}, "5"
+	issuer, _ := newTestClient(t, f)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	issuer.sleep = func(ctx context.Context, d time.Duration) error {
+		cancel()
+
+		return sleepContext(ctx, d)
+	}
+
+	_, err := issuer.token(ctx, testAudience)
+	require.ErrorIs(t, err, context.Canceled)
+
+	var tokenErr *TokenError
+	require.ErrorAs(t, err, &tokenErr)
+	assert.Equal(t, 5*time.Second, tokenErr.RetryAfter)
+}
+
+func TestTransportWaitsForARetryAfterDate(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeIssuer(t)
+	f.limited, f.retryAfter = map[int]bool{1: true}, time.Now().Add(3*time.Second).UTC().Format(http.TimeFormat)
+	issuer, client := newTestClient(t, f)
+	slept := recordSleeps(issuer)
+
+	require.Equal(t, http.StatusNoContent, getStatus(t, client, f.server.URL+"/svc/tools"))
+	require.Len(t, *slept, 1)
+	assert.Greater(t, (*slept)[0], time.Second)
+	assert.LessOrEqual(t, (*slept)[0], 3*time.Second)
+}
+
+func TestParseRetryAfter(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+
+	for value, want := range map[string]time.Duration{
+		"":                              0,
+		"0":                             0,
+		"-1":                            0,
+		"soon":                          0,
+		" 3 ":                           3 * time.Second,
+		"99999999999999999999":          0,
+		"9223372036854775807":           maxRetryAfterSeconds * time.Second,
+		"Thu, 03 Dec 2026 12:00:07 GMT": 7 * time.Second,
+		"Thu, 03 Dec 2026 11:59:00 GMT": 0,
+	} {
+		assert.Equal(t, want, parseRetryAfter(value, now), value)
+	}
+}

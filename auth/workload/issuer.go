@@ -24,6 +24,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -41,6 +43,13 @@ const (
 	maxTokenResponse = 1 << 20
 	// maxRefreshMargin is how long before expiry a cached token is replaced.
 	maxRefreshMargin = 30 * time.Second
+	// maxRetryAfter is the longest Retry-After the issuer waits for before it
+	// retries a rate-limited token request once. A longer wait comes back as a
+	// *TokenError with RetryAfter set.
+	maxRetryAfter = 5 * time.Second
+	// retryMargin is the time the context must have left after the wait, for
+	// the retried request itself.
+	retryMargin = time.Second
 )
 
 // Option configures an Issuer.
@@ -104,6 +113,8 @@ type Issuer struct {
 	client        *http.Client
 	signer        *proofSigner
 	now           func() time.Time
+	// sleep waits for d or until ctx ends; tests replace it.
+	sleep func(ctx context.Context, d time.Duration) error
 
 	nonceMu sync.Mutex
 	nonce   string
@@ -117,7 +128,22 @@ type cachedToken struct {
 	// waiter can give up when its context ends.
 	lock        chan struct{}
 	accessToken string
+	scope       []string
 	refreshAt   time.Time
+}
+
+// snapshot returns a copy of the token and its scope, for use after the lock
+// is released.
+func (c *cachedToken) snapshot() *cachedToken {
+	return &cachedToken{accessToken: c.accessToken, scope: slices.Clone(c.scope), refreshAt: c.refreshAt}
+}
+
+// set stores the token of resp, requested at requested.
+func (c *cachedToken) set(requested time.Time, resp tokenResponse) {
+	lifetime := time.Duration(resp.ExpiresIn) * time.Second
+	c.accessToken = resp.AccessToken
+	c.scope = strings.Fields(resp.Scope)
+	c.refreshAt = requested.Add(lifetime - min(maxRefreshMargin, lifetime/2))
 }
 
 // NewIssuer returns an issuer for the token endpoint at tokenURL that
@@ -179,6 +205,7 @@ func NewIssuer(tokenURL, assertionFile string, opts ...Option) (*Issuer, error) 
 		client:        client,
 		signer:        signer,
 		now:           time.Now,
+		sleep:         sleepContext,
 		tokens:        make(map[string]*cachedToken),
 	}, nil
 }
@@ -224,6 +251,10 @@ type TokenError struct {
 	Code string
 	// Description is the server's error_description, if any.
 	Description string
+	// RetryAfter is the delay from the Retry-After header, or zero if the
+	// response had none. The issuer sends it with 429 temporarily_unavailable
+	// when a rate limit refuses the request.
+	RetryAfter time.Duration
 }
 
 func (e *TokenError) Error() string {
@@ -237,6 +268,10 @@ func (e *TokenError) Error() string {
 
 	if e.Description != "" {
 		b.WriteString(": " + e.Description)
+	}
+
+	if e.RetryAfter > 0 {
+		fmt.Fprintf(&b, " (retry after %s)", e.RetryAfter)
 	}
 
 	return b.String()
@@ -259,15 +294,14 @@ func (i *Issuer) token(ctx context.Context, audience string) (string, error) {
 		return entry.accessToken, nil
 	}
 
-	accessToken, lifetime, err := i.request(ctx, audience)
+	resp, err := i.request(ctx, audience)
 	if err != nil {
 		return "", err
 	}
 
-	entry.accessToken = accessToken
-	entry.refreshAt = requested.Add(lifetime - min(maxRefreshMargin, lifetime/2))
+	entry.set(requested, resp)
 
-	return accessToken, nil
+	return entry.accessToken, nil
 }
 
 func (i *Issuer) entry(audience string) *cachedToken {
@@ -301,6 +335,10 @@ type tokenResponse struct {
 	AccessToken string `json:"access_token"`
 	TokenType   string `json:"token_type"`
 	ExpiresIn   int64  `json:"expires_in"`
+	// IssuedTokenType and Scope are in token exchange responses (RFC 8693
+	// section 2.2.1).
+	IssuedTokenType string `json:"issued_token_type,omitempty"`
+	Scope           string `json:"scope,omitempty"`
 }
 
 type errorResponse struct {
@@ -308,12 +346,11 @@ type errorResponse struct {
 	ErrorDescription string `json:"error_description"`
 }
 
-// request asks the token endpoint for a token for audience. It retries once
-// when the endpoint asks for a new DPoP nonce.
-func (i *Issuer) request(ctx context.Context, audience string) (string, time.Duration, error) {
+// request asks the token endpoint for a token for audience.
+func (i *Issuer) request(ctx context.Context, audience string) (tokenResponse, error) {
 	assertion, err := i.readAssertion()
 	if err != nil {
-		return "", 0, err
+		return tokenResponse{}, err
 	}
 
 	return i.send(ctx, url.Values{
@@ -325,47 +362,95 @@ func (i *Issuer) request(ctx context.Context, audience string) (string, time.Dur
 }
 
 // send posts the token request form. It retries once when the endpoint asks
-// for a new DPoP nonce.
-func (i *Issuer) send(ctx context.Context, values url.Values) (string, time.Duration, error) {
+// for a new DPoP nonce, and once after a short Retry-After on 429 when ctx
+// allows the wait.
+func (i *Issuer) send(ctx context.Context, values url.Values) (tokenResponse, error) {
 	form := values.Encode()
 
-	for attempt := 0; ; attempt++ {
-		status, nonce, body, err := i.post(ctx, form)
+	var nonceRetried, rateRetried bool
+
+	for {
+		resp, err := i.post(ctx, form)
 		if err != nil {
-			return "", 0, err
+			return tokenResponse{}, err
 		}
 
-		if status == http.StatusOK {
-			return parseTokenResponse(body)
+		if resp.status == http.StatusOK {
+			return parseTokenResponse(resp.body)
 		}
 
-		tokenErr := &TokenError{StatusCode: status}
+		tokenErr := &TokenError{StatusCode: resp.status, RetryAfter: resp.retryAfter}
 
 		var oauthErr errorResponse
-		if json.Unmarshal(body, &oauthErr) == nil {
+		if json.Unmarshal(resp.body, &oauthErr) == nil {
 			tokenErr.Code = oauthErr.Error
 			tokenErr.Description = oauthErr.ErrorDescription
 		}
 
-		if attempt == 0 && status == http.StatusBadRequest && tokenErr.Code == "use_dpop_nonce" && nonce != "" {
+		switch {
+		case !nonceRetried && resp.status == http.StatusBadRequest && tokenErr.Code == "use_dpop_nonce" && resp.nonce != "":
+			nonceRetried = true
+
+			continue
+		case !rateRetried && resp.status == http.StatusTooManyRequests && canWait(ctx, resp.retryAfter):
+			rateRetried = true
+
+			if err := i.sleep(ctx, resp.retryAfter); err != nil {
+				return tokenResponse{}, errors.Join(tokenErr, err)
+			}
+
 			continue
 		}
 
-		return "", 0, tokenErr
+		return tokenResponse{}, tokenErr
 	}
 }
 
-// post sends one token request with a fresh proof. It returns the response
-// status, the DPoP-Nonce it carried and its body.
-func (i *Issuer) post(ctx context.Context, form string) (int, string, []byte, error) {
+// canWait reports whether a rate-limited request may wait d and retry: d is
+// positive and at most maxRetryAfter, and ctx has retryMargin left after the
+// wait.
+func canWait(ctx context.Context, d time.Duration) bool {
+	if d <= 0 || d > maxRetryAfter {
+		return false
+	}
+
+	deadline, ok := ctx.Deadline()
+
+	return !ok || time.Until(deadline) > d+retryMargin
+}
+
+// sleepContext waits for d, or returns the error of ctx if it ends first.
+func sleepContext(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// postResponse is one response of the token endpoint.
+type postResponse struct {
+	status int
+	// nonce is the DPoP-Nonce the response carried, if any.
+	nonce      string
+	retryAfter time.Duration
+	body       []byte
+}
+
+// post sends one token request with a fresh proof.
+func (i *Issuer) post(ctx context.Context, form string) (postResponse, error) {
 	proof, err := i.signer.proof(http.MethodPost, i.tokenURL, i.now(), i.lastNonce(), "")
 	if err != nil {
-		return 0, "", nil, err
+		return postResponse{}, err
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, i.tokenURL.String(), strings.NewReader(form))
 	if err != nil {
-		return 0, "", nil, fmt.Errorf("workload: token request: %w", err)
+		return postResponse{}, fmt.Errorf("workload: token request: %w", err)
 	}
 
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -374,13 +459,13 @@ func (i *Issuer) post(ctx context.Context, form string) (int, string, []byte, er
 
 	resp, err := i.client.Do(req)
 	if err != nil {
-		return 0, "", nil, fmt.Errorf("workload: token request: %w", err)
+		return postResponse{}, fmt.Errorf("workload: token request: %w", err)
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxTokenResponse))
 	if err != nil {
-		return 0, "", nil, fmt.Errorf("workload: read token response: %w", err)
+		return postResponse{}, fmt.Errorf("workload: read token response: %w", err)
 	}
 
 	nonce := resp.Header.Get("DPoP-Nonce")
@@ -388,25 +473,58 @@ func (i *Issuer) post(ctx context.Context, form string) (int, string, []byte, er
 		i.setNonce(nonce)
 	}
 
-	return resp.StatusCode, nonce, body, nil
+	return postResponse{
+		status:     resp.StatusCode,
+		nonce:      nonce,
+		retryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), i.now()),
+		body:       body,
+	}, nil
 }
 
-func parseTokenResponse(body []byte) (string, time.Duration, error) {
+// maxRetryAfterSeconds bounds a Retry-After in seconds so the Duration cannot
+// overflow.
+const maxRetryAfterSeconds = 1 << 31
+
+// parseRetryAfter returns the delay of a Retry-After header (RFC 9110 section
+// 10.2.3): seconds, or an HTTP date after now. It returns zero for an empty,
+// invalid or past value.
+func parseRetryAfter(value string, now time.Time) time.Duration {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return 0
+	}
+
+	if seconds, err := strconv.ParseInt(value, 10, 64); err == nil {
+		if seconds <= 0 {
+			return 0
+		}
+
+		return time.Duration(min(seconds, maxRetryAfterSeconds)) * time.Second
+	}
+
+	if at, err := http.ParseTime(value); err == nil && at.After(now) {
+		return at.Sub(now)
+	}
+
+	return 0
+}
+
+func parseTokenResponse(body []byte) (tokenResponse, error) {
 	var token tokenResponse
 	if err := json.Unmarshal(body, &token); err != nil {
-		return "", 0, fmt.Errorf("workload: decode token response: %w", err)
+		return tokenResponse{}, fmt.Errorf("workload: decode token response: %w", err)
 	}
 
 	switch {
 	case token.AccessToken == "" || !validTokenValue(token.AccessToken):
-		return "", 0, errors.New("workload: token response has no valid access_token")
+		return tokenResponse{}, errors.New("workload: token response has no valid access_token")
 	case !strings.EqualFold(token.TokenType, "DPoP"):
-		return "", 0, fmt.Errorf("workload: token response has token_type %q, want DPoP", token.TokenType)
+		return tokenResponse{}, fmt.Errorf("workload: token response has token_type %q, want DPoP", token.TokenType)
 	case token.ExpiresIn <= 0:
-		return "", 0, errors.New("workload: token response has no positive expires_in")
+		return tokenResponse{}, errors.New("workload: token response has no positive expires_in")
 	}
 
-	return token.AccessToken, time.Duration(token.ExpiresIn) * time.Second, nil
+	return token, nil
 }
 
 // validTokenValue reports whether s can go in an Authorization header: visible

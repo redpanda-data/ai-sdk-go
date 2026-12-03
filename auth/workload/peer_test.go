@@ -58,6 +58,17 @@ type fakeIssuer struct {
 	// refuses it with invalid_target before it checks the proof, as the
 	// workspace issuer does.
 	unknownAudience string
+	// limited holds the token request numbers (from 1) that the endpoint
+	// refuses with limitStatus (429 when zero) temporarily_unavailable and the
+	// Retry-After retryAfter, as the workspace issuer's per-address limit
+	// does: before it sets DPoP-Nonce.
+	limited     map[int]bool
+	limitStatus int
+	retryAfter  string
+	// issuedTokenType and grantedScope shape a token exchange response. The
+	// granted scope is the requested scope when grantedScope is nil.
+	issuedTokenType string
+	grantedScope    *string
 	// failWith makes the endpoint answer with an error each token request
 	// that passes the proof, nonce and assertion checks.
 	failWith *TokenError
@@ -88,9 +99,11 @@ func newFakeIssuer(t *testing.T) *fakeIssuer {
 		assertion: "sa-jwt-1",
 		tokenType: "DPoP",
 		expiresIn: 300,
-		bound:     make(map[string]string),
-		audOf:     make(map[string]string),
-		jtis:      make(map[string]bool),
+
+		issuedTokenType: accessTypeURN,
+		bound:           make(map[string]string),
+		audOf:           make(map[string]string),
+		jtis:            make(map[string]bool),
 	}
 
 	mux := http.NewServeMux()
@@ -134,7 +147,23 @@ func (f *fakeIssuer) serveToken(w http.ResponseWriter, req *http.Request) {
 	defer f.mu.Unlock()
 
 	f.tokenRequests++
-	// The endpoint always sends its current nonce.
+
+	if f.limited[f.tokenRequests] {
+		if f.retryAfter != "" {
+			w.Header().Set("Retry-After", f.retryAfter)
+		}
+
+		status := f.limitStatus
+		if status == 0 {
+			status = http.StatusTooManyRequests
+		}
+
+		f.writeOAuthError(w, status, "temporarily_unavailable", "too many requests")
+
+		return
+	}
+
+	// The endpoint sends its current nonce on every other response.
 	if f.alwaysNewNonce {
 		f.nonce = "nonce-" + strconv.Itoa(f.tokenRequests)
 	}
@@ -240,7 +269,17 @@ func (f *fakeIssuer) serveToken(w http.ResponseWriter, req *http.Request) {
 	f.bound[accessToken] = jkt
 	f.audOf[accessToken] = form.Get("audience")
 
-	f.writeJSON(w, http.StatusOK, tokenResponse{AccessToken: accessToken, TokenType: f.tokenType, ExpiresIn: f.expiresIn})
+	resp := tokenResponse{AccessToken: accessToken, TokenType: f.tokenType, ExpiresIn: f.expiresIn}
+	if form.Get("grant_type") == exchangeGrant {
+		resp.IssuedTokenType = f.issuedTokenType
+		resp.Scope = form.Get("scope")
+
+		if f.grantedScope != nil {
+			resp.Scope = *f.grantedScope
+		}
+	}
+
+	f.writeJSON(w, http.StatusOK, resp)
 }
 
 func (f *fakeIssuer) serveResource(w http.ResponseWriter, req *http.Request) {
