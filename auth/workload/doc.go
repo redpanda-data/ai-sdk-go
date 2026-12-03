@@ -47,6 +47,11 @@
 // on a client for the audience's service. It refuses to follow a redirect to
 // another origin with the token.
 //
+// The token URL must use https, except on a loopback host. A pod inside an
+// Istio ambient mesh, where ztunnel wraps plain http in mTLS, can pass
+// WithInsecureInMesh to use an in-mesh URL such as
+// http://aigw.<namespace>.svc.cluster.local.
+//
 // An agent that acts for a user exchanges the token it received for an
 // on-behalf-of token for its next hop (RFC 8693). The user stays the subject,
 // the agent becomes the current actor, and the issuer never gives the new

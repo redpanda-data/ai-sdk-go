@@ -583,6 +583,7 @@ func TestNewIssuerValidatesConfig(t *testing.T) {
 		want     string
 	}{
 		{name: "plain http remote", endpoint: "http://issuer.example.com/token", file: "f", want: "must use https"},
+		{name: "other scheme in mesh", endpoint: "ftp://aigw.canopy.svc.cluster.local/token", file: "f", opts: []Option{WithInsecureInMesh()}, want: "must use https"},
 		{name: "relative", endpoint: "/token", file: "f", want: "must be absolute"},
 		{name: "query", endpoint: "https://issuer.example.com/token?a=b", file: "f", want: "query or fragment"},
 		{name: "fragment", endpoint: "https://issuer.example.com/token#a", file: "f", want: "query or fragment"},
@@ -604,6 +605,12 @@ func TestNewIssuerValidatesConfig(t *testing.T) {
 
 	for _, ok := range []string{"https://issuer.example.com/token", "http://127.0.0.1:1/token", "http://[::1]:1/token", "http://localhost/token"} {
 		_, err := NewIssuer(ok, "f", WithExperimentalDPoP())
+		require.NoError(t, err, ok)
+	}
+
+	// An in-mesh token URL needs the explicit option.
+	for _, ok := range []string{"http://aigw.canopy.svc.cluster.local:8082/workspaces/ws_1/oauth2/token", "https://issuer.example.com/token"} {
+		_, err := NewIssuer(ok, "f", WithExperimentalDPoP(), WithInsecureInMesh())
 		require.NoError(t, err, ok)
 	}
 }

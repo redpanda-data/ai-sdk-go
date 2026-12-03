@@ -48,6 +48,7 @@ type Option func(*config) error
 
 type config struct {
 	experimental bool
+	inMesh       bool
 	httpClient   *http.Client
 }
 
@@ -56,6 +57,24 @@ type config struct {
 func WithExperimentalDPoP() Option {
 	return func(c *config) error {
 		c.experimental = true
+
+		return nil
+	}
+}
+
+// WithInsecureInMesh lets the token URL use plain http on a host that is not
+// loopback, such as http://aigw.<namespace>.svc.cluster.local. Use it only in a
+// pod inside an Istio ambient mesh, where ztunnel carries the pod's plain http
+// in mTLS. Outside such a mesh the service account token and the DPoP proofs
+// would cross the network in clear text. The option does not check the host:
+// it allows plain http to any host, so pass it only with an in-mesh URL.
+// Without this option the token URL must use https, except on a loopback host.
+//
+// The token URL must still be the URL the issuer expects in each proof's htu
+// claim, so the issuer must know the in-mesh URL.
+func WithInsecureInMesh() Option {
+	return func(c *config) error {
+		c.inMesh = true
 
 		return nil
 	}
@@ -104,7 +123,8 @@ type cachedToken struct {
 // NewIssuer returns an issuer for the token endpoint at tokenURL that
 // authenticates with the projected service account token in assertionFile.
 // The file is read again on every token request. tokenURL must use https,
-// except on a loopback host, and must not have a query or fragment.
+// except on a loopback host or with WithInsecureInMesh, and must not have a
+// query or fragment.
 //
 // NewIssuer returns ErrExperimentalDisabled unless opts include
 // WithExperimentalDPoP. It makes no network requests.
@@ -125,7 +145,7 @@ func NewIssuer(tokenURL, assertionFile string, opts ...Option) (*Issuer, error) 
 		return nil, ErrExperimentalDisabled
 	}
 
-	endpoint, err := parseTokenURL(tokenURL)
+	endpoint, err := parseTokenURL(tokenURL, cfg.inMesh)
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +183,7 @@ func NewIssuer(tokenURL, assertionFile string, opts ...Option) (*Issuer, error) 
 	}, nil
 }
 
-func parseTokenURL(raw string) (*url.URL, error) {
+func parseTokenURL(raw string, inMesh bool) (*url.URL, error) {
 	endpoint, err := url.Parse(raw)
 	if err != nil {
 		return nil, fmt.Errorf("workload: token URL: %w", err)
@@ -177,9 +197,9 @@ func parseTokenURL(raw string) (*url.URL, error) {
 	case endpoint.RawQuery != "" || endpoint.ForceQuery || endpoint.Fragment != "":
 		return nil, errors.New("workload: token URL must not have a query or fragment")
 	case endpoint.Scheme == "https":
-	case endpoint.Scheme == "http" && isLoopback(endpoint.Hostname()):
+	case endpoint.Scheme == "http" && (inMesh || isLoopback(endpoint.Hostname())):
 	default:
-		return nil, errors.New("workload: token URL must use https")
+		return nil, errors.New("workload: token URL must use https, or http with WithInsecureInMesh")
 	}
 
 	return endpoint, nil
