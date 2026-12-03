@@ -265,7 +265,14 @@ func (f *fakeIssuer) serveToken(w http.ResponseWriter, req *http.Request) {
 	}
 
 	f.issued++
-	accessToken := "at-" + strconv.Itoa(f.issued)
+
+	accessToken, err := makeJWT("", "at-"+strconv.Itoa(f.issued), jkt)
+	if err != nil {
+		f.failf("make token: %v", err)
+
+		return
+	}
+
 	f.bound[accessToken] = jkt
 	f.audOf[accessToken] = form.Get("audience")
 
@@ -407,6 +414,43 @@ func (f *fakeIssuer) verifyProof(values []string, method, htu string) (proofClai
 	sum := sha256.Sum256(thumbprint)
 
 	return claims, base64.RawURLEncoding.EncodeToString(sum[:]), nil
+}
+
+// testJWT returns a JWT for a test, or fails it.
+func testJWT(t *testing.T, sub, jti, jkt string) string {
+	t.Helper()
+
+	token, err := makeJWT(sub, jti, jkt)
+	require.NoError(t, err)
+
+	return token
+}
+
+// makeJWT returns a JWT with the sub and jti claims, and the cnf.jkt claim
+// when jkt is not empty, with a placeholder signature. The SDK reads the claims
+// of a received token without checking its signature.
+func makeJWT(sub, jti, jkt string) (string, error) {
+	type confirmation struct {
+		JKT string `json:"jkt"`
+	}
+
+	claims := struct {
+		Sub string        `json:"sub,omitempty"`
+		JTI string        `json:"jti,omitempty"`
+		CNF *confirmation `json:"cnf,omitempty"`
+	}{Sub: sub, JTI: jti}
+	if jkt != "" {
+		claims.CNF = &confirmation{JKT: jkt}
+	}
+
+	payload, err := json.Marshal(claims)
+	if err != nil {
+		return "", err
+	}
+
+	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"ES256","typ":"at+jwt"}`))
+
+	return header + "." + base64.RawURLEncoding.EncodeToString(payload) + ".c2ln", nil
 }
 
 func decodeSegment(segment string, v any) error {

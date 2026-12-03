@@ -143,6 +143,12 @@ func proofTarget(target *url.URL) string {
 	htu.Fragment = ""
 	htu.RawFragment = ""
 
+	// The server sees an empty path as "/" (RFC 3986 section 6.2.3).
+	if htu.Path == "" {
+		htu.Path = "/"
+		htu.RawPath = ""
+	}
+
 	return htu.String()
 }
 

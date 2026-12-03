@@ -28,29 +28,62 @@ const (
 	accessTypeURN = "urn:ietf:params:oauth:token-type:access_token"
 )
 
-// SubjectToken returns the token that a caller sent to the agent in the
-// Authorization header of req, with the Bearer or the DPoP scheme. The
-// workspace gateway sends a user's token for the agent as a Bearer token; an
-// agent earlier in a chain sends its on-behalf-of token with DPoP. Pass the
-// result to OnBehalfOf. The agent does not need to verify the token: the
-// issuer does, and refuses a token that is not for this agent.
+// SubjectToken returns the Bearer token that the workspace gateway sent to the
+// agent in the Authorization header of req, for the user's call. Pass the
+// result to OnBehalfOf. The agent does not need to verify the token: the issuer
+// does at the exchange, and refuses a token that is not for this agent.
+//
+// SubjectToken refuses a DPoP token, and a Bearer token bound to a DPoP key
+// (one with a cnf.jkt claim): an agent earlier in a chain sends its
+// on-behalf-of token with DPoP, and ProofVerifier.SubjectToken must check its
+// proof.
 func SubjectToken(req *http.Request) (string, error) {
-	scheme, token, ok := strings.Cut(req.Header.Get("Authorization"), " ")
+	scheme, token, err := authorization(req)
+	if err != nil {
+		return "", err
+	}
+
+	if !strings.EqualFold(scheme, "Bearer") {
+		return "", errors.New("workload: request has a DPoP token; use ProofVerifier.SubjectToken to check its proof")
+	}
+
+	return bearerToken(token)
+}
+
+// authorization returns the scheme and the token of the Authorization header
+// of req, for the Bearer or the DPoP scheme.
+func authorization(req *http.Request) (string, string, error) {
+	values := req.Header.Values("Authorization")
+	if len(values) != 1 {
+		return "", "", errors.New("workload: request has no single Authorization header")
+	}
+
+	scheme, token, ok := strings.Cut(values[0], " ")
 	token = strings.TrimSpace(token)
 
 	if !ok || token == "" || (!strings.EqualFold(scheme, "Bearer") && !strings.EqualFold(scheme, "DPoP")) || !validTokenValue(token) {
-		return "", errors.New("workload: request has no Bearer or DPoP token")
+		return "", "", errors.New("workload: request has no Bearer or DPoP token")
+	}
+
+	return scheme, token, nil
+}
+
+// bearerToken refuses a Bearer token that is bound to a DPoP key: RFC 9449
+// section 7.2 forbids accepting a bound token without its proof.
+func bearerToken(token string) (string, error) {
+	if claims, ok := unverifiedClaims(token); ok && claims.Confirmation.JKT != "" {
+		return "", errors.New("workload: Bearer token is bound to a DPoP key and needs a DPoP proof")
 	}
 
 	return token, nil
 }
 
 // OnBehalfOf returns a transport that calls audience for the user of
-// subjectToken: the token the agent received for this request (SubjectToken).
-// It exchanges subjectToken at the token endpoint (RFC 8693, with the service
-// account token as the client assertion and a DPoP proof) for an
-// on-behalf-of token whose audience is the next hop, and sends each request
-// with that token and a DPoP proof, like Transport.
+// subjectToken: the token the agent received for this request (SubjectToken,
+// or ProofVerifier.SubjectToken). It exchanges subjectToken at the token
+// endpoint (RFC 8693, with the service account token as the client assertion
+// and a DPoP proof) for an on-behalf-of token whose audience is the next hop,
+// and sends each request with that token and a DPoP proof, like Transport.
 //
 // audience is the next hop: a service, or another agent of the workspace.
 // scopes are the scopes to ask for. The issuer intersects them with the scope

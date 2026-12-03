@@ -138,13 +138,19 @@ func TestOnBehalfOfValidatesArguments(t *testing.T) {
 func TestSubjectToken(t *testing.T) {
 	t.Parallel()
 
+	unbound := testJWT(t, "user", "", "")
+	bound := testJWT(t, "user", "", "key")
+
 	for header, want := range map[string]string{
-		"Bearer tok-1":  "tok-1",
-		"DPoP tok-2":    "tok-2",
-		"bearer  tok-3": "tok-3",
-		"Basic abc":     "",
-		"Bearer":        "",
-		"":              "",
+		"Bearer tok-1":      "tok-1",
+		"bearer  tok-3":     "tok-3",
+		"Bearer " + unbound: unbound,
+		// A bound token needs its proof, and a DPoP token needs ProofVerifier.
+		"Bearer " + bound: "",
+		"DPoP tok-2":      "",
+		"Basic abc":       "",
+		"Bearer":          "",
+		"":                "",
 	} {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 		if header != "" {

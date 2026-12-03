@@ -70,4 +70,12 @@
 //	}
 //
 //	granted, err := transport.Scope(ctx) // can be narrower, such as [read]
+//
+// SubjectToken reads the Bearer token the workspace gateway sends. An agent
+// that another agent calls gets that agent's on-behalf-of token with DPoP, and
+// checks its proof with a ProofVerifier for the URL its callers use:
+//
+//	verifier, err := workload.NewProofVerifier("http://agent.agents.svc.cluster.local:8080")
+//	...
+//	subject, err := verifier.SubjectToken(req)
 package workload
