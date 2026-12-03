@@ -216,6 +216,7 @@ func (r *Registry) Snapshot(ctx context.Context) (tool.Registry, error) {
 			definition: llm.ToolDefinition{
 				Name:        mangleHeadIfTooLong(r.serverID+"__"+remote.Name, maxToolNameLen),
 				Description: remote.Description, Parameters: parameters, Type: llm.ToolTypeExtension,
+				Metadata: discoveredToolMetadata(r.serverID, remote),
 			},
 		}
 
