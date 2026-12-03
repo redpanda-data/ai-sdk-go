@@ -81,6 +81,8 @@ type fakeIssuer struct {
 	subjects      []string
 	scopes        [][]string
 	resourceCalls int
+	// signer signs the issued tokens; /jwks serves its public key.
+	signer *jwtSigner
 	// bound maps each issued token to its key thumbprint (cnf.jkt).
 	bound   map[string]string
 	audOf   map[string]string
@@ -101,6 +103,7 @@ func newFakeIssuer(t *testing.T) *fakeIssuer {
 		expiresIn: 300,
 
 		issuedTokenType: accessTypeURN,
+		signer:          newJWTSigner(t, "fake-kid"),
 		bound:           make(map[string]string),
 		audOf:           make(map[string]string),
 		jtis:            make(map[string]bool),
@@ -109,6 +112,9 @@ func newFakeIssuer(t *testing.T) *fakeIssuer {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/token", f.serveToken)
 	mux.HandleFunc("/svc/", f.serveResource)
+	mux.HandleFunc("/jwks", func(w http.ResponseWriter, _ *http.Request) {
+		f.writeJSON(w, http.StatusOK, map[string]any{"keys": []jwksEntry{f.signer.entry()}})
+	})
 	f.server = httptest.NewServer(mux)
 	t.Cleanup(f.server.Close)
 	t.Cleanup(func() {
@@ -266,7 +272,10 @@ func (f *fakeIssuer) serveToken(w http.ResponseWriter, req *http.Request) {
 
 	f.issued++
 
-	accessToken, err := makeJWT("", "at-"+strconv.Itoa(f.issued), jkt)
+	accessToken, err := f.signer.sign(accessClaims{
+		Iss: testIssuerURL, Sub: "user", Aud: form.Get("audience"), JTI: "at-" + strconv.Itoa(f.issued),
+		Exp: f.now().Add(time.Duration(f.expiresIn) * time.Second).Unix(), CNF: &confirmation{JKT: jkt},
+	})
 	if err != nil {
 		f.failf("make token: %v", err)
 
@@ -358,7 +367,7 @@ func (f *fakeIssuer) verifyProof(values []string, method, htu string) (proofClai
 		return proofClaims{}, "", err
 	}
 
-	if header.Typ != "dpop+jwt" || header.Alg != "ES256" || header.JWK.Kty != "EC" || header.JWK.Crv != "P-256" {
+	if header.Typ != "dpop+jwt" || header.Alg != algES256 || header.JWK.Kty != ktyEC || header.JWK.Crv != crvP256 {
 		return proofClaims{}, "", fmt.Errorf("bad proof header %+v", header)
 	}
 

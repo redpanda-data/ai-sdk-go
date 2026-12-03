@@ -223,8 +223,8 @@ func parseTokenURL(raw string, inMesh bool) (*url.URL, error) {
 		return nil, errors.New("workload: token URL must not have user information")
 	case endpoint.RawQuery != "" || endpoint.ForceQuery || endpoint.Fragment != "":
 		return nil, errors.New("workload: token URL must not have a query or fragment")
-	case endpoint.Scheme == "https":
-	case endpoint.Scheme == "http" && (inMesh || isLoopback(endpoint.Hostname())):
+	case endpoint.Scheme == schemeHTTPS:
+	case endpoint.Scheme == schemeHTTP && (inMesh || isLoopback(endpoint.Hostname())):
 	default:
 		return nil, errors.New("workload: token URL must use https, or http with WithInsecureInMesh")
 	}

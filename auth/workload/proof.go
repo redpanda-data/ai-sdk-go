@@ -28,6 +28,15 @@ import (
 	"time"
 )
 
+// The JOSE and URL values that the package compares in more than one place.
+const (
+	algES256    = "ES256"
+	ktyEC       = "EC"
+	crvP256     = "P-256"
+	schemeHTTP  = "http"
+	schemeHTTPS = "https"
+)
+
 // processKey is the one DPoP key of this process. It is made on the first
 // enabled NewIssuer and never leaves memory.
 var processKey = sync.OnceValues(func() (*ecdsa.PrivateKey, error) {
@@ -57,7 +66,7 @@ func newProofSigner(key *ecdsa.PrivateKey) (*proofSigner, error) {
 		Typ string    `json:"typ"`
 		Alg string    `json:"alg"`
 		JWK publicJWK `json:"jwk"`
-	}{Typ: "dpop+jwt", Alg: "ES256", JWK: jwk})
+	}{Typ: "dpop+jwt", Alg: algES256, JWK: jwk})
 	if err != nil {
 		return nil, fmt.Errorf("workload: encode DPoP header: %w", err)
 	}
@@ -77,8 +86,8 @@ func publicKeyJWK(key *ecdsa.PublicKey) (publicJWK, error) {
 	}
 
 	return publicJWK{
-		Crv: "P-256",
-		Kty: "EC",
+		Crv: crvP256,
+		Kty: ktyEC,
 		X:   base64.RawURLEncoding.EncodeToString(point[1:33]),
 		Y:   base64.RawURLEncoding.EncodeToString(point[33:]),
 	}, nil

@@ -71,11 +71,19 @@
 //
 //	granted, err := transport.Scope(ctx) // can be narrower, such as [read]
 //
-// SubjectToken reads the Bearer token the workspace gateway sends. An agent
-// that another agent calls gets that agent's on-behalf-of token with DPoP, and
-// checks its proof with a ProofVerifier for the URL its callers use:
+// SubjectToken reads the Bearer token the workspace gateway sends, with no
+// check; the issuer checks it at the exchange. A ProofVerifier authenticates
+// a received token before the agent acts: it checks the token's signature
+// with the issuer's JWKS and its typ, iss, aud, exp and nbf. For an
+// on-behalf-of token that another agent sends with DPoP, it also checks the
+// proof of the caller:
 //
-//	verifier, err := workload.NewProofVerifier("http://agent.agents.svc.cluster.local:8080")
+//	verifier, err := workload.NewProofVerifier(workload.ProofVerifierConfig{
+//	    BaseURL:  "http://agent.agents.svc.cluster.local:8080",
+//	    Issuer:   "https://issuer.example.com",
+//	    Audience: "https://issuer.example.com/agents/agt_reporter",
+//	    JWKSURL:  "https://issuer.example.com/.well-known/jwks.json",
+//	})
 //	...
 //	subject, err := verifier.SubjectToken(req)
 package workload

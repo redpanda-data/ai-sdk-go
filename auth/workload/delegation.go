@@ -36,7 +36,9 @@ const (
 // SubjectToken refuses a DPoP token, and a Bearer token bound to a DPoP key
 // (one with a cnf.jkt claim): an agent earlier in a chain sends its
 // on-behalf-of token with DPoP, and ProofVerifier.SubjectToken must check its
-// proof.
+// proof. SubjectToken does not check the token: do not act on the request
+// before the exchange succeeds (Delegation.Scope). ProofVerifier.SubjectToken
+// authenticates a Bearer token before the agent acts on it.
 func SubjectToken(req *http.Request) (string, error) {
 	scheme, token, err := authorization(req)
 	if err != nil {

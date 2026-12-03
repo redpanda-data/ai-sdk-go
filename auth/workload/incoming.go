@@ -36,9 +36,17 @@ const (
 	// before now to proofLeeway after now, as at the workspace gateway.
 	proofMaxAge = 10 * time.Second
 	proofLeeway = 5 * time.Second
-	// maxSeenProofs bounds the replay cache. When it is full the verifier
-	// forgets its oldest proof, so a flood of proofs cannot lock callers out.
+	// maxSeenProofs bounds the replay cache. Only proofs of tokens that
+	// verify against the issuer's JWKS reach it, and it keeps each one for
+	// seenFor (21s, the 20s iat window plus 1s). Thus 10000 proofs is about
+	// 475 accepted calls a second for one verifier. When it is full, the
+	// verifier refuses new proofs (fail closed) and keeps the old ones, so a
+	// replay is never accepted.
 	maxSeenProofs = 10000
+	// maxSeenProofsPerCaller bounds the share of the cache of one caller
+	// (tokenClaims.caller), about 47 calls a second, so one agent with valid
+	// tokens cannot fill the cache for the others.
+	maxSeenProofsPerCaller = 1000
 	// seenFor is how long the replay cache keeps a proof: longer than any
 	// accepted proof stays inside the iat window.
 	seenFor = proofMaxAge + 2*proofLeeway + time.Second
@@ -46,75 +54,155 @@ const (
 	maxProofJTI = 256
 )
 
-// ProofVerifier checks the DPoP proof (RFC 9449 section 4.3) of a token that an
-// agent receives from another agent, before the receiving agent exchanges the
-// token with OnBehalfOf. The issuer checks the token's signature and audience
-// at the exchange, but it never sees the request that carried the token, so
-// only the receiving agent can check that the caller holds the token's key.
+// ProofVerifier authenticates a token that an agent receives, before the
+// agent exchanges it with OnBehalfOf. It checks the token's signature with
+// the issuer's JWKS, and its iss, aud, exp and nbf. For a DPoP token from
+// another agent, it then checks the DPoP proof (RFC 9449 section 4.3): the
+// issuer checks the token again at the exchange, but it never sees the
+// request that carried the token, so only the receiving agent can check
+// that the caller holds the token's key.
 //
-// The verifier does not check the token's signature: the token is not
-// authenticated until the issuer accepts it at the exchange. Call
-// Delegation.Scope before the agent acts on the request, so a forged token
-// fails first. The replay cache is in memory and per verifier, so replicas
-// behind one URL do not share it, and a flood of more than 10000 proofs in
-// 21 seconds makes it forget the oldest ones; limit the rate of callers before
-// the verifier. A ProofVerifier is safe for concurrent use.
+// The verifier does not see the revocations of the issuer or the policy of
+// the agent: the exchange (OnBehalfOf) checks them. Thus a revoked token
+// passes here until it expires, a maximum of 5 minutes for the workspace
+// issuer.
+//
+// The replay cache is in memory and per verifier, so replicas behind one URL
+// do not share it. Only proofs of verified tokens reach it. It accepts about
+// 475 DPoP calls a second for one verifier, and about 47 for one caller
+// (the current actor of the token, or its key). After that it refuses new
+// proofs with an error that wraps ErrReplayCacheFull; retry later. The
+// JWKS rules are those of jwks: a fetch at most each 30s, a refresh after 5
+// minutes, and the last JWKS for 30 more minutes while the issuer does not
+// answer. A ProofVerifier is safe for concurrent use.
 type ProofVerifier struct {
-	base *url.URL
-	now  func() time.Time
+	base     *url.URL
+	issuer   string
+	audience string
+	keys     *jwks
+	now      func() time.Time
+
+	// maxSeen and maxSeenPerCaller are maxSeenProofs and
+	// maxSeenProofsPerCaller; tests make them smaller.
+	maxSeen, maxSeenPerCaller int
 
 	mu sync.Mutex
 	// seen maps the key thumbprint and jti of each accepted proof to when
 	// the cache may forget it, to refuse a replayed proof. order holds the
-	// same keys oldest first; every entry lives for seenFor, so it is also
-	// the order of expiry.
-	seen  map[string]time.Time
-	order []string
+	// same entries oldest first; every entry lives for seenFor, so it is
+	// also the order of expiry. perCaller counts the entries of each
+	// caller.
+	seen      map[string]time.Time
+	order     []seenProof
+	perCaller map[string]int
 }
 
-// NewProofVerifier returns a verifier for an agent that callers reach at
-// baseURL (scheme, host and an optional path prefix, as the callers see it).
-// The htu claim of each proof must be baseURL followed by the request's path.
-func NewProofVerifier(baseURL string) (*ProofVerifier, error) {
-	base, err := url.Parse(baseURL)
+type seenProof struct {
+	id, caller string
+}
+
+// ErrReplayCacheFull is wrapped by the error of ProofVerifier.SubjectToken
+// when the replay cache has no room for the proof of a valid token: the
+// cache is full, or the caller has its whole share. The caller can retry
+// later; a server can answer 429.
+var ErrReplayCacheFull = errors.New("workload: the DPoP replay cache is full")
+
+// ProofVerifierConfig holds the settings of a ProofVerifier.
+type ProofVerifierConfig struct {
+	// BaseURL is the URL of the agent as its callers see it: scheme, host
+	// and an optional path prefix. The htu claim of each proof must be
+	// BaseURL followed by the request's path.
+	BaseURL string
+	// Issuer is the iss claim of the tokens, the workspace issuer URL.
+	Issuer string
+	// Audience is the aud claim that a token for this agent has.
+	Audience string
+	// JWKSURL is the URL of the issuer's JWKS. It must use https, except on
+	// a loopback host or with InsecureInMesh.
+	JWKSURL string
+	// InsecureInMesh allows a plain-http JWKSURL on any host, for a pod
+	// inside an Istio ambient mesh (WithInsecureInMesh).
+	InsecureInMesh bool
+	// HTTPClient fetches the JWKS. The verifier copies it and refuses
+	// redirects. If it is nil, the verifier uses a new http.Client.
+	HTTPClient *http.Client
+}
+
+// NewProofVerifier returns a verifier for cfg. It makes no request: it
+// fetches the JWKS when it first verifies a token.
+func NewProofVerifier(cfg ProofVerifierConfig) (*ProofVerifier, error) {
+	base, err := url.Parse(cfg.BaseURL)
 
 	switch {
 	case err != nil:
 		return nil, fmt.Errorf("workload: base URL: %w", err)
-	case base.Scheme != "http" && base.Scheme != "https":
+	case base.Scheme != schemeHTTP && base.Scheme != schemeHTTPS:
 		return nil, errors.New("workload: base URL must use http or https")
 	case base.Host == "" || base.User != nil:
 		return nil, errors.New("workload: base URL must be absolute, with no user information")
 	case base.RawQuery != "" || base.ForceQuery || base.Fragment != "":
 		return nil, errors.New("workload: base URL must not have a query or fragment")
+	case cfg.Issuer == "":
+		return nil, errors.New("workload: the verifier needs the issuer")
+	case cfg.Audience == "":
+		return nil, errors.New("workload: the verifier needs the audience of the agent")
 	}
 
-	return &ProofVerifier{base: base, now: time.Now, seen: make(map[string]time.Time)}, nil
+	if err := checkJWKSURL(cfg.JWKSURL, cfg.InsecureInMesh); err != nil {
+		return nil, err
+	}
+
+	client := &http.Client{}
+	if cfg.HTTPClient != nil {
+		*client = *cfg.HTTPClient
+	}
+
+	client.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return errors.New("workload: JWKS redirect refused")
+	}
+
+	v := &ProofVerifier{
+		base: base, issuer: cfg.Issuer, audience: cfg.Audience, now: time.Now,
+		maxSeen: maxSeenProofs, maxSeenPerCaller: maxSeenProofsPerCaller,
+		seen: make(map[string]time.Time), perCaller: make(map[string]int),
+	}
+	v.keys = &jwks{url: cfg.JWKSURL, client: client, now: func() time.Time { return v.now() }}
+
+	return v, nil
 }
 
 // SubjectToken returns the token in the Authorization header of req, for
-// OnBehalfOf. A Bearer token from the workspace gateway is accepted as
-// SubjectToken accepts it. A DPoP token from another agent must come with one
-// DPoP proof that is signed with the key of the token's cnf.jkt claim, has
-// the request's method and URL (htm, htu), a current iat, the hash of the
-// token (ath), and a jti this verifier has not accepted before.
+// OnBehalfOf, after it verifies the token (verifyToken). A token that does
+// not verify is refused before the verifier reads the proof. A Bearer token
+// from the workspace gateway must not be bound (cnf.jkt). A DPoP token from
+// another agent must come with one DPoP proof that is signed with the key
+// of the token's cnf.jkt claim, has the request's method and URL (htm,
+// htu), a current iat, the hash of the token (ath), and a jti this verifier
+// has not accepted before.
 //
-// The verifier reads cnf.jkt without checking the token's signature; the
-// issuer checks the signature at the exchange, so a changed claim fails
-// there. Pass the request as the server received it: the htu check uses its
-// RequestURI, so a handler that rewrites the path does not change it.
+// Pass the request as the server received it: the htu check uses its
+// RequestURI, so a handler that rewrites the path does not change it. The
+// JWKS fetch uses the context of req.
 func (v *ProofVerifier) SubjectToken(req *http.Request) (string, error) {
 	scheme, token, err := authorization(req)
 	if err != nil {
 		return "", err
 	}
 
-	if strings.EqualFold(scheme, "Bearer") {
-		return bearerToken(token)
+	claims, err := v.verifyToken(req.Context(), token)
+	if err != nil {
+		return "", err
 	}
 
-	claims, ok := unverifiedClaims(token)
-	if !ok || claims.Confirmation.JKT == "" {
+	if strings.EqualFold(scheme, "Bearer") {
+		if claims.Confirmation.JKT != "" {
+			return "", errors.New("workload: Bearer token is bound to a DPoP key and needs a DPoP proof")
+		}
+
+		return token, nil
+	}
+
+	if claims.Confirmation.JKT == "" {
 		return "", errors.New("workload: DPoP token has no cnf.jkt claim")
 	}
 
@@ -136,7 +224,7 @@ func (v *ProofVerifier) SubjectToken(req *http.Request) (string, error) {
 		return "", err
 	}
 
-	if err := v.remember(jkt, proof.JTI); err != nil {
+	if err := v.remember(claims.caller(), jkt, proof.JTI); err != nil {
 		return "", err
 	}
 
@@ -181,8 +269,10 @@ func (v *ProofVerifier) checkClaims(req *http.Request, proof proofClaims, token 
 	return nil
 }
 
-// remember records an accepted proof, or refuses a replayed one.
-func (v *ProofVerifier) remember(jkt, jti string) error {
+// remember records an accepted proof of the caller, or refuses a replayed
+// one. It refuses a new proof when the cache is full or the caller has its
+// whole share.
+func (v *ProofVerifier) remember(caller, jkt, jti string) error {
 	now := v.now()
 	// A thumbprint is base64url, so it has no "." and the key is unique.
 	id := jkt + "." + jti
@@ -190,17 +280,29 @@ func (v *ProofVerifier) remember(jkt, jti string) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 
-	for len(v.order) > 0 && (len(v.order) >= maxSeenProofs || now.After(v.seen[v.order[0]])) {
-		delete(v.seen, v.order[0])
+	for len(v.order) > 0 && now.After(v.seen[v.order[0].id]) {
+		old := v.order[0]
+		delete(v.seen, old.id)
+
+		if v.perCaller[old.caller]--; v.perCaller[old.caller] <= 0 {
+			delete(v.perCaller, old.caller)
+		}
+
 		v.order = v.order[1:]
 	}
 
-	if _, ok := v.seen[id]; ok {
+	switch _, used := v.seen[id]; {
+	case used:
 		return errors.New("workload: DPoP proof was already used")
+	case v.perCaller[caller] >= v.maxSeenPerCaller:
+		return fmt.Errorf("%w: too many recent DPoP proofs of this caller; retry later", ErrReplayCacheFull)
+	case len(v.seen) >= v.maxSeen:
+		return fmt.Errorf("%w; retry later", ErrReplayCacheFull)
 	}
 
 	v.seen[id] = now.Add(seenFor)
-	v.order = append(v.order, id)
+	v.perCaller[caller]++
+	v.order = append(v.order, seenProof{id: id, caller: caller})
 
 	return nil
 }
@@ -229,7 +331,7 @@ func parseProof(proof string) (proofClaims, string, error) {
 	}
 
 	switch {
-	case !strings.EqualFold(header.Typ, "dpop+jwt") || header.Alg != "ES256" || header.JWK.Kty != "EC" || header.JWK.Crv != "P-256":
+	case !strings.EqualFold(header.Typ, "dpop+jwt") || header.Alg != algES256 || header.JWK.Kty != ktyEC || header.JWK.Crv != crvP256:
 		return proofClaims{}, "", errors.New("workload: DPoP proof must be an ES256 dpop+jwt with a P-256 jwk")
 	case header.JWK.D != "":
 		return proofClaims{}, "", errors.New("workload: DPoP proof jwk is a private key")
@@ -287,9 +389,27 @@ func jwkThumbprint(jwk publicJWK) (string, error) {
 
 // tokenClaims are the claims of an access token that the receiving side reads.
 type tokenClaims struct {
+	Sub          string `json:"sub"`
 	Confirmation struct {
 		JKT string `json:"jkt"`
 	} `json:"cnf"`
+	// Act is the current actor of an on-behalf-of token (RFC 8693 section
+	// 4.1): the agent that sends it.
+	Act *struct {
+		Sub string `json:"sub"`
+	} `json:"act"`
+}
+
+// caller returns the key of the share of the replay cache of the caller
+// that sent a token: its current actor, or its DPoP key for a token with
+// no actor. The issuer gives a token a new key at each exchange, so a key
+// alone would let one agent take many shares.
+func (c tokenClaims) caller() string {
+	if c.Act != nil && c.Act.Sub != "" {
+		return "act:" + c.Act.Sub
+	}
+
+	return "jkt:" + c.Confirmation.JKT
 }
 
 // unverifiedClaims decodes the payload of a JWT without checking its
@@ -318,7 +438,7 @@ func decodeJSONSegment(segment string, v any) error {
 }
 
 // defaultPorts is the default port of each URL scheme sameHTU knows.
-var defaultPorts = map[string]string{"http": "80", "https": "443"}
+var defaultPorts = map[string]string{schemeHTTP: "80", schemeHTTPS: "443"}
 
 // sameHTU compares an htu claim with a request URL. It ignores the query and
 // fragment (RFC 9449 section 4.3), the case of the scheme and host, and a

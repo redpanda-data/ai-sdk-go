@@ -78,11 +78,10 @@ func agentRequest(t *testing.T, signer *proofSigner, path, htu, token string, ia
 func TestProofVerifierAcceptsAProofOfTheTokenKey(t *testing.T) {
 	t.Parallel()
 
+	iss := newTestIssuer(t)
 	signer, jkt := testSigner(t)
-	token := testJWT(t, "user", "", jkt)
-
-	verifier, err := NewProofVerifier(agentBase)
-	require.NoError(t, err)
+	token := iss.token(t, jkt)
+	verifier := iss.verifier(t, agentBase)
 
 	// The htu ignores the query and a default-port or case difference.
 	req := agentRequest(t, signer, "/run?x=1", "HTTP://Agent-B.agents.svc.cluster.local:8080/run", token, time.Now())
@@ -101,7 +100,8 @@ func TestProofVerifierRefusesABadProof(t *testing.T) {
 
 	signer, jkt := testSigner(t)
 	other, _ := testSigner(t)
-	token := testJWT(t, "user", "", jkt)
+	iss := newTestIssuer(t)
+	token := iss.token(t, jkt)
 	now := time.Now()
 	htu := agentBase + "/run"
 
@@ -156,7 +156,7 @@ func TestProofVerifierRefusesABadProof(t *testing.T) {
 		{
 			name: "proof for another token",
 			req: func() *http.Request {
-				req := agentRequest(t, signer, "/run", htu, testJWT(t, "", "2", jkt), now)
+				req := agentRequest(t, signer, "/run", htu, iss.token(t, jkt), now)
 				req.Header.Set("Authorization", "DPoP "+token)
 
 				return req
@@ -199,14 +199,14 @@ func TestProofVerifierRefusesABadProof(t *testing.T) {
 		{
 			name: "token with no key",
 			req: func() *http.Request {
-				return agentRequest(t, signer, "/run", htu, testJWT(t, "user", "", ""), now)
+				return agentRequest(t, signer, "/run", htu, iss.token(t, ""), now)
 			},
 			want: "cnf.jkt",
 		},
 		{
 			name: "token that is not a JWT",
 			req:  func() *http.Request { return agentRequest(t, signer, "/run", htu, "opaque", now) },
-			want: "cnf.jkt",
+			want: "not a JWT",
 		},
 		{
 			name: "bound token as Bearer",
@@ -223,10 +223,9 @@ func TestProofVerifierRefusesABadProof(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			verifier, err := NewProofVerifier(agentBase)
-			require.NoError(t, err)
+			verifier := iss.verifier(t, agentBase)
 
-			_, err = verifier.SubjectToken(tt.req())
+			_, err := verifier.SubjectToken(tt.req())
 			require.ErrorContains(t, err, tt.want)
 		})
 	}
@@ -235,10 +234,9 @@ func TestProofVerifierRefusesABadProof(t *testing.T) {
 func TestProofVerifierAcceptsAnUnboundBearerToken(t *testing.T) {
 	t.Parallel()
 
-	verifier, err := NewProofVerifier(agentBase)
-	require.NoError(t, err)
-
-	token := testJWT(t, "user", "", "")
+	iss := newTestIssuer(t)
+	verifier := iss.verifier(t, agentBase)
+	token := iss.token(t, "")
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, agentBase+"/run", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 
@@ -250,43 +248,49 @@ func TestProofVerifierAcceptsAnUnboundBearerToken(t *testing.T) {
 func TestProofVerifierBoundsItsReplayCache(t *testing.T) {
 	t.Parallel()
 
-	verifier, err := NewProofVerifier(agentBase)
-	require.NoError(t, err)
-
+	verifier := newTestIssuer(t).verifier(t, agentBase)
 	now := time.Now()
 	verifier.now = func() time.Time { return now }
 
-	require.NoError(t, verifier.remember("jkt", "first"))
-
-	for i := range maxSeenProofs {
-		require.NoError(t, verifier.remember("jkt", strconv.Itoa(i)))
+	keys := maxSeenProofs / maxSeenProofsPerCaller
+	for k := range keys {
+		for i := range maxSeenProofsPerCaller {
+			require.NoError(t, verifier.remember("caller-"+strconv.Itoa(k), "jkt-"+strconv.Itoa(k), strconv.Itoa(i)))
+		}
 	}
 
-	// A full cache forgets its oldest proof rather than refuse callers.
+	// A full cache refuses a new proof and keeps the old ones, so a replay
+	// of an accepted proof is still refused.
+	require.ErrorIs(t, verifier.remember("caller-new", "jkt-new", "first"), ErrReplayCacheFull)
+	require.ErrorContains(t, verifier.remember("caller-0", "jkt-0", "0"), "already used")
 	assert.Len(t, verifier.seen, maxSeenProofs)
-	require.NoError(t, verifier.remember("jkt", "first"))
-	require.ErrorContains(t, verifier.remember("jkt", strconv.Itoa(maxSeenProofs-1)), "already used")
+
+	// After the window, the old proofs leave the cache.
+	now = now.Add(seenFor + time.Second)
+
+	require.NoError(t, verifier.remember("caller-new", "jkt-new", "first"))
+	assert.Len(t, verifier.seen, 1)
+	// The counts of the callers that left the cache are gone too.
+	assert.Equal(t, map[string]int{"caller-new": 1}, verifier.perCaller)
 }
 
 func TestProofVerifierForgetsAProofAfterTheWindow(t *testing.T) {
 	t.Parallel()
 
-	verifier, err := NewProofVerifier(agentBase)
-	require.NoError(t, err)
-
+	verifier := newTestIssuer(t).verifier(t, agentBase)
 	now := time.Now()
 	verifier.now = func() time.Time { return now }
 
-	require.NoError(t, verifier.remember("jkt", "a"))
+	require.NoError(t, verifier.remember("caller", "jkt", "a"))
 
 	// The latest instant a proof can still pass the iat check is inside seenFor.
 	now = now.Add(proofMaxAge + 2*proofLeeway)
 
-	require.ErrorContains(t, verifier.remember("jkt", "a"), "already used")
+	require.ErrorContains(t, verifier.remember("caller", "jkt", "a"), "already used")
 
 	now = now.Add(2 * time.Second)
 
-	require.NoError(t, verifier.remember("jkt", "a"))
+	require.NoError(t, verifier.remember("caller", "jkt", "a"))
 	assert.Len(t, verifier.seen, 1)
 }
 
@@ -294,8 +298,8 @@ func TestNewProofVerifierValidatesTheBaseURL(t *testing.T) {
 	t.Parallel()
 
 	for _, bad := range []string{"", "/run", "ftp://agent", "http://u@agent", "http://agent?x=1", "http://agent#y"} {
-		_, err := NewProofVerifier(bad)
-		require.Error(t, err, bad)
+		_, err := NewProofVerifier(ProofVerifierConfig{BaseURL: bad, Issuer: testIssuerURL, Audience: testAgentAud, JWKSURL: "https://issuer.example.com/jwks"})
+		require.ErrorContains(t, err, "base URL", bad)
 	}
 }
 
@@ -312,7 +316,9 @@ func TestAgentChainChecksTheProofOnArrival(t *testing.T) {
 	received := make(chan string, 1)
 	agentB := httptest.NewUnstartedServer(nil)
 
-	verifier, err := NewProofVerifier("http://" + agentB.Listener.Addr().String())
+	verifier, err := NewProofVerifier(ProofVerifierConfig{
+		BaseURL: "http://" + agentB.Listener.Addr().String(), Issuer: testIssuerURL, Audience: nextHop, JWKSURL: f.server.URL + "/jwks",
+	})
 	require.NoError(t, err)
 
 	agentB.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -378,7 +384,8 @@ func TestProofVerifierRefusesABadProofHeader(t *testing.T) {
 	jkt, err := jwkThumbprint(jwk)
 	require.NoError(t, err)
 
-	token := testJWT(t, "user", "", jkt)
+	iss := newTestIssuer(t)
+	token := iss.token(t, jkt)
 	good := proofClaims{JTI: "j", HTM: http.MethodPost, HTU: agentBase + "/run", IAT: time.Now().Unix(), ATH: accessTokenHash(token)}
 	jwkMap := map[string]any{"kty": "EC", "crv": "P-256", "x": jwk.X, "y": jwk.Y}
 	withJWK := func(change func(map[string]any)) map[string]any {
@@ -410,14 +417,13 @@ func TestProofVerifierRefusesABadProofHeader(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			verifier, err := NewProofVerifier(agentBase)
-			require.NoError(t, err)
+			verifier := iss.verifier(t, agentBase)
 
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, agentBase+"/run", nil)
 			req.Header.Set("Authorization", "DPoP "+token)
 			req.Header.Set("DPoP", craftedProof(t, key, tt.header, tt.claims, tt.sigLen))
 
-			_, err = verifier.SubjectToken(req)
+			_, err := verifier.SubjectToken(req)
 			if tt.want == "" {
 				require.NoError(t, err)
 
@@ -433,7 +439,8 @@ func TestProofVerifierIATWindowEdges(t *testing.T) {
 	t.Parallel()
 
 	signer, jkt := testSigner(t)
-	token := testJWT(t, "user", "", jkt)
+	iss := newTestIssuer(t)
+	token := iss.token(t, jkt)
 	now := time.Unix(time.Now().Unix(), 0)
 
 	for offset, ok := range map[time.Duration]bool{
@@ -442,12 +449,10 @@ func TestProofVerifierIATWindowEdges(t *testing.T) {
 		proofLeeway:                              true,
 		proofLeeway + time.Second:                false,
 	} {
-		verifier, err := NewProofVerifier(agentBase)
-		require.NoError(t, err)
-
+		verifier := iss.verifier(t, agentBase)
 		verifier.now = func() time.Time { return now }
 
-		_, err = verifier.SubjectToken(agentRequest(t, signer, "/run", agentBase+"/run", token, now.Add(offset)))
+		_, err := verifier.SubjectToken(agentRequest(t, signer, "/run", agentBase+"/run", token, now.Add(offset)))
 		if ok {
 			require.NoError(t, err, offset)
 		} else {
@@ -460,18 +465,17 @@ func TestProofVerifierURLShapes(t *testing.T) {
 	t.Parallel()
 
 	signer, jkt := testSigner(t)
-	token := testJWT(t, "user", "", jkt)
+	iss := newTestIssuer(t)
+	token := iss.token(t, jkt)
 
 	// A base URL with a path prefix.
-	verifier, err := NewProofVerifier(agentBase + "/agent-b/")
-	require.NoError(t, err)
+	verifier := iss.verifier(t, agentBase+"/agent-b/")
 
-	_, err = verifier.SubjectToken(agentRequest(t, signer, "/run", agentBase+"/agent-b/run", token, time.Now()))
+	_, err := verifier.SubjectToken(agentRequest(t, signer, "/run", agentBase+"/agent-b/run", token, time.Now()))
 	require.NoError(t, err)
 
 	// A request with no path signs "/" and the server sees "/".
-	verifier, err = NewProofVerifier(agentBase)
-	require.NoError(t, err)
+	verifier = iss.verifier(t, agentBase)
 
 	target, err := url.Parse(agentBase)
 	require.NoError(t, err)
@@ -485,10 +489,10 @@ func TestProofVerifierChecksTheReceivedPath(t *testing.T) {
 	t.Parallel()
 
 	signer, jkt := testSigner(t)
-	token := testJWT(t, "user", "", jkt)
+	iss := newTestIssuer(t)
+	token := iss.token(t, jkt)
 
-	verifier, err := NewProofVerifier(agentBase)
-	require.NoError(t, err)
+	verifier := iss.verifier(t, agentBase)
 
 	var got error
 
