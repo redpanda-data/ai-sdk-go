@@ -105,6 +105,12 @@ def found(variants, text):
     return False
 
 ANY = re.compile(r"(fable|opus|sonnet|haiku|mythos)[ \-]?\d", re.I)
+EVIDENCE_SKIP = {"anthropic-tool-search", "anthropic-features"}  # grep these for capabilities
+
+def strict_lines(page, nre):
+    """Evidence for the judge: only the lines that name the model."""
+    return [] if page in EVIDENCE_SKIP else [l for l in pages.get(page, "").split("\n") if nre.search(l)]
+
 def lines_naming(page, nre):
     out, mine = [], False
     for l in pages.get(page, "").split("\n"):
@@ -229,12 +235,12 @@ for p in snap["providers"]:
                     ok = derived_ok(field, val, conf)
                 results.append(dict(prov=prov, id=o["id"], field=field, value=val, perturbed=True, ok=ok))
         # rows the judge always sees: effort / capability lines naming the model
-        add_pack("anthropic-effort", lines_naming("anthropic-effort", nre))
+        add_pack("anthropic-effort", strict_lines("anthropic-effort", nre))
         if any_unconfirmed:
             add_pack(own_prefix + key(f), [l for l in own.split("\n") if l.strip()][:0] or
                      [l for l in own.split("\n") if re.search(r"\$|token|context|output|date|deprecat|retire", l, re.I)])
             for s in shared:
-                add_pack(s, lines_naming(s, nre))
+                add_pack(s, strict_lines(s, nre))
 
 # model facts: release and knowledge dates, checked on every anthropic page line naming the model
 for mid, fct in facts.items():
@@ -257,9 +263,7 @@ for mid, fct in facts.items():
             if not ok and not i:
                 add_pack("anthropic-model-" + key(f), [l for l in own.split("\n") if re.search(r"release|cutoff|knowledge|20\d\d", l, re.I)])
 
-for w in WHOLE:
-    if w in pages:
-        pack.append(f"=== {w} (whole)\n{pages[w]}")
+lifecycle = [f"=== {w} (whole)\n{pages[w]}" for w in WHOLE if w in pages]
 
 real = [r for r in results if not r["perturbed"]]
 pert = [r for r in results if r["perturbed"]]
@@ -267,7 +271,7 @@ summary = dict(
     checked=len(real), confirmed=sum(r["ok"] for r in real),
     unconfirmed=[f'{r["prov"]}/{r["id"]} {r["field"]}={r["value"]}' for r in real if not r["ok"]],
     perturbed=len(pert), false_confirmed=[f'{r["prov"]}/{r["id"]} {r["field"]}={r["value"]}' for r in pert if r["ok"]],
-    pack_chars=sum(len(x) + 1 for x in pack), raw_chars=sum(len(t) for t in pages.values()),
+    pack_chars=sum(len(x) + 1 for x in pack) + sum(len(x) for x in lifecycle), raw_chars=sum(len(t) for t in pages.values()),
 )
 def show(field, v):
     if field.startswith("pricing."):
@@ -310,5 +314,20 @@ if pack_out:
         "## Evidence: effort rows, and the lines naming each model with an unconfirmed value",
         "",
     ]
-    open(pack_out, "w").write("\n".join(head + pack) + "\n")
+    # Evidence in files of at most 45k chars, so each stays under Read's size limit.
+    head = head[:-3] + ["Evidence (effort rows, and the lines naming each model with an unconfirmed value) is in",
+                        "the pack-evidence-N.md files next to this one; the lifecycle pages are in pack-lifecycle.md."]
+    open(pack_out, "w").write("\n".join(head) + "\n")
+    chunks, cur = [], []
+    for l in pack:
+        if cur and sum(len(x) + 1 for x in cur) + len(l) > 45000:
+            chunks.append(cur); cur = []
+        cur.append(l)
+    chunks += [cur] if cur else []
+    for n, c in enumerate(chunks, 1):
+        open(re.sub(r"(\.md)?$", f"-evidence-{n}.md", pack_out, count=1), "w").write(
+            f"# Evidence {n} of {len(chunks)} (no model)\n\n" + "\n".join(c) + "\n")
+    # The lifecycle pages whole, in a file of their own so each stays under Read's size limit.
+    open(re.sub(r"(\.md)?$", "-lifecycle.md", pack_out, count=1), "w").write(
+        "# Lifecycle pages, whole (no model)\n\n" + "\n\n".join(lifecycle) + "\n")
 print(json.dumps(summary, indent=1))
