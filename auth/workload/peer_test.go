@@ -54,7 +54,12 @@ type fakeIssuer struct {
 	// tokenType and expiresIn shape the success response.
 	tokenType string
 	expiresIn int64
-	// failWith makes the endpoint answer every token request with an error.
+	// unknownAudience is an audience that is not a service. The endpoint
+	// refuses it with invalid_target before it checks the proof, as the
+	// workspace issuer does.
+	unknownAudience string
+	// failWith makes the endpoint answer with an error each token request
+	// that passes the proof, nonce and assertion checks.
 	failWith *TokenError
 
 	tokenRequests int
@@ -190,14 +195,14 @@ func (f *fakeIssuer) serveToken(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	f.audiences = append(f.audiences, form.Get("audience"))
-	f.assertions = append(f.assertions, form.Get("client_assertion"))
-
-	if len(form["client_assertion"]) != 1 || form.Get("client_assertion") != f.assertion {
-		f.writeOAuthError(w, http.StatusUnauthorized, "invalid_client", "unknown service account token")
+	if form.Get("audience") == f.unknownAudience {
+		f.writeOAuthError(w, http.StatusBadRequest, "invalid_target", "no such service")
 
 		return
 	}
+
+	f.audiences = append(f.audiences, form.Get("audience"))
+	f.assertions = append(f.assertions, form.Get("client_assertion"))
 
 	claims, jkt, err := f.verifyProof(req.Header.Values("DPoP"), http.MethodPost, f.tokenURL())
 	if err != nil {
@@ -210,14 +215,22 @@ func (f *fakeIssuer) serveToken(w http.ResponseWriter, req *http.Request) {
 		f.failf("token request proof has ath")
 	}
 
-	if f.failWith != nil {
-		f.writeOAuthError(w, f.failWith.StatusCode, f.failWith.Code, f.failWith.Description)
+	// The workspace issuer checks the proof and its nonce before the client
+	// assertion, so a client with no current nonce gets use_dpop_nonce first.
+	if f.alwaysNewNonce || claims.Nonce != f.nonce {
+		f.writeOAuthError(w, http.StatusBadRequest, "use_dpop_nonce", "use the DPoP-Nonce header")
 
 		return
 	}
 
-	if f.alwaysNewNonce || claims.Nonce != f.nonce {
-		f.writeOAuthError(w, http.StatusBadRequest, "use_dpop_nonce", "use the DPoP-Nonce header")
+	if len(form["client_assertion"]) != 1 || form.Get("client_assertion") != f.assertion {
+		f.writeOAuthError(w, http.StatusUnauthorized, "invalid_client", "unknown service account token")
+
+		return
+	}
+
+	if f.failWith != nil {
+		f.writeOAuthError(w, f.failWith.StatusCode, f.failWith.Code, f.failWith.Description)
 
 		return
 	}
@@ -333,6 +346,8 @@ func (f *fakeIssuer) verifyProof(values []string, method, htu string) (proofClai
 	switch {
 	case claims.JTI == "":
 		return proofClaims{}, "", errors.New("proof has no jti")
+	// The workspace issuer records a jti only after every other check, so
+	// this fake, which records it on each verified proof, is stricter.
 	case f.jtis[claims.JTI]:
 		return proofClaims{}, "", errors.New("proof jti replayed")
 	case claims.HTM != method:

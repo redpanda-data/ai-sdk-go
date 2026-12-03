@@ -409,22 +409,25 @@ func TestProofClaims(t *testing.T) {
 func TestTransportSurfacesTokenErrors(t *testing.T) {
 	t.Parallel()
 
+	// requests is the number of token requests: the workspace issuer checks
+	// the audience before the proof, and the assertion after the nonce.
 	tests := []struct {
-		name  string
-		setup func(*fakeIssuer)
-		want  *TokenError
+		name     string
+		setup    func(*fakeIssuer)
+		want     *TokenError
+		requests int
 	}{
 		{
-			name:  "invalid client",
-			setup: func(f *fakeIssuer) { f.assertion = "another-token" },
-			want:  &TokenError{StatusCode: http.StatusUnauthorized, Code: "invalid_client", Description: "unknown service account token"},
+			name:     "invalid client",
+			setup:    func(f *fakeIssuer) { f.assertion = "another-token" },
+			want:     &TokenError{StatusCode: http.StatusUnauthorized, Code: "invalid_client", Description: "unknown service account token"},
+			requests: 2,
 		},
 		{
-			name: "invalid target",
-			setup: func(f *fakeIssuer) {
-				f.failWith = &TokenError{StatusCode: http.StatusBadRequest, Code: "invalid_target", Description: "no such service"}
-			},
-			want: &TokenError{StatusCode: http.StatusBadRequest, Code: "invalid_target", Description: "no such service"},
+			name:     "invalid target",
+			setup:    func(f *fakeIssuer) { f.unknownAudience = testAudience },
+			want:     &TokenError{StatusCode: http.StatusBadRequest, Code: "invalid_target", Description: "no such service"},
+			requests: 1,
 		},
 	}
 	for _, tt := range tests {
@@ -445,6 +448,11 @@ func TestTransportSurfacesTokenErrors(t *testing.T) {
 			require.ErrorAs(t, err, &tokenErr)
 			assert.Equal(t, tt.want, tokenErr)
 			assert.Contains(t, err.Error(), tt.want.Code)
+
+			f.mu.Lock()
+			defer f.mu.Unlock()
+
+			assert.Equal(t, tt.requests, f.tokenRequests)
 		})
 	}
 }
