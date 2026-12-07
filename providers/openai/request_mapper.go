@@ -401,16 +401,23 @@ func (*RequestMapper) mapRoleToAPI(role llm.MessageRole) (responses.EasyInputMes
 
 // mapToolDefinitions converts unified tool definitions to OpenAI Responses API function tools.
 // Each tool definition is mapped to a FunctionTool variant in the ToolUnionParam.
-func (rm *RequestMapper) mapToolDefinitions(tools []llm.ToolDefinition) ([]responses.ToolUnionParam, error) {
+func (*RequestMapper) mapToolDefinitions(tools []llm.ToolDefinition) ([]responses.ToolUnionParam, error) {
 	apiTools := make([]responses.ToolUnionParam, 0, len(tools))
 
 	for _, tool := range tools {
 		// Parse the parameters JSON schema
 		var parametersMap map[string]any
+
 		if len(tool.Parameters) > 0 {
-			err := json.Unmarshal(tool.Parameters, &parametersMap)
-			if err != nil {
+			// Keep schema values raw so numeric constraints retain their precision.
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(tool.Parameters, &fields); err != nil {
 				return nil, fmt.Errorf("invalid parameters JSON for tool %s: %w", tool.Name, err)
+			}
+
+			parametersMap = make(map[string]any, len(fields))
+			for name, value := range fields {
+				parametersMap[name] = value
 			}
 		} else {
 			// If no parameters provided, use an empty object schema
@@ -420,17 +427,14 @@ func (rm *RequestMapper) mapToolDefinitions(tools []llm.ToolDefinition) ([]respo
 			}
 		}
 
-		// Apply OpenAI schema transformation to ensure compatibility
-		// This ensures all properties are marked as required and uses union types for optional fields
-		adaptedSchema := rm.schemaMapper.AdaptSchemaForOpenAI(parametersMap)
-
 		// Create function tool parameter
 		functionTool := &responses.FunctionToolParam{
 			Type:        constant.Function(""),
 			Name:        tool.Name,
 			Description: param.NewOpt(tool.Description),
-			Parameters:  adaptedSchema,      // Use the OpenAI-adapted schema
-			Strict:      param.NewOpt(true), // Enable strict parameter validation for reliability
+			Parameters:  parametersMap,
+			// If omitted, Responses can infer strict mode from the schema and make optional arguments required.
+			Strict: param.NewOpt(false),
 		}
 
 		// Create the tool union parameter with the function variant

@@ -23,6 +23,7 @@ import (
 	"github.com/openai/openai-go/v3/shared"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
@@ -491,7 +492,8 @@ func TestToolMapping(t *testing.T) {
 							"location": {
 								"type": "string",
 								"description": "The city and state/country"
-							}
+							},
+							"station": {"type": "integer", "maximum": 9007199254740993}
 						},
 						"required": ["location"]
 					}`),
@@ -505,17 +507,16 @@ func TestToolMapping(t *testing.T) {
 				tool := tools[0]
 				require.NotNil(t, tool.OfFunction)
 				assert.Equal(t, "get_weather", tool.OfFunction.Name)
-				assert.True(t, tool.OfFunction.Strict.Value)
+				assert.False(t, tool.OfFunction.Strict.Value)
 				assert.Equal(t, "Get current weather information for a location", tool.OfFunction.Description.Value)
 
-				// Verify parameters structure
-				params := tool.OfFunction.Parameters
-				assert.Equal(t, "object", params["type"])
-				properties, ok := params["properties"].(map[string]any)
-				require.True(t, ok)
-				location, ok := properties["location"].(map[string]any)
-				require.True(t, ok)
-				assert.Equal(t, "string", location["type"])
+				encoded, err := json.Marshal(tool)
+				require.NoError(t, err)
+
+				params := gjson.GetBytes(encoded, "parameters")
+				assert.Equal(t, "object", params.Get("type").String())
+				assert.Equal(t, "string", params.Get("properties.location.type").String())
+				assert.Equal(t, "9007199254740993", params.Get("properties.station.maximum").Raw)
 			},
 		},
 		{
@@ -613,6 +614,56 @@ func TestToolMapping(t *testing.T) {
 			if tt.validate != nil {
 				tt.validate(t, tools)
 			}
+		})
+	}
+}
+
+func TestRequestSchemaMapping(t *testing.T) {
+	t.Parallel()
+
+	const note = `{"type":"object","properties":{"title":{"type":"string"},"id":{"type":"string"}},"required":["title"]}`
+	const nested = `{"type":"object","properties":{"notes":{"type":"array","items":{"type":"object","properties":{
+		"url":{"type":"string","format":"uri"},"metadata":{"type":"object","additionalProperties":true}
+	}}}}}`
+
+	for _, tc := range []struct {
+		name                            string
+		req                             llm.Request
+		path, strict, schemaKey, schema string
+	}{
+		{
+			name: "required and optional tool arguments",
+			req:  llm.Request{Tools: []llm.ToolDefinition{{Name: "write_note", Parameters: json.RawMessage(note)}}},
+			path: "tools.0", strict: "false", schemaKey: "parameters", schema: note,
+		},
+		{
+			name: "nested arguments in a deferred namespace tool",
+			req:  llm.Request{ToolSearch: true, Tools: []llm.ToolDefinition{{Name: "import_notes", Parameters: json.RawMessage(nested), Deferred: true, Group: llm.ToolGroup{Name: "notes"}}}},
+			path: "tools.0.tools.0", strict: "false", schemaKey: "parameters", schema: nested,
+		},
+		{
+			name: "no parameters",
+			req:  llm.Request{Tools: []llm.ToolDefinition{{Name: "ping"}}},
+			path: "tools.0", strict: "false", schemaKey: "parameters", schema: `{"type":"object","properties":{}}`,
+		},
+		{
+			name: "structured output",
+			req:  llm.Request{ResponseFormat: &llm.ResponseFormat{Type: llm.ResponseFormatJSONSchema, JSONSchema: &llm.JSONSchema{Name: "note", Schema: json.RawMessage(note)}}},
+			path: "text.format", strict: "true", schemaKey: "schema",
+			schema: `{"type":"object","properties":{"title":{"type":"string"},"id":{"type":["string","null"]}},"required":["title","id"],"additionalProperties":false}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			params, err := NewRequestMapper(&Config{}).ToProvider(&tc.req)
+			require.NoError(t, err)
+			body, err := json.Marshal(params)
+			require.NoError(t, err)
+
+			obj := gjson.GetBytes(body, tc.path)
+			assert.Equal(t, tc.strict, obj.Get("strict").Raw)
+			assert.JSONEq(t, tc.schema, obj.Get(tc.schemaKey).Raw)
 		})
 	}
 }

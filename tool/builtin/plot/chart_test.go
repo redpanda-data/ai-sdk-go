@@ -73,7 +73,12 @@ func TestChartToolAcceptsStrictProviderArguments(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, mapped.Tools, 1)
 			require.NotNil(t, mapped.Tools[0].OfFunction)
-			require.True(t, mapped.Tools[0].OfFunction.Strict.Value)
+			require.True(t, mapped.Tools[0].OfFunction.Strict.Valid())
+			require.False(t, mapped.Tools[0].OfFunction.Strict.Value)
+
+			schema, err := json.Marshal(mapped.Tools[0].OfFunction.Parameters)
+			require.NoError(t, err)
+			require.JSONEq(t, string(request.Tools[0].Parameters), string(schema))
 
 			return mapped.Tools[0].OfFunction.Parameters
 		},

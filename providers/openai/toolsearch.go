@@ -28,7 +28,7 @@ const (
 	outputTypeToolSearchOutput = "tool_search_output"
 )
 
-// Reuse the ordinary schema mapper; native loading only changes their exposure.
+// Native loading changes tool exposure, not function parameters or strictness.
 func nativeSearchTools(defs []llm.ToolDefinition, mapped []responses.ToolUnionParam) []responses.ToolUnionParam {
 	tools := make([]responses.ToolUnionParam, 0, len(mapped)+1)
 	groups := make(map[string]*responses.NamespaceToolParam)

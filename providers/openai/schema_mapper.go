@@ -22,7 +22,7 @@ import (
 )
 
 // openAISupportedStringFormats is the set of JSON Schema string "format" values
-// OpenAI Structured Outputs / strict function calling accepts. Any other value
+// OpenAI Structured Outputs accepts. Any other value
 // (e.g. "byte", "uri", "uri-reference") is rejected with a 400.
 // See https://platform.openai.com/docs/guides/structured-outputs.
 var openAISupportedStringFormats = map[string]bool{
@@ -37,7 +37,7 @@ var openAISupportedStringFormats = map[string]bool{
 	"uuid":      true,
 }
 
-// stripUnsupportedKeywords removes JSON Schema keywords OpenAI strict mode
+// stripUnsupportedKeywords removes JSON Schema keywords OpenAI Structured Outputs
 // rejects outright. These are annotations/constraints whose removal does not
 // change a value's type, so dropping them is lossless for decoding (a base64
 // "bytes" field, for example, is still a string).
@@ -80,14 +80,12 @@ func appendBase64Hint(obj map[string]any) {
 	obj["description"] = hint
 }
 
-// SchemaMapper transforms standard JSON Schemas to OpenAI-compatible schemas.
-// Notes:
-// - All object properties must be listed in "required"; optionality is represented by nullability.
-// - For Structured Outputs / strict tools, objects should have additionalProperties: false.
+// SchemaMapper adapts response format schemas for OpenAI Structured Outputs.
+// It closes objects and makes all properties required, allowing null for optional ones.
 // See: https://platform.openai.com/docs/guides/structured-outputs
 type SchemaMapper struct{}
 
-// NewSchemaMapper creates a new SchemaMapper for schema transformations.
+// NewSchemaMapper creates a new SchemaMapper for structured output.
 func NewSchemaMapper() *SchemaMapper { return &SchemaMapper{} }
 
 // AdaptSchemaForOpenAI returns a transformed deep copy, never mutating the input.
