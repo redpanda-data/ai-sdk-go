@@ -166,8 +166,8 @@ func entries() []catalog.Entry {
 				Deprecated: catalog.MustDate("2026-06-11"),
 				Retires:    catalog.MustDate("2026-12-11"),
 				// Recommended replacement per
-				// https://developers.openai.com/api/docs/deprecations (read 2026-11-16).
-				ReplacedBy: ModelGPT6_1Sol,
+				// https://developers.openai.com/api/docs/deprecations (read 2026-12-07).
+				ReplacedBy: ModelGPT6_2Sol,
 			},
 			Pricing: pricing.FlatInfo(1.25, 10.00, 0.125).
 				WithOverride(batchTier, flatCard(0.625, 5.00, 0.0625)).
@@ -256,7 +256,9 @@ func entries() []catalog.Entry {
 				Available:  catalog.MustDate("2025-11-13"),
 				Deprecated: catalog.MustDate("2026-10-01"),
 				Retires:    catalog.MustDate("2027-04-01"),
-				ReplacedBy: ModelGPT6Sol,
+				// Recommended replacement per
+				// https://developers.openai.com/api/docs/deprecations (read 2026-12-07).
+				ReplacedBy: ModelGPT6_2Sol,
 			},
 			// $1.25 / $10.00 / $0.125 per M (input / output / cached input).
 			Pricing: pricing.FlatInfo(1.25, 10.00, 0.125).
@@ -620,29 +622,28 @@ func entries() []catalog.Entry {
 				))),
 		// "gpt-5.6" is OpenAI's official alias for Sol.
 		gpt56Entry(ModelGPT5_6Sol, catalog.ModelGPT5_6Sol, []string{ModelGPT5_6},
-			// Per M tokens: $4.00 input, $20.00 output, $0.40 cached input, $5.00 cache write.
-			// Promotional pricing, "available until November 30, 2026" per
-			// developers.openai.com/api/docs/pricing (read 2026-11-12); the Batch,
-			// Flex, and Fast cards below are priced off the same promotional rates.
-			// Above 272K: $8.00 input, $30.00 output, $0.80 cached input, $10.00 cache write.
+			// Rates from https://developers.openai.com/api/docs/pricing (read 2026-12-07),
+			// after the promotional pricing that ran until November 30, 2026.
+			// Per M tokens: $5.00 input, $30.00 output, $0.50 cached input, $6.25 cache write.
+			// Above 272K: $10.00 input, $45.00 output, $1.00 cached input, $12.50 cache write.
 			pricing.TieredInfo(
-				pricing.NewRates(4.00, 20.00, 0.40).WithCacheCreation(0, 0, 5.00),
+				pricing.NewRates(5.00, 30.00, 0.50).WithCacheCreation(0, 0, 6.25),
 				pricing.Bracket{
 					MinContextTokens: 272_001,
-					Rates:            pricing.NewRates(8.00, 30.00, 0.80).WithCacheCreation(0, 0, 10.00),
+					Rates:            pricing.NewRates(10.00, 45.00, 1.00).WithCacheCreation(0, 0, 12.50),
 				},
 			).
 				WithOverride(batchTier, tieredCard(
-					pricing.NewRates(2.00, 10.00, 0.20).WithCacheCreation(0, 0, 2.50),
-					pricing.NewRates(4.00, 15.00, 0.40).WithCacheCreation(0, 0, 5.00),
+					pricing.NewRates(2.50, 15.00, 0.25).WithCacheCreation(0, 0, 3.125),
+					pricing.NewRates(5.00, 22.50, 0.50).WithCacheCreation(0, 0, 6.25),
 				)).
 				WithOverride(flexTier, tieredCard(
-					pricing.NewRates(2.00, 10.00, 0.20).WithCacheCreation(0, 0, 2.50),
-					pricing.NewRates(4.00, 15.00, 0.40).WithCacheCreation(0, 0, 5.00),
+					pricing.NewRates(2.50, 15.00, 0.25).WithCacheCreation(0, 0, 3.125),
+					pricing.NewRates(5.00, 22.50, 0.50).WithCacheCreation(0, 0, 6.25),
 				)).
 				WithOverride(fastTier, tieredCard(
-					pricing.NewRates(8.00, 40.00, 0.80).WithCacheCreation(0, 0, 10.00),
-					pricing.NewRates(16.00, 60.00, 1.60).WithCacheCreation(0, 0, 20.00),
+					pricing.NewRates(10.00, 60.00, 1.00).WithCacheCreation(0, 0, 12.50),
+					pricing.NewRates(20.00, 90.00, 2.00).WithCacheCreation(0, 0, 25.00),
 				))),
 
 		// GPT-5.5 (May 2026 Flagship)
@@ -847,8 +848,8 @@ func entries() []catalog.Entry {
 				Deprecated: catalog.MustDate("2026-06-11"),
 				Retires:    catalog.MustDate("2026-12-11"),
 				// Recommended replacement per
-				// https://developers.openai.com/api/docs/deprecations (read 2026-11-16).
-				ReplacedBy: ModelGPT6_1Sol,
+				// https://developers.openai.com/api/docs/deprecations (read 2026-12-07).
+				ReplacedBy: ModelGPT6_2Sol,
 			},
 			Pricing: pricing.FlatInfo(2.00, 8.00, 0.50).
 				WithOverride(batchTier, flatCard(1.00, 4.00, 0)).
@@ -1045,8 +1046,9 @@ func entries() []catalog.Entry {
 				Deprecated: catalog.MustDate("2026-06-11"),
 				Retires:    catalog.MustDate("2026-12-11"),
 				// Recommended replacement per
-				// https://developers.openai.com/api/docs/deprecations (read 2026-11-16).
-				ReplacedBy: ModelGPT6_1Sol,
+				// https://developers.openai.com/api/docs/deprecations (read 2026-12-07):
+				// gpt-6.2-sol with reasoning.mode pro.
+				ReplacedBy: ModelGPT6_2Sol,
 			},
 			Pricing: pricing.FlatInfo(20.00, 80.00, 0).
 				WithOverride(batchTier, flatCard(10.00, 40.00, 0)),

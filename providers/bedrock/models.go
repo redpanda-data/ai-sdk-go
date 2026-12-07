@@ -1946,11 +1946,16 @@ var bedrockFamilies = []family{
 		Reasoning:     gpt56Reasoning,
 		// Model launch date on the card (read 2026-11-04).
 		Life: catalog.Lifecycle{Available: catalog.MustDate("2026-07-13")},
+		// In-region rates from the AWS price list
+		// (https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrockFoundationModels/current/us-east-1/index.json,
+		// read 2026-12-07), after OpenAI's promotional pricing ended on
+		// November 30, 2026. The model card still prints the promotional
+		// $4.40 / $22.00 / $0.44 / $5.50 (read 2026-12-07).
 		Rates: pricing.RateCard{
-			Base: pricing.NewRates(4.40, 22.00, 0.44).WithCacheCreation(0, 0, 5.50),
+			Base: pricing.NewRates(5.50, 33.00, 0.55).WithCacheCreation(0, 0, 6.875),
 			Brackets: []pricing.Bracket{{
 				MinContextTokens: 272_001,
-				Rates:            pricing.NewRates(8.80, 33.00, 0.88).WithCacheCreation(0, 0, 11.00),
+				Rates:            pricing.NewRates(11.00, 49.50, 1.10).WithCacheCreation(0, 0, 13.75),
 			}},
 		},
 	},

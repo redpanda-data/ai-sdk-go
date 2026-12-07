@@ -8061,19 +8061,19 @@
           "pricing": {
             "default": {
               "base": {
-                "input_microcents_per_million": 440000000,
-                "output_microcents_per_million": 2200000000,
-                "cached_input_microcents_per_million": 44000000,
-                "cache_creation_unknown_ttl_microcents_per_million": 550000000
+                "input_microcents_per_million": 550000000,
+                "output_microcents_per_million": 3300000000,
+                "cached_input_microcents_per_million": 55000000,
+                "cache_creation_unknown_ttl_microcents_per_million": 687500000
               },
               "brackets": [
                 {
                   "min_context_tokens": 272001,
                   "rates": {
-                    "input_microcents_per_million": 880000000,
-                    "output_microcents_per_million": 3300000000,
-                    "cached_input_microcents_per_million": 88000000,
-                    "cache_creation_unknown_ttl_microcents_per_million": 1100000000
+                    "input_microcents_per_million": 1100000000,
+                    "output_microcents_per_million": 4950000000,
+                    "cached_input_microcents_per_million": 110000000,
+                    "cache_creation_unknown_ttl_microcents_per_million": 1375000000
                   }
                 }
               ]
@@ -8084,7 +8084,7 @@
             "available": "2026-07-13"
           },
           "derived": {
-            "price_tier": "medium",
+            "price_tier": "high",
             "replacement": "openai/gpt-6-astra"
           }
         },
@@ -17486,11 +17486,11 @@
             "available": "2025-08-07",
             "deprecated": "2026-06-11",
             "retires": "2026-12-11",
-            "replaced_by": "gpt-6.1-sol"
+            "replaced_by": "gpt-6.2-sol"
           },
           "derived": {
             "price_tier": "medium",
-            "replacement": "openai/gpt-6.1-sol"
+            "replacement": "openai/gpt-6.2-sol"
           }
         },
         {
@@ -17833,11 +17833,11 @@
             "available": "2025-11-13",
             "deprecated": "2026-10-01",
             "retires": "2027-04-01",
-            "replaced_by": "gpt-6-sol"
+            "replaced_by": "gpt-6.2-sol"
           },
           "derived": {
             "price_tier": "medium",
-            "replacement": "openai/gpt-6-sol"
+            "replacement": "openai/gpt-6.2-sol"
           }
         },
         {
@@ -18982,19 +18982,19 @@
           "pricing": {
             "default": {
               "base": {
-                "input_microcents_per_million": 400000000,
-                "output_microcents_per_million": 2000000000,
-                "cached_input_microcents_per_million": 40000000,
-                "cache_creation_unknown_ttl_microcents_per_million": 500000000
+                "input_microcents_per_million": 500000000,
+                "output_microcents_per_million": 3000000000,
+                "cached_input_microcents_per_million": 50000000,
+                "cache_creation_unknown_ttl_microcents_per_million": 625000000
               },
               "brackets": [
                 {
                   "min_context_tokens": 272001,
                   "rates": {
-                    "input_microcents_per_million": 800000000,
-                    "output_microcents_per_million": 3000000000,
-                    "cached_input_microcents_per_million": 80000000,
-                    "cache_creation_unknown_ttl_microcents_per_million": 1000000000
+                    "input_microcents_per_million": 1000000000,
+                    "output_microcents_per_million": 4500000000,
+                    "cached_input_microcents_per_million": 100000000,
+                    "cache_creation_unknown_ttl_microcents_per_million": 1250000000
                   }
                 }
               ]
@@ -19004,19 +19004,19 @@
                 "service_tier": "batch",
                 "rate_card": {
                   "base": {
-                    "input_microcents_per_million": 200000000,
-                    "output_microcents_per_million": 1000000000,
-                    "cached_input_microcents_per_million": 20000000,
-                    "cache_creation_unknown_ttl_microcents_per_million": 250000000
+                    "input_microcents_per_million": 250000000,
+                    "output_microcents_per_million": 1500000000,
+                    "cached_input_microcents_per_million": 25000000,
+                    "cache_creation_unknown_ttl_microcents_per_million": 312500000
                   },
                   "brackets": [
                     {
                       "min_context_tokens": 272001,
                       "rates": {
-                        "input_microcents_per_million": 400000000,
-                        "output_microcents_per_million": 1500000000,
-                        "cached_input_microcents_per_million": 40000000,
-                        "cache_creation_unknown_ttl_microcents_per_million": 500000000
+                        "input_microcents_per_million": 500000000,
+                        "output_microcents_per_million": 2250000000,
+                        "cached_input_microcents_per_million": 50000000,
+                        "cache_creation_unknown_ttl_microcents_per_million": 625000000
                       }
                     }
                   ]
@@ -19026,19 +19026,19 @@
                 "service_tier": "flex",
                 "rate_card": {
                   "base": {
-                    "input_microcents_per_million": 200000000,
-                    "output_microcents_per_million": 1000000000,
-                    "cached_input_microcents_per_million": 20000000,
-                    "cache_creation_unknown_ttl_microcents_per_million": 250000000
+                    "input_microcents_per_million": 250000000,
+                    "output_microcents_per_million": 1500000000,
+                    "cached_input_microcents_per_million": 25000000,
+                    "cache_creation_unknown_ttl_microcents_per_million": 312500000
                   },
                   "brackets": [
                     {
                       "min_context_tokens": 272001,
                       "rates": {
-                        "input_microcents_per_million": 400000000,
-                        "output_microcents_per_million": 1500000000,
-                        "cached_input_microcents_per_million": 40000000,
-                        "cache_creation_unknown_ttl_microcents_per_million": 500000000
+                        "input_microcents_per_million": 500000000,
+                        "output_microcents_per_million": 2250000000,
+                        "cached_input_microcents_per_million": 50000000,
+                        "cache_creation_unknown_ttl_microcents_per_million": 625000000
                       }
                     }
                   ]
@@ -19048,19 +19048,19 @@
                 "service_tier": "priority",
                 "rate_card": {
                   "base": {
-                    "input_microcents_per_million": 800000000,
-                    "output_microcents_per_million": 4000000000,
-                    "cached_input_microcents_per_million": 80000000,
-                    "cache_creation_unknown_ttl_microcents_per_million": 1000000000
+                    "input_microcents_per_million": 1000000000,
+                    "output_microcents_per_million": 6000000000,
+                    "cached_input_microcents_per_million": 100000000,
+                    "cache_creation_unknown_ttl_microcents_per_million": 1250000000
                   },
                   "brackets": [
                     {
                       "min_context_tokens": 272001,
                       "rates": {
-                        "input_microcents_per_million": 1600000000,
-                        "output_microcents_per_million": 6000000000,
-                        "cached_input_microcents_per_million": 160000000,
-                        "cache_creation_unknown_ttl_microcents_per_million": 2000000000
+                        "input_microcents_per_million": 2000000000,
+                        "output_microcents_per_million": 9000000000,
+                        "cached_input_microcents_per_million": 200000000,
+                        "cache_creation_unknown_ttl_microcents_per_million": 2500000000
                       }
                     }
                   ]
@@ -19073,7 +19073,7 @@
             "available": "2026-07-09"
           },
           "derived": {
-            "price_tier": "medium",
+            "price_tier": "high",
             "replacement": "openai/gpt-6-astra"
           }
         },
@@ -20528,11 +20528,11 @@
             "available": "2025-04-16",
             "deprecated": "2026-06-11",
             "retires": "2026-12-11",
-            "replaced_by": "gpt-6.1-sol"
+            "replaced_by": "gpt-6.2-sol"
           },
           "derived": {
             "price_tier": "medium",
-            "replacement": "openai/gpt-6.1-sol"
+            "replacement": "openai/gpt-6.2-sol"
           }
         },
         {
@@ -20611,11 +20611,11 @@
             "available": "2025-06-10",
             "deprecated": "2026-06-11",
             "retires": "2026-12-11",
-            "replaced_by": "gpt-6.1-sol"
+            "replaced_by": "gpt-6.2-sol"
           },
           "derived": {
             "price_tier": "high",
-            "replacement": "openai/gpt-6.1-sol"
+            "replacement": "openai/gpt-6.2-sol"
           }
         },
         {
