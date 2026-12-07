@@ -129,7 +129,7 @@ func TestGeminiRegionalOverride(t *testing.T) {
 			pricing.NewRates(1.50, 7.50, 0.075), pricing.NewRates(1.65, 8.25, 0.0825),
 		},
 		vertex.ModelGemini4Argon: {
-			pricing.NewRates(2.00, 10.00, 0.10), pricing.NewRates(2.20, 11.00, 0.11),
+			pricing.NewRates(4.00, 20.00, 0.20), pricing.NewRates(4.40, 22.00, 0.22),
 		},
 		vertex.ModelGemini38Flash: flash,
 		vertex.ModelGemini37Flash: flash,
@@ -471,6 +471,7 @@ func TestLifecycle(t *testing.T) {
 		vertex.ModelGemini25Pro:       "2026-10-20",
 		vertex.ModelClaudeSonnet45:    "2026-11-30",
 		vertex.ModelClaudeOpus45:      "2027-01-22",
+		vertex.ModelClaudeHaiku45:     "2027-02-28",
 	}
 	wantPreview := map[string]bool{
 		vertex.ModelGemini31ProPreview:  true,

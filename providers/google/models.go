@@ -27,7 +27,11 @@ const (
 	ModelGemini4Neon     = "gemini-4-neon"
 	ModelGemini4Hydrogen = "gemini-4-hydrogen"
 	ModelGemini4Carbon   = "gemini-4-carbon"
-	ModelGemini4Argon    = "gemini-4-argon"
+	// ModelGemini4Argon is Gemini 4 Argon.
+	//
+	// Deprecated: deprecated by Google on 2026-12-01; from 2026-12-15
+	// requests route to gemini-4-carbon. Use [ModelGemini4Carbon].
+	ModelGemini4Argon  = "gemini-4-argon"
 	ModelGemini38Flash = "gemini-3.8-flash"
 	// ModelGemini37Flash is Gemini 3.7 Flash.
 	//
@@ -312,12 +316,11 @@ func entries() []catalog.Entry {
 			Life: catalog.Lifecycle{
 				Available: catalog.MustDate("2026-11-10"),
 			},
-			// Google lists $2/$10 (cache $0.10) through 2026-11-30, rising
-			// to $4/$20/$0.20 on 2026-12-01
+			// Standard paid tier $4.00/$20.00, cache $0.20, since the
+			// introductory period ended on 2026-11-30
 			// (https://ai.google.dev/gemini-api/docs/pricing, read
-			// 2026-11-12). Only the rate in effect is tracked. No
-			// long-context tier is published.
-			Pricing: pricing.FlatInfo(2.00, 10.00, 0.10),
+			// 2026-12-07). No long-context tier is published.
+			Pricing: pricing.FlatInfo(4.00, 20.00, 0.20),
 		},
 		{
 			// https://ai.google.dev/gemini-api/docs/models/gemini-4-argon
@@ -340,13 +343,23 @@ func entries() []catalog.Entry {
 				MaxOutputTokens:  65536,
 				SupportedParams:  geminiNoPenaltyParams,
 			},
+			// Deprecated 2026-12-01 per the Gemini API changelog
+			// (https://ai.google.dev/gemini-api/docs/changelog, read
+			// 2026-12-07). From 2026-12-15 requests route to gemini-4-carbon,
+			// the deprecations page's replacement; that date is a floor, so
+			// Retires stays unset
+			// (https://ai.google.dev/gemini-api/docs/deprecations, read
+			// 2026-12-07).
 			Life: catalog.Lifecycle{
-				Available: catalog.MustDate("2026-10-13"),
+				Available:  catalog.MustDate("2026-10-13"),
+				Deprecated: catalog.MustDate("2026-12-01"),
+				ReplacedBy: ModelGemini4Carbon,
 			},
-			// Google lists $2/$10 (cache $0.10) through 2026-11-30, rising
-			// to $4/$20/$0.20 on 2026-12-01. Only the rate in effect is
-			// tracked. No long-context tier is published.
-			Pricing: pricing.FlatInfo(2.00, 10.00, 0.10),
+			// Standard paid tier $4.00/$20.00, cache $0.20, since the
+			// introductory period ended on 2026-11-30
+			// (https://ai.google.dev/gemini-api/docs/pricing, read
+			// 2026-12-07). No long-context tier is published.
+			Pricing: pricing.FlatInfo(4.00, 20.00, 0.20),
 		},
 		{
 			ID:           ModelGemini38Flash,

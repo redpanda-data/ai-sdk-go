@@ -116,6 +116,7 @@ const (
 
 	ModelMistralLarge3 ModelID = "mistral/mistral-large-3"
 	ModelNova2Lite     ModelID = "amazon/nova-2-lite"
+	ModelErgo10        ModelID = "amazon/ergo-1-0"
 	ModelGemma4E2B     ModelID = "google/gemma-4-e2b"
 	ModelGemma431B     ModelID = "google/gemma-4-31b"
 	ModelGemma426BA4B  ModelID = "google/gemma-4-26b-a4b"
@@ -721,6 +722,17 @@ var defaultRegistry = Registry{
 		Released:    MustDate("2025-12-02"),
 		Knowledge:   MustDate("2025-10-31"),
 		Description: "Nova 2 Lite is a fast, cost-effective reasoning model for everyday workloads that can process text, images, and videos to generate text.",
+	},
+	ModelErgo10: {
+		Publisher:   PublisherAmazon,
+		DisplayName: "Amazon Ergo-1.0", Series: "ergo",
+		// Model launch date (December 1, 2026) and knowledge cutoff (May 2026)
+		// from https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.md
+		// (read 2026-12-07).
+		Released:    MustDate("2026-12-01"),
+		Knowledge:   MustDate("2026-05-31"),
+		OpenWeights: true,
+		Description: "Amazon Ergo-1.0 is Amazon's fast, cost-effective frontier open-weight reasoning model for software engineering and agentic workflows.",
 	},
 	ModelGemma4E2B: {
 		Publisher:   PublisherGoogle,

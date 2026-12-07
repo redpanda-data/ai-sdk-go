@@ -123,6 +123,25 @@ type liveModel struct {
 	value   string         // the model ID the tests send
 	host    llm.ProviderID // the catalog that dates the model for this host
 	geo     string         // Bedrock only: the profile prefix NewModel adds to a bare ID
+	held    held           // set only while no swap passes the live tests
+}
+
+// held keeps a dated model on a setting while every swap fails the live tests.
+// It matches only this value with exactly this recorded lifecycle, so a new
+// date, a new replacement or a changed setting fails the check again.
+type held struct {
+	value    string // the model ID kept
+	recorded string // the lifecycle the catalog records, as the check prints it
+}
+
+// vertexClaudeHeld keeps Claude Haiku 4.5 on the Vertex AI tests until it
+// retires. The test project grants only Haiku 4.5 and Sonnet 5, and Sonnet 5
+// fails the live suite: it thinks adaptively and skips thinking on the
+// reasoning question, and its over-window request gets a 404, not an overflow
+// error. Remove this when the project grants a replacement that passes.
+var vertexClaudeHeld = held{
+	value:    vertex.ModelClaudeHaiku45, //nolint:staticcheck // the hold names the retiring model on purpose
+	recorded: "Retires 2027-02-28, ReplacedBy " + vertex.ModelClaudeHaiku55,
 }
 
 // liveTestModels is every shared model setting in providers/*/*test whose host
@@ -142,8 +161,8 @@ func liveTestModels() []liveModel {
 		{setting: "openaitest.TestModelName", value: openaitest.TestModelName, host: openai.ProviderName},
 		{setting: "openaitest.TestReasoningModelName", value: openaitest.TestReasoningModelName, host: openai.ProviderName},
 		{setting: "vertextest.TestGeminiModelName", value: vertextest.TestGeminiModelName, host: vertex.ProviderName},
-		{setting: "vertextest.TestClaudeModelName", value: vertextest.TestClaudeModelName, host: vertex.ProviderName},
-		{setting: "vertextest.TestClaudeReasoningModelName", value: vertextest.TestClaudeReasoningModelName, host: vertex.ProviderName},
+		{setting: "vertextest.TestClaudeModelName", value: vertextest.TestClaudeModelName, host: vertex.ProviderName, held: vertexClaudeHeld},
+		{setting: "vertextest.TestClaudeReasoningModelName", value: vertextest.TestClaudeReasoningModelName, host: vertex.ProviderName, held: vertexClaudeHeld},
 		// openaicompat has no catalog of its own: each setting is dated by the
 		// host its tests point the client at.
 		{setting: "openaicompattest.TestModelName", value: openaicompattest.TestModelName, host: openai.ProviderName},
@@ -173,6 +192,12 @@ func TestCheckLiveTestModels(t *testing.T) {
 
 	openaiModel := func(value string) liveModel {
 		return liveModel{setting: "openaitest.TestReasoningModelName", value: value, host: openai.ProviderName}
+	}
+	heldModel := func(value, recorded string) liveModel {
+		m := openaiModel(value)
+		m.held = held{value: "gpt-5.4", recorded: recorded}
+
+		return m
 	}
 	bedrockModel := func(value string) liveModel {
 		return liveModel{setting: "bedrocktest.TestModelName", value: value, host: bedrock.ProviderName, geo: "us"}
@@ -252,6 +277,17 @@ func TestCheckLiveTestModels(t *testing.T) {
 		},
 		// NewModel calls an ID the catalog already knows as it is.
 		{"bedrock offering ID", bedrockModel("us.anthropic.claude-opus-4-5-20251101-v1:0"), ""},
+		{"held with the recorded lifecycle", heldModel("gpt-5.4", "Retires 2099-01-01, ReplacedBy gpt-5.6-sol"), ""},
+		{
+			"held with another lifecycle", heldModel("gpt-5.4", "Retires 2098-01-01, ReplacedBy gpt-5.6-sol"),
+			`openaitest.TestReasoningModelName = "gpt-5.4": openai records Retires 2099-01-01, ReplacedBy gpt-5.6-sol. ` +
+				`In providers/openai/openaitest/constants.go set TestReasoningModelName = "gpt-5.6-sol"`,
+		},
+		{
+			"held for another value", heldModel("gpt-5.4-nano", "Retires 2099-01-01, ReplacedBy gpt-5.6-sol"),
+			`openaitest.TestReasoningModelName = "gpt-5.4-nano": openai records Deprecated 2026-10-01 and no replacement. ` +
+				`Pick one for TestReasoningModelName in providers/openai/openaitest/constants.go`,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -303,6 +339,10 @@ func checkLiveTestModels(models []liveModel, lifecycles map[llm.ProviderID]map[s
 		}
 
 		if len(recorded) == 0 {
+			continue
+		}
+
+		if m.held.value == m.value && m.held.recorded == strings.Join(recorded, ", ") {
 			continue
 		}
 

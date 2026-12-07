@@ -36,10 +36,10 @@ const (
 	ModelGemini4Argon    = "gemini-4-argon"
 	ModelGemini38Flash   = "gemini-3.8-flash"
 	// Deprecated: Google retires Gemini 3.7 Flash on 2027-01-28. Use
-	// [ModelGemini38Flash].
+	// [ModelGemini4Hydrogen].
 	ModelGemini37Flash = "gemini-3.7-flash"
 	// Deprecated: Google retires Gemini 3.6 Flash on 2026-11-19. Use
-	// [ModelGemini38Flash].
+	// [ModelGemini4Hydrogen].
 	ModelGemini36Flash       = "gemini-3.6-flash"
 	ModelGemini35Flash       = "gemini-3.5-flash"
 	ModelGemini35FlashLite   = "gemini-3.5-flash-lite"
@@ -74,7 +74,9 @@ const (
 	// [ModelClaudeSonnet55].
 	ModelClaudeSonnet45 = "claude-sonnet-4-5@20250929"
 	ModelClaudeHaiku55  = "claude-haiku-5-5"
-	ModelClaudeHaiku45     = "claude-haiku-4-5"
+	// Deprecated: Google retires Claude Haiku 4.5 on 2027-02-28. Use
+	// [ModelClaudeHaiku55].
+	ModelClaudeHaiku45 = "claude-haiku-4-5"
 )
 
 // ReasoningEffort controls how much work a model spends on reasoning before
@@ -340,10 +342,12 @@ func entries() []catalog.Entry {
 			// Gemini 3.7 Flash retires on January 28, 2027, a bare date on
 			// model-versions and the model page (docs.cloud.google.com/gemini-
 			// enterprise-agent-platform/models/model-versions, read 2026-11-04).
+			// model-versions now names gemini-4-hydrogen as the replacement
+			// (read 2026-12-07).
 			Life: catalog.Lifecycle{
 				Available:  catalog.MustDate("2026-08-13"),
 				Retires:    catalog.MustDate("2027-01-28"),
-				ReplacedBy: ModelGemini38Flash,
+				ReplacedBy: ModelGemini4Hydrogen,
 			},
 			Pricing: geminiFlashPricing("us", "eu"),
 		},
@@ -363,11 +367,12 @@ func entries() []catalog.Entry {
 			// Gemini 3.6 Flash retires on November 19, 2026, a bare date on
 			// model-versions and the model page (docs.cloud.google.com/gemini-
 			// enterprise-agent-platform/models/model-versions, read 2026-11-04).
-			// model-versions names gemini-3.8-flash as the replacement.
+			// model-versions now names gemini-4-hydrogen as the replacement
+			// (read 2026-12-07).
 			Life: catalog.Lifecycle{
 				Available:  catalog.MustDate("2026-07-21"),
 				Retires:    catalog.MustDate("2026-11-19"),
-				ReplacedBy: ModelGemini38Flash,
+				ReplacedBy: ModelGemini4Hydrogen,
 			},
 			Pricing: geminiFlashPricing("us", "eu"),
 		},
@@ -961,11 +966,20 @@ func entries() []catalog.Entry {
 			// A thinking.type of adaptive returns 400 (Anthropic's
 			// thinking-troubleshooting page, and rawPredict at global, 2026-09-28).
 			Reasoning: catalog.ReasoningSupport{Budget: true},
-			// Claude Haiku 4.5 GA, retirement floor "not sooner than: December 7,
-			// 2026" on the model page (docs.cloud.google.com/gemini-enterprise-
-			// agent-platform/models/partner-models/claude/haiku-4-5, read
-			// 2026-11-05).
-			Life:    catalog.Lifecycle{Available: catalog.MustDate("2025-10-15")},
+			// Claude Haiku 4.5 GA, with "Retirement Date: February 28, 2027", an
+			// exact date that replaced the earlier "not sooner than" floor, on
+			// the model page
+			// (https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/partner-models/claude/haiku-4-5,
+			// read 2026-12-07). Neither it nor the partner-model deprecations
+			// page gives a deprecation date, so Deprecated stays unset.
+			// ReplacedBy is the model Anthropic tells Haiku 4.5 callers to
+			// migrate to on https://platform.claude.com/docs/en/models/haiku-4-5/overview
+			// (read 2026-12-07).
+			Life: catalog.Lifecycle{
+				Available:  catalog.MustDate("2025-10-15"),
+				Retires:    catalog.MustDate("2027-02-28"),
+				ReplacedBy: ModelClaudeHaiku55,
+			},
 			Pricing: claudeHaiku45Pricing(),
 		},
 	}
@@ -1081,11 +1095,11 @@ func gemini4HydrogenPricing() pricing.Info {
 }
 
 func gemini4ArgonPricing() pricing.Info {
-	// Promotional net rate through 2026-11-30 (pricing page footnote, read
-	// 2026-10-14): 50% credits back on net spend. The $4/$20/$0.20 global
-	// and $4.40/$22/$0.22 non-global rate applies from 2026-12-01.
-	global := pricing.NewRates(2.00, 10.00, 0.10)
-	nonGlobal := pricing.NewRates(2.20, 11.00, 0.11)
+	// The Standard table's "Gemini 4 Argon (Starting December 1, 2026)"
+	// rows, now that the promotional rate has ended
+	// (https://cloud.google.com/model-garden/pricing, read 2026-12-07).
+	global := pricing.NewRates(4.00, 20.00, 0.20)
+	nonGlobal := pricing.NewRates(4.40, 22.00, 0.22)
 
 	info := pricing.FlatInfoFromRates(global)
 	// An empty-Region selector is a wildcard that also matches global. The

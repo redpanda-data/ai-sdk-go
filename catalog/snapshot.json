@@ -1,6 +1,15 @@
 {
   "schema_version": 3,
   "facts": {
+    "amazon/ergo-1-0": {
+      "display_name": "Amazon Ergo-1.0",
+      "publisher": "amazon",
+      "description": "Amazon Ergo-1.0 is Amazon's fast, cost-effective frontier open-weight reasoning model for software engineering and agentic workflows.",
+      "series": "ergo",
+      "released": "2026-12-01",
+      "knowledge": "2026-05-31",
+      "open_weights": true
+    },
     "amazon/nova-2-lite": {
       "display_name": "Amazon Nova 2 Lite",
       "publisher": "amazon",
@@ -1515,8 +1524,7 @@
             "max_output_tokens": 128000,
             "supported_params": [
               "max_tokens",
-              "reasoning_effort",
-              "speed"
+              "reasoning_effort"
             ]
           },
           "modalities": {
@@ -1539,10 +1547,6 @@
             ],
             "adaptive": true
           },
-          "speeds": [
-            "standard",
-            "fast"
-          ],
           "pricing": {
             "default": {
               "base": {
@@ -1555,18 +1559,6 @@
             },
             "overrides": [
               {
-                "speed": "fast",
-                "rate_card": {
-                  "base": {
-                    "input_microcents_per_million": 1000000000,
-                    "output_microcents_per_million": 5000000000,
-                    "cached_input_microcents_per_million": 100000000,
-                    "cache_creation_5m_microcents_per_million": 1250000000,
-                    "cache_creation_1h_microcents_per_million": 2000000000
-                  }
-                }
-              },
-              {
                 "region": "us",
                 "rate_card": {
                   "base": {
@@ -1575,19 +1567,6 @@
                     "cached_input_microcents_per_million": 55000000,
                     "cache_creation_5m_microcents_per_million": 687500000,
                     "cache_creation_1h_microcents_per_million": 1100000000
-                  }
-                }
-              },
-              {
-                "speed": "fast",
-                "region": "us",
-                "rate_card": {
-                  "base": {
-                    "input_microcents_per_million": 1100000000,
-                    "output_microcents_per_million": 5500000000,
-                    "cached_input_microcents_per_million": 110000000,
-                    "cache_creation_5m_microcents_per_million": 1375000000,
-                    "cache_creation_1h_microcents_per_million": 2200000000
                   }
                 }
               }
@@ -4460,6 +4439,75 @@
           ],
           "derived": {
             "price_tier": "medium"
+          }
+        },
+        {
+          "id": "global.amazon.ergo-1.0",
+          "model": "amazon/ergo-1-0",
+          "display_name": "Amazon Ergo-1.0 (Global)",
+          "wire_apis": [
+            {
+              "protocol": "bedrock_converse",
+              "transport": "bedrock_runtime"
+            },
+            {
+              "protocol": "openai_chat_completions",
+              "transport": "bedrock_runtime"
+            },
+            {
+              "protocol": "openai_responses",
+              "transport": "bedrock_runtime"
+            }
+          ],
+          "capabilities": {
+            "audio": false,
+            "json_mode": false,
+            "multi_turn": true,
+            "reasoning": true,
+            "streaming": true,
+            "structured_output": true,
+            "system_prompts": true,
+            "tool_search": false,
+            "tools": true,
+            "vision": false
+          },
+          "constraints": {
+            "max_input_tokens": 1000000,
+            "max_output_tokens": 131072,
+            "supported_params": [
+              "max_tokens"
+            ]
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "reasoning": {},
+          "pricing": {
+            "default": {
+              "base": {
+                "input_microcents_per_million": 100000000,
+                "output_microcents_per_million": 300000000,
+                "cached_input_microcents_per_million": 3000000,
+                "cache_creation_unknown_ttl_microcents_per_million": 125000000
+              }
+            }
+          },
+          "lifecycle": {
+            "stage": "ga"
+          },
+          "attributes": [
+            {
+              "key": "inference_geo",
+              "value": "global"
+            }
+          ],
+          "derived": {
+            "price_tier": "low"
           }
         },
         {
@@ -8091,19 +8139,19 @@
           "pricing": {
             "default": {
               "base": {
-                "input_microcents_per_million": 440000000,
-                "output_microcents_per_million": 2200000000,
-                "cached_input_microcents_per_million": 44000000,
-                "cache_creation_unknown_ttl_microcents_per_million": 550000000
+                "input_microcents_per_million": 550000000,
+                "output_microcents_per_million": 3300000000,
+                "cached_input_microcents_per_million": 55000000,
+                "cache_creation_unknown_ttl_microcents_per_million": 687500000
               },
               "brackets": [
                 {
                   "min_context_tokens": 272001,
                   "rates": {
-                    "input_microcents_per_million": 880000000,
-                    "output_microcents_per_million": 3300000000,
-                    "cached_input_microcents_per_million": 88000000,
-                    "cache_creation_unknown_ttl_microcents_per_million": 1100000000
+                    "input_microcents_per_million": 1100000000,
+                    "output_microcents_per_million": 4950000000,
+                    "cached_input_microcents_per_million": 110000000,
+                    "cache_creation_unknown_ttl_microcents_per_million": 1375000000
                   }
                 }
               ]
@@ -8114,7 +8162,7 @@
             "available": "2026-07-13"
           },
           "derived": {
-            "price_tier": "medium",
+            "price_tier": "high",
             "replacement": "openai/gpt-6-astra"
           }
         },
@@ -8663,6 +8711,75 @@
             "stage": "ga",
             "available": "2026-10-26"
           },
+          "derived": {
+            "price_tier": "low"
+          }
+        },
+        {
+          "id": "us.amazon.ergo-1.0",
+          "model": "amazon/ergo-1-0",
+          "display_name": "Amazon Ergo-1.0 (US)",
+          "wire_apis": [
+            {
+              "protocol": "bedrock_converse",
+              "transport": "bedrock_runtime"
+            },
+            {
+              "protocol": "openai_chat_completions",
+              "transport": "bedrock_runtime"
+            },
+            {
+              "protocol": "openai_responses",
+              "transport": "bedrock_runtime"
+            }
+          ],
+          "capabilities": {
+            "audio": false,
+            "json_mode": false,
+            "multi_turn": true,
+            "reasoning": true,
+            "streaming": true,
+            "structured_output": true,
+            "system_prompts": true,
+            "tool_search": false,
+            "tools": true,
+            "vision": false
+          },
+          "constraints": {
+            "max_input_tokens": 1000000,
+            "max_output_tokens": 131072,
+            "supported_params": [
+              "max_tokens"
+            ]
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "reasoning": {},
+          "pricing": {
+            "default": {
+              "base": {
+                "input_microcents_per_million": 110000000,
+                "output_microcents_per_million": 330000000,
+                "cached_input_microcents_per_million": 3300000,
+                "cache_creation_unknown_ttl_microcents_per_million": 137500000
+              }
+            }
+          },
+          "lifecycle": {
+            "stage": "ga"
+          },
+          "attributes": [
+            {
+              "key": "inference_geo",
+              "value": "us"
+            }
+          ],
           "derived": {
             "price_tier": "low"
           }
@@ -13283,18 +13400,21 @@
           "pricing": {
             "default": {
               "base": {
-                "input_microcents_per_million": 200000000,
-                "output_microcents_per_million": 1000000000,
-                "cached_input_microcents_per_million": 10000000
+                "input_microcents_per_million": 400000000,
+                "output_microcents_per_million": 2000000000,
+                "cached_input_microcents_per_million": 20000000
               }
             }
           },
           "lifecycle": {
             "stage": "ga",
-            "available": "2026-10-13"
+            "available": "2026-10-13",
+            "deprecated": "2026-12-01",
+            "replaced_by": "gemini-4-carbon"
           },
           "derived": {
-            "price_tier": "medium"
+            "price_tier": "medium",
+            "replacement": "google/gemini-4-carbon"
           }
         },
         {
@@ -13356,9 +13476,9 @@
           "pricing": {
             "default": {
               "base": {
-                "input_microcents_per_million": 200000000,
-                "output_microcents_per_million": 1000000000,
-                "cached_input_microcents_per_million": 10000000
+                "input_microcents_per_million": 400000000,
+                "output_microcents_per_million": 2000000000,
+                "cached_input_microcents_per_million": 20000000
               }
             }
           },
@@ -13968,7 +14088,9 @@
           },
           "lifecycle": {
             "stage": "ga",
-            "available": "2025-10-15"
+            "available": "2025-10-15",
+            "retires": "2027-02-28",
+            "replaced_by": "claude-haiku-5-5"
           },
           "derived": {
             "price_tier": "low",
@@ -16127,11 +16249,11 @@
             "stage": "ga",
             "available": "2026-07-21",
             "retires": "2026-11-19",
-            "replaced_by": "gemini-3.8-flash"
+            "replaced_by": "gemini-4-hydrogen"
           },
           "derived": {
             "price_tier": "low",
-            "replacement": "google/gemini-3.8-flash"
+            "replacement": "google/gemini-4-hydrogen"
           }
         },
         {
@@ -16225,11 +16347,11 @@
             "stage": "ga",
             "available": "2026-08-13",
             "retires": "2027-01-28",
-            "replaced_by": "gemini-3.8-flash"
+            "replaced_by": "gemini-4-hydrogen"
           },
           "derived": {
             "price_tier": "low",
-            "replacement": "google/gemini-3.8-flash"
+            "replacement": "google/gemini-4-hydrogen"
           }
         },
         {
@@ -16407,9 +16529,9 @@
           "pricing": {
             "default": {
               "base": {
-                "input_microcents_per_million": 200000000,
-                "output_microcents_per_million": 1000000000,
-                "cached_input_microcents_per_million": 10000000
+                "input_microcents_per_million": 400000000,
+                "output_microcents_per_million": 2000000000,
+                "cached_input_microcents_per_million": 20000000
               }
             },
             "overrides": [
@@ -16417,9 +16539,9 @@
                 "region": "us",
                 "rate_card": {
                   "base": {
-                    "input_microcents_per_million": 220000000,
-                    "output_microcents_per_million": 1100000000,
-                    "cached_input_microcents_per_million": 11000000
+                    "input_microcents_per_million": 440000000,
+                    "output_microcents_per_million": 2200000000,
+                    "cached_input_microcents_per_million": 22000000
                   }
                 }
               },
@@ -16427,9 +16549,9 @@
                 "region": "eu",
                 "rate_card": {
                   "base": {
-                    "input_microcents_per_million": 220000000,
-                    "output_microcents_per_million": 1100000000,
-                    "cached_input_microcents_per_million": 11000000
+                    "input_microcents_per_million": 440000000,
+                    "output_microcents_per_million": 2200000000,
+                    "cached_input_microcents_per_million": 22000000
                   }
                 }
               },
@@ -16437,9 +16559,9 @@
                 "region": "europe-west2",
                 "rate_card": {
                   "base": {
-                    "input_microcents_per_million": 220000000,
-                    "output_microcents_per_million": 1100000000,
-                    "cached_input_microcents_per_million": 11000000
+                    "input_microcents_per_million": 440000000,
+                    "output_microcents_per_million": 2200000000,
+                    "cached_input_microcents_per_million": 22000000
                   }
                 }
               },
@@ -16447,9 +16569,9 @@
                 "region": "asia-southeast1",
                 "rate_card": {
                   "base": {
-                    "input_microcents_per_million": 220000000,
-                    "output_microcents_per_million": 1100000000,
-                    "cached_input_microcents_per_million": 11000000
+                    "input_microcents_per_million": 440000000,
+                    "output_microcents_per_million": 2200000000,
+                    "cached_input_microcents_per_million": 22000000
                   }
                 }
               }
@@ -17514,11 +17636,11 @@
             "available": "2025-08-07",
             "deprecated": "2026-06-11",
             "retires": "2026-12-11",
-            "replaced_by": "gpt-6.1-sol"
+            "replaced_by": "gpt-6.2-sol"
           },
           "derived": {
             "price_tier": "medium",
-            "replacement": "openai/gpt-6.1-sol"
+            "replacement": "openai/gpt-6.2-sol"
           }
         },
         {
@@ -17861,11 +17983,11 @@
             "available": "2025-11-13",
             "deprecated": "2026-10-01",
             "retires": "2027-04-01",
-            "replaced_by": "gpt-6-sol"
+            "replaced_by": "gpt-6.2-sol"
           },
           "derived": {
             "price_tier": "medium",
-            "replacement": "openai/gpt-6-sol"
+            "replacement": "openai/gpt-6.2-sol"
           }
         },
         {
@@ -19010,19 +19132,19 @@
           "pricing": {
             "default": {
               "base": {
-                "input_microcents_per_million": 400000000,
-                "output_microcents_per_million": 2000000000,
-                "cached_input_microcents_per_million": 40000000,
-                "cache_creation_unknown_ttl_microcents_per_million": 500000000
+                "input_microcents_per_million": 500000000,
+                "output_microcents_per_million": 3000000000,
+                "cached_input_microcents_per_million": 50000000,
+                "cache_creation_unknown_ttl_microcents_per_million": 625000000
               },
               "brackets": [
                 {
                   "min_context_tokens": 272001,
                   "rates": {
-                    "input_microcents_per_million": 800000000,
-                    "output_microcents_per_million": 3000000000,
-                    "cached_input_microcents_per_million": 80000000,
-                    "cache_creation_unknown_ttl_microcents_per_million": 1000000000
+                    "input_microcents_per_million": 1000000000,
+                    "output_microcents_per_million": 4500000000,
+                    "cached_input_microcents_per_million": 100000000,
+                    "cache_creation_unknown_ttl_microcents_per_million": 1250000000
                   }
                 }
               ]
@@ -19032,19 +19154,19 @@
                 "service_tier": "batch",
                 "rate_card": {
                   "base": {
-                    "input_microcents_per_million": 200000000,
-                    "output_microcents_per_million": 1000000000,
-                    "cached_input_microcents_per_million": 20000000,
-                    "cache_creation_unknown_ttl_microcents_per_million": 250000000
+                    "input_microcents_per_million": 250000000,
+                    "output_microcents_per_million": 1500000000,
+                    "cached_input_microcents_per_million": 25000000,
+                    "cache_creation_unknown_ttl_microcents_per_million": 312500000
                   },
                   "brackets": [
                     {
                       "min_context_tokens": 272001,
                       "rates": {
-                        "input_microcents_per_million": 400000000,
-                        "output_microcents_per_million": 1500000000,
-                        "cached_input_microcents_per_million": 40000000,
-                        "cache_creation_unknown_ttl_microcents_per_million": 500000000
+                        "input_microcents_per_million": 500000000,
+                        "output_microcents_per_million": 2250000000,
+                        "cached_input_microcents_per_million": 50000000,
+                        "cache_creation_unknown_ttl_microcents_per_million": 625000000
                       }
                     }
                   ]
@@ -19054,19 +19176,19 @@
                 "service_tier": "flex",
                 "rate_card": {
                   "base": {
-                    "input_microcents_per_million": 200000000,
-                    "output_microcents_per_million": 1000000000,
-                    "cached_input_microcents_per_million": 20000000,
-                    "cache_creation_unknown_ttl_microcents_per_million": 250000000
+                    "input_microcents_per_million": 250000000,
+                    "output_microcents_per_million": 1500000000,
+                    "cached_input_microcents_per_million": 25000000,
+                    "cache_creation_unknown_ttl_microcents_per_million": 312500000
                   },
                   "brackets": [
                     {
                       "min_context_tokens": 272001,
                       "rates": {
-                        "input_microcents_per_million": 400000000,
-                        "output_microcents_per_million": 1500000000,
-                        "cached_input_microcents_per_million": 40000000,
-                        "cache_creation_unknown_ttl_microcents_per_million": 500000000
+                        "input_microcents_per_million": 500000000,
+                        "output_microcents_per_million": 2250000000,
+                        "cached_input_microcents_per_million": 50000000,
+                        "cache_creation_unknown_ttl_microcents_per_million": 625000000
                       }
                     }
                   ]
@@ -19076,19 +19198,19 @@
                 "service_tier": "priority",
                 "rate_card": {
                   "base": {
-                    "input_microcents_per_million": 800000000,
-                    "output_microcents_per_million": 4000000000,
-                    "cached_input_microcents_per_million": 80000000,
-                    "cache_creation_unknown_ttl_microcents_per_million": 1000000000
+                    "input_microcents_per_million": 1000000000,
+                    "output_microcents_per_million": 6000000000,
+                    "cached_input_microcents_per_million": 100000000,
+                    "cache_creation_unknown_ttl_microcents_per_million": 1250000000
                   },
                   "brackets": [
                     {
                       "min_context_tokens": 272001,
                       "rates": {
-                        "input_microcents_per_million": 1600000000,
-                        "output_microcents_per_million": 6000000000,
-                        "cached_input_microcents_per_million": 160000000,
-                        "cache_creation_unknown_ttl_microcents_per_million": 2000000000
+                        "input_microcents_per_million": 2000000000,
+                        "output_microcents_per_million": 9000000000,
+                        "cached_input_microcents_per_million": 200000000,
+                        "cache_creation_unknown_ttl_microcents_per_million": 2500000000
                       }
                     }
                   ]
@@ -19101,7 +19223,7 @@
             "available": "2026-07-09"
           },
           "derived": {
-            "price_tier": "medium",
+            "price_tier": "high",
             "replacement": "openai/gpt-6-astra"
           }
         },
@@ -20556,11 +20678,11 @@
             "available": "2025-04-16",
             "deprecated": "2026-06-11",
             "retires": "2026-12-11",
-            "replaced_by": "gpt-6.1-sol"
+            "replaced_by": "gpt-6.2-sol"
           },
           "derived": {
             "price_tier": "medium",
-            "replacement": "openai/gpt-6.1-sol"
+            "replacement": "openai/gpt-6.2-sol"
           }
         },
         {
@@ -20639,11 +20761,11 @@
             "available": "2025-06-10",
             "deprecated": "2026-06-11",
             "retires": "2026-12-11",
-            "replaced_by": "gpt-6.1-sol"
+            "replaced_by": "gpt-6.2-sol"
           },
           "derived": {
             "price_tier": "high",
-            "replacement": "openai/gpt-6.1-sol"
+            "replacement": "openai/gpt-6.2-sol"
           }
         },
         {

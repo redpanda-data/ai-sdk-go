@@ -27,7 +27,7 @@ const (
 	// ModelGPT5 is the GPT-5 model.
 	//
 	// Deprecated: OpenAI deprecated GPT-5 on 2026-06-11; it shuts down
-	// 2026-12-11. Use [ModelGPT6_1Sol].
+	// 2026-12-11. Use [ModelGPT6_2Sol].
 	ModelGPT5 = shared.ChatModelGPT5
 	// ModelGPT5Mini is the GPT-5 Mini model.
 	//
@@ -44,7 +44,7 @@ const (
 	// Unlike GPT-5, reasoning defaults to 'none' - use WithReasoningEffort() to enable.
 	//
 	// Deprecated: OpenAI deprecated GPT-5.1 on 2026-10-01; it shuts down
-	// 2027-04-01. Use [ModelGPT6Sol].
+	// 2027-04-01. Use [ModelGPT6_2Sol].
 	ModelGPT5_1 = shared.ChatModelGPT5_1
 
 	// ModelGPT5_2 is the GPT-5.2 Thinking model (default variant).
@@ -150,12 +150,12 @@ const (
 	// ModelO3 is the O3 reasoning model.
 	//
 	// Deprecated: OpenAI deprecated o3 on 2026-06-11; it shuts down
-	// 2026-12-11. Use [ModelGPT6_1Sol].
+	// 2026-12-11. Use [ModelGPT6_2Sol].
 	ModelO3 = shared.ChatModelO3
 	// ModelO3Pro is the O3 Pro reasoning model.
 	//
 	// Deprecated: OpenAI deprecated o3-pro on 2026-06-11; it shuts down
-	// 2026-12-11. Use [ModelGPT6_1Sol].
+	// 2026-12-11. Use [ModelGPT6_2Sol].
 	ModelO3Pro = shared.ResponsesModelO3Pro
 	// ModelO4Mini is the O4 Mini reasoning model.
 	//
