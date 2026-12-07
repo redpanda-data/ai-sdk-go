@@ -501,6 +501,26 @@ func TestNewModel_ClaudeThroughGateway(t *testing.T) {
 	assert.Equal(t, "vertex-2023-10-16", gjson.Get(got.Body, "anthropic_version").String())
 }
 
+// Vertex answers a multi-megabyte Claude body whose anthropic_version comes
+// last with 404 "Publisher model ... was not found", not the 400 "prompt is
+// too long" that maps to llm.ErrContextOverflow (claude-sonnet-5, global,
+// 2026-12-07). With anthropic_version first it answers the 400.
+func TestNewModel_ClaudeSendsAnthropicVersionFirst(t *testing.T) {
+	t.Parallel()
+
+	fake := newFakeVertex(t, "application/json", claudeResponse)
+	m := newGatewayClaude(t, fake)
+
+	_, err := m.Generate(context.Background(), hello())
+	require.NoError(t, err)
+
+	got := fake.only(t)
+	assert.True(t, strings.HasPrefix(got.Body, `{"anthropic_version":"vertex-2023-10-16",`),
+		"anthropic_version must be the body's first field, got %.80s", got.Body)
+	assert.Equal(t, 1, strings.Count(got.Body, `"anthropic_version"`))
+	assert.True(t, gjson.Valid(got.Body))
+}
+
 func TestNewModel_ClaudeInvokedModelIDIsVertexOffering(t *testing.T) {
 	t.Parallel()
 
