@@ -54,6 +54,10 @@ const (
 	geminiTestModel          = vertextest.TestGeminiModelName
 	claudeTestModel          = vertextest.TestClaudeModelName
 	claudeTestReasoningModel = vertextest.TestClaudeReasoningModelName
+
+	// claudeThinkingBudget is the Claude reasoning model's thinking budget in
+	// tokens. Haiku 4.5 takes a budget, not an effort level.
+	claudeThinkingBudget = 4096
 )
 
 // testProject is the project set up for live Vertex tests.
@@ -157,8 +161,7 @@ func (f *VertexFixture) NewReasoningModel(t *testing.T) llm.Model {
 		return f.mustNewModel(t, geminiTestModel, vertex.WithReasoningEffort(vertex.ReasoningEffortMedium))
 	}
 
-	// Claude Sonnet 5 takes an effort level, not a thinking budget.
-	return f.mustNewModel(t, claudeTestReasoningModel, vertex.WithReasoningEffort(vertex.ReasoningEffortLow))
+	return f.mustNewModel(t, claudeTestReasoningModel, vertex.WithThinkingBudget(claudeThinkingBudget))
 }
 
 func (f *VertexFixture) Catalog() *catalog.Catalog {
