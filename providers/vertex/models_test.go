@@ -129,7 +129,7 @@ func TestGeminiRegionalOverride(t *testing.T) {
 			pricing.NewRates(1.50, 7.50, 0.075), pricing.NewRates(1.65, 8.25, 0.0825),
 		},
 		vertex.ModelGemini4Argon: {
-			pricing.NewRates(2.00, 10.00, 0.10), pricing.NewRates(2.20, 11.00, 0.11),
+			pricing.NewRates(4.00, 20.00, 0.20), pricing.NewRates(4.40, 22.00, 0.22),
 		},
 		vertex.ModelGemini38Flash: flash,
 		vertex.ModelGemini37Flash: flash,

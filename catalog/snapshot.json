@@ -13253,18 +13253,21 @@
           "pricing": {
             "default": {
               "base": {
-                "input_microcents_per_million": 200000000,
-                "output_microcents_per_million": 1000000000,
-                "cached_input_microcents_per_million": 10000000
+                "input_microcents_per_million": 400000000,
+                "output_microcents_per_million": 2000000000,
+                "cached_input_microcents_per_million": 20000000
               }
             }
           },
           "lifecycle": {
             "stage": "ga",
-            "available": "2026-10-13"
+            "available": "2026-10-13",
+            "deprecated": "2026-12-01",
+            "replaced_by": "gemini-4-carbon"
           },
           "derived": {
-            "price_tier": "medium"
+            "price_tier": "medium",
+            "replacement": "google/gemini-4-carbon"
           }
         },
         {
@@ -13326,9 +13329,9 @@
           "pricing": {
             "default": {
               "base": {
-                "input_microcents_per_million": 200000000,
-                "output_microcents_per_million": 1000000000,
-                "cached_input_microcents_per_million": 10000000
+                "input_microcents_per_million": 400000000,
+                "output_microcents_per_million": 2000000000,
+                "cached_input_microcents_per_million": 20000000
               }
             }
           },
@@ -16099,11 +16102,11 @@
             "stage": "ga",
             "available": "2026-07-21",
             "retires": "2026-11-19",
-            "replaced_by": "gemini-3.8-flash"
+            "replaced_by": "gemini-4-hydrogen"
           },
           "derived": {
             "price_tier": "low",
-            "replacement": "google/gemini-3.8-flash"
+            "replacement": "google/gemini-4-hydrogen"
           }
         },
         {
@@ -16197,11 +16200,11 @@
             "stage": "ga",
             "available": "2026-08-13",
             "retires": "2027-01-28",
-            "replaced_by": "gemini-3.8-flash"
+            "replaced_by": "gemini-4-hydrogen"
           },
           "derived": {
             "price_tier": "low",
-            "replacement": "google/gemini-3.8-flash"
+            "replacement": "google/gemini-4-hydrogen"
           }
         },
         {
@@ -16379,9 +16382,9 @@
           "pricing": {
             "default": {
               "base": {
-                "input_microcents_per_million": 200000000,
-                "output_microcents_per_million": 1000000000,
-                "cached_input_microcents_per_million": 10000000
+                "input_microcents_per_million": 400000000,
+                "output_microcents_per_million": 2000000000,
+                "cached_input_microcents_per_million": 20000000
               }
             },
             "overrides": [
@@ -16389,9 +16392,9 @@
                 "region": "us",
                 "rate_card": {
                   "base": {
-                    "input_microcents_per_million": 220000000,
-                    "output_microcents_per_million": 1100000000,
-                    "cached_input_microcents_per_million": 11000000
+                    "input_microcents_per_million": 440000000,
+                    "output_microcents_per_million": 2200000000,
+                    "cached_input_microcents_per_million": 22000000
                   }
                 }
               },
@@ -16399,9 +16402,9 @@
                 "region": "eu",
                 "rate_card": {
                   "base": {
-                    "input_microcents_per_million": 220000000,
-                    "output_microcents_per_million": 1100000000,
-                    "cached_input_microcents_per_million": 11000000
+                    "input_microcents_per_million": 440000000,
+                    "output_microcents_per_million": 2200000000,
+                    "cached_input_microcents_per_million": 22000000
                   }
                 }
               },
@@ -16409,9 +16412,9 @@
                 "region": "europe-west2",
                 "rate_card": {
                   "base": {
-                    "input_microcents_per_million": 220000000,
-                    "output_microcents_per_million": 1100000000,
-                    "cached_input_microcents_per_million": 11000000
+                    "input_microcents_per_million": 440000000,
+                    "output_microcents_per_million": 2200000000,
+                    "cached_input_microcents_per_million": 22000000
                   }
                 }
               },
@@ -16419,9 +16422,9 @@
                 "region": "asia-southeast1",
                 "rate_card": {
                   "base": {
-                    "input_microcents_per_million": 220000000,
-                    "output_microcents_per_million": 1100000000,
-                    "cached_input_microcents_per_million": 11000000
+                    "input_microcents_per_million": 440000000,
+                    "output_microcents_per_million": 2200000000,
+                    "cached_input_microcents_per_million": 22000000
                   }
                 }
               }
