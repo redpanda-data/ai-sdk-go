@@ -88,6 +88,10 @@ var unknownTTLCacheModels = map[string]bool{
 
 	ModelGPT62SolGlobal: true,
 	ModelGPT62SolUS:     true,
+
+	// Amazon Ergo-1.0 bills 30-minute cache writes (model card, read 2026-12-07).
+	ModelErgo10Global: true,
+	ModelErgo10US:     true,
 }
 
 func TestAllModelsHavePricing(t *testing.T) {

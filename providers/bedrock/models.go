@@ -231,6 +231,18 @@ const (
 	ModelNova2LiteJP     = "jp." + ModelNova2Lite
 )
 
+// Model ID constants for Amazon Ergo-1.0 on Bedrock. The card publishes US
+// geo and global profiles only; In-Region inference is not supported, so the
+// bare ID is registered only as a building block for the prefixed variants.
+// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html
+const (
+	// ModelErgo10 is the bare Bedrock ID for Amazon Ergo-1.0
+	// (inference-profile-only — invoke via one of the prefixed variants).
+	ModelErgo10       = "amazon.ergo-1.0"
+	ModelErgo10Global = "global." + ModelErgo10
+	ModelErgo10US     = "us." + ModelErgo10
+)
+
 // Model ID constants for Mistral AI models on Bedrock.
 //
 // Unlike the Claude and Nova entries — which are inference-profile-only and
@@ -876,6 +888,28 @@ var (
 		},
 	}}
 
+	// Amazon Ergo-1.0 on bedrock-runtime: text in, text out, with response
+	// streaming, client-side tool use, structured outputs, system prompts
+	// and summarized reasoning listed as supported, and Count tokens as not
+	// supported. Context window 1M with no separate input cap; max output
+	// 131,072. The card names no sampling parameters, so only max_tokens is
+	// advertised (unprobed).
+	// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.md (read 2026-12-07)
+	ergo10Caps = llm.ModelCapabilities{
+		Streaming:        true,
+		Tools:            true,
+		StructuredOutput: true,
+		MultiTurn:        true,
+		SystemPrompts:    true,
+		Reasoning:        true,
+	}
+
+	ergo10Constraints = llm.ModelConstraints{
+		MaxInputTokens:  1000000,
+		MaxOutputTokens: 131072,
+		SupportedParams: []string{"max_tokens"},
+	}
+
 	gpt56Constraints = llm.ModelConstraints{
 		TemperatureRange: [2]float64{0.0, 2.0},
 		MaxInputTokens:   922000,
@@ -1364,6 +1398,31 @@ var bedrockFamilies = []family{
 		Modalities:   nova2LiteModalities,
 		Constraints:  nova2LiteConstraints,
 		Rates:        pricing.RateCard{Base: pricing.NewRates(0.396, 3.311, 0.099)},
+	},
+	{
+		// Amazon Ergo-1.0 — inference-profile-only on bedrock-runtime, US geo
+		// and global profiles (launched 2026-12-01; no EOL announced). The
+		// card lists Responses, Chat Completions, Converse and InvokeModel on
+		// bedrock-runtime; its InvokeModel body is vendor-specific. Reasoning
+		// effort (low through max) goes in Chat Completions' reasoning_effort,
+		// which the Converse mapper can't send, so no effort control is
+		// offered. Flex bills at the Standard rate per the card.
+		// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.md
+		// Standard rates from
+		// https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrock/current/us-east-1/index.json
+		// (amazon.ergo-1.0-mantle-{input,output,cache-read,cache-write-30m}-tokens-[global-]standard;
+		// read 2026-12-07). 30-minute cache writes sit in the unknown-TTL bucket.
+		BareID:         ModelErgo10,
+		WireAPIs:       openAIRuntimeWireAPIs,
+		Model:          catalog.ModelErgo10,
+		DisplayName:    "Amazon Ergo-1.0",
+		Profiles:       []string{"global", "us"},
+		ProfileRegions: ergo10ProfileRegions,
+		Capabilities:   ergo10Caps,
+		Constraints:    ergo10Constraints,
+		Reasoning:      converseReasoningNoControls,
+		GlobalRates:    &pricing.RateCard{Base: pricing.NewRates(1.00, 3.00, 0.03).WithCacheCreation(0, 0, 1.25)},
+		Rates:          pricing.RateCard{Base: pricing.NewRates(1.10, 3.30, 0.033).WithCacheCreation(0, 0, 1.375)},
 	},
 	{
 		// Mistral Large 3 — on-demand / in-region, BARE ID only (no

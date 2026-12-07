@@ -541,3 +541,47 @@ var gpt55ProfileRegions = map[string]string{
 	"sa-east-1":      globalProfileRegion,
 	"mx-central-1":   globalProfileRegion,
 }
+
+// ergo10ProfileRegions maps every published bedrock-runtime source region
+// for Amazon Ergo-1.0 to its preferred profile: the four US regions use the
+// US profile, and every other region the card marks for Global uses the
+// global profile. Unlike the Claude and GPT cards, Ergo's US geo has no
+// Canada source regions, so Canada routes to global (read 2026-12-07).
+//
+// Source: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html
+var ergo10ProfileRegions = map[string]string{
+	"us-east-1": "us",
+	"us-east-2": "us",
+	"us-west-1": "us",
+	"us-west-2": "us",
+
+	"ca-central-1": globalProfileRegion,
+	"ca-west-1":    globalProfileRegion,
+
+	"eu-central-1": globalProfileRegion,
+	"eu-central-2": globalProfileRegion,
+	"eu-north-1":   globalProfileRegion,
+	"eu-south-1":   globalProfileRegion,
+	"eu-south-2":   globalProfileRegion,
+	"eu-west-1":    globalProfileRegion,
+	"eu-west-2":    globalProfileRegion,
+	"eu-west-3":    globalProfileRegion,
+
+	"ap-east-2":      globalProfileRegion,
+	"ap-northeast-1": globalProfileRegion,
+	"ap-northeast-2": globalProfileRegion,
+	"ap-northeast-3": globalProfileRegion,
+	"ap-south-1":     globalProfileRegion,
+	"ap-south-2":     globalProfileRegion,
+	"ap-southeast-1": globalProfileRegion,
+	"ap-southeast-2": globalProfileRegion,
+	"ap-southeast-3": globalProfileRegion,
+	"ap-southeast-4": globalProfileRegion,
+	"ap-southeast-5": globalProfileRegion,
+	"ap-southeast-6": globalProfileRegion,
+	"ap-southeast-7": globalProfileRegion,
+	"il-central-1":   globalProfileRegion,
+	"af-south-1":     globalProfileRegion,
+	"sa-east-1":      globalProfileRegion,
+	"mx-central-1":   globalProfileRegion,
+}

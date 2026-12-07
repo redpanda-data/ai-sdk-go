@@ -1,6 +1,15 @@
 {
   "schema_version": 3,
   "facts": {
+    "amazon/ergo-1-0": {
+      "display_name": "Amazon Ergo-1.0",
+      "publisher": "amazon",
+      "description": "Amazon Ergo-1.0 is Amazon's fast, cost-effective frontier open-weight reasoning model for software engineering and agentic workflows.",
+      "series": "ergo",
+      "released": "2026-12-01",
+      "knowledge": "2026-05-31",
+      "open_weights": true
+    },
     "amazon/nova-2-lite": {
       "display_name": "Amazon Nova 2 Lite",
       "publisher": "amazon",
@@ -4433,6 +4442,75 @@
           }
         },
         {
+          "id": "global.amazon.ergo-1.0",
+          "model": "amazon/ergo-1-0",
+          "display_name": "Amazon Ergo-1.0 (Global)",
+          "wire_apis": [
+            {
+              "protocol": "bedrock_converse",
+              "transport": "bedrock_runtime"
+            },
+            {
+              "protocol": "openai_chat_completions",
+              "transport": "bedrock_runtime"
+            },
+            {
+              "protocol": "openai_responses",
+              "transport": "bedrock_runtime"
+            }
+          ],
+          "capabilities": {
+            "audio": false,
+            "json_mode": false,
+            "multi_turn": true,
+            "reasoning": true,
+            "streaming": true,
+            "structured_output": true,
+            "system_prompts": true,
+            "tool_search": false,
+            "tools": true,
+            "vision": false
+          },
+          "constraints": {
+            "max_input_tokens": 1000000,
+            "max_output_tokens": 131072,
+            "supported_params": [
+              "max_tokens"
+            ]
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "reasoning": {},
+          "pricing": {
+            "default": {
+              "base": {
+                "input_microcents_per_million": 100000000,
+                "output_microcents_per_million": 300000000,
+                "cached_input_microcents_per_million": 3000000,
+                "cache_creation_unknown_ttl_microcents_per_million": 125000000
+              }
+            }
+          },
+          "lifecycle": {
+            "stage": "ga"
+          },
+          "attributes": [
+            {
+              "key": "inference_geo",
+              "value": "global"
+            }
+          ],
+          "derived": {
+            "price_tier": "low"
+          }
+        },
+        {
           "id": "global.amazon.nova-2-lite-v1:0",
           "model": "amazon/nova-2-lite",
           "display_name": "Amazon Nova 2 Lite (Global)",
@@ -8633,6 +8711,75 @@
             "stage": "ga",
             "available": "2026-10-26"
           },
+          "derived": {
+            "price_tier": "low"
+          }
+        },
+        {
+          "id": "us.amazon.ergo-1.0",
+          "model": "amazon/ergo-1-0",
+          "display_name": "Amazon Ergo-1.0 (US)",
+          "wire_apis": [
+            {
+              "protocol": "bedrock_converse",
+              "transport": "bedrock_runtime"
+            },
+            {
+              "protocol": "openai_chat_completions",
+              "transport": "bedrock_runtime"
+            },
+            {
+              "protocol": "openai_responses",
+              "transport": "bedrock_runtime"
+            }
+          ],
+          "capabilities": {
+            "audio": false,
+            "json_mode": false,
+            "multi_turn": true,
+            "reasoning": true,
+            "streaming": true,
+            "structured_output": true,
+            "system_prompts": true,
+            "tool_search": false,
+            "tools": true,
+            "vision": false
+          },
+          "constraints": {
+            "max_input_tokens": 1000000,
+            "max_output_tokens": 131072,
+            "supported_params": [
+              "max_tokens"
+            ]
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "reasoning": {},
+          "pricing": {
+            "default": {
+              "base": {
+                "input_microcents_per_million": 110000000,
+                "output_microcents_per_million": 330000000,
+                "cached_input_microcents_per_million": 3300000,
+                "cache_creation_unknown_ttl_microcents_per_million": 137500000
+              }
+            }
+          },
+          "lifecycle": {
+            "stage": "ga"
+          },
+          "attributes": [
+            {
+              "key": "inference_geo",
+              "value": "us"
+            }
+          ],
           "derived": {
             "price_tier": "low"
           }
