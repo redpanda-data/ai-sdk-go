@@ -74,7 +74,9 @@ const (
 	// [ModelClaudeSonnet55].
 	ModelClaudeSonnet45 = "claude-sonnet-4-5@20250929"
 	ModelClaudeHaiku55  = "claude-haiku-5-5"
-	ModelClaudeHaiku45     = "claude-haiku-4-5"
+	// Deprecated: Google retires Claude Haiku 4.5 on 2027-02-28. Use
+	// [ModelClaudeHaiku55].
+	ModelClaudeHaiku45 = "claude-haiku-4-5"
 )
 
 // ReasoningEffort controls how much work a model spends on reasoning before
@@ -961,11 +963,20 @@ func entries() []catalog.Entry {
 			// A thinking.type of adaptive returns 400 (Anthropic's
 			// thinking-troubleshooting page, and rawPredict at global, 2026-09-28).
 			Reasoning: catalog.ReasoningSupport{Budget: true},
-			// Claude Haiku 4.5 GA, retirement floor "not sooner than: December 7,
-			// 2026" on the model page (docs.cloud.google.com/gemini-enterprise-
-			// agent-platform/models/partner-models/claude/haiku-4-5, read
-			// 2026-11-05).
-			Life:    catalog.Lifecycle{Available: catalog.MustDate("2025-10-15")},
+			// Claude Haiku 4.5 GA, with "Retirement Date: February 28, 2027", an
+			// exact date that replaced the earlier "not sooner than" floor, on
+			// the model page
+			// (https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/partner-models/claude/haiku-4-5,
+			// read 2026-12-07). Neither it nor the partner-model deprecations
+			// page gives a deprecation date, so Deprecated stays unset.
+			// ReplacedBy is the model Anthropic tells Haiku 4.5 callers to
+			// migrate to on https://platform.claude.com/docs/en/models/haiku-4-5/overview
+			// (read 2026-12-07).
+			Life: catalog.Lifecycle{
+				Available:  catalog.MustDate("2025-10-15"),
+				Retires:    catalog.MustDate("2027-02-28"),
+				ReplacedBy: ModelClaudeHaiku55,
+			},
 			Pricing: claudeHaiku45Pricing(),
 		},
 	}

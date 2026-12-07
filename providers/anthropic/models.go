@@ -397,31 +397,26 @@ func entries() []catalog.Entry {
 				// user-controllable — and returns 400 for non-default sampling
 				// parameters (Claude 4.7 and later, per the model-deprecations
 				// API parameter table). Use adaptive thinking + effort to bias
-				// reasoning depth.
-				SupportedParams: []string{"max_tokens", "reasoning_effort", "speed"},
+				// reasoning depth. Fast mode was removed on November 30, 2026:
+				// speed:"fast" now returns an error, per
+				// https://platform.claude.com/docs/en/release-notes/overview and
+				// https://platform.claude.com/docs/en/build-with-claude/fast-mode
+				// (read 2026-12-07).
+				SupportedParams: []string{"max_tokens", "reasoning_effort"},
 			},
 			Reasoning: catalog.ReasoningSupport{
 				Efforts:  []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh, ReasoningEffortXHigh, ReasoningEffortMax},
 				Adaptive: true,
 			},
-			Speeds: []Speed{SpeedStandard, SpeedFast},
 			Life: catalog.Lifecycle{
 				Available: catalog.MustDate("2026-05-28"),
 			},
+			// Rates from https://platform.claude.com/docs/en/about-claude/pricing
+			// (read 2026-12-07); its fast mode table no longer lists Opus 4.8.
 			Pricing: pricing.FlatInfoFromRates(
 				pricing.NewRates(5.00, 25.00, 0.50).WithCacheCreation(6.25, 10.00, 0),
-			).WithOverride(
-				pricing.Selector{Speed: SpeedFast},
-				pricing.RateCard{
-					// Fast mode is flat across the full window, including
-					// requests over 200K input tokens.
-					Base: pricing.NewRates(10.00, 50.00, 1.00).
-						WithCacheCreation(12.50, 20.00, 0),
-				},
 			).WithOverride(usInferenceGeo, pricing.RateCard{
 				Base: pricing.NewRates(5.50, 27.50, 0.55).WithCacheCreation(6.875, 11.00, 0),
-			}).WithOverride(fastUSInferenceGeo, pricing.RateCard{
-				Base: pricing.NewRates(11.00, 55.00, 1.10).WithCacheCreation(13.75, 22.00, 0),
 			}),
 		},
 		{

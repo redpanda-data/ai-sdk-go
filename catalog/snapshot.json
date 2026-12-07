@@ -1515,8 +1515,7 @@
             "max_output_tokens": 128000,
             "supported_params": [
               "max_tokens",
-              "reasoning_effort",
-              "speed"
+              "reasoning_effort"
             ]
           },
           "modalities": {
@@ -1539,10 +1538,6 @@
             ],
             "adaptive": true
           },
-          "speeds": [
-            "standard",
-            "fast"
-          ],
           "pricing": {
             "default": {
               "base": {
@@ -1555,18 +1550,6 @@
             },
             "overrides": [
               {
-                "speed": "fast",
-                "rate_card": {
-                  "base": {
-                    "input_microcents_per_million": 1000000000,
-                    "output_microcents_per_million": 5000000000,
-                    "cached_input_microcents_per_million": 100000000,
-                    "cache_creation_5m_microcents_per_million": 1250000000,
-                    "cache_creation_1h_microcents_per_million": 2000000000
-                  }
-                }
-              },
-              {
                 "region": "us",
                 "rate_card": {
                   "base": {
@@ -1575,19 +1558,6 @@
                     "cached_input_microcents_per_million": 55000000,
                     "cache_creation_5m_microcents_per_million": 687500000,
                     "cache_creation_1h_microcents_per_million": 1100000000
-                  }
-                }
-              },
-              {
-                "speed": "fast",
-                "region": "us",
-                "rate_card": {
-                  "base": {
-                    "input_microcents_per_million": 1100000000,
-                    "output_microcents_per_million": 5500000000,
-                    "cached_input_microcents_per_million": 110000000,
-                    "cache_creation_5m_microcents_per_million": 1375000000,
-                    "cache_creation_1h_microcents_per_million": 2200000000
                   }
                 }
               }
@@ -13968,7 +13938,9 @@
           },
           "lifecycle": {
             "stage": "ga",
-            "available": "2025-10-15"
+            "available": "2025-10-15",
+            "retires": "2027-02-28",
+            "replaced_by": "claude-haiku-5-5"
           },
           "derived": {
             "price_tier": "low",

@@ -471,6 +471,7 @@ func TestLifecycle(t *testing.T) {
 		vertex.ModelGemini25Pro:       "2026-10-20",
 		vertex.ModelClaudeSonnet45:    "2026-11-30",
 		vertex.ModelClaudeOpus45:      "2027-01-22",
+		vertex.ModelClaudeHaiku45:     "2027-02-28",
 	}
 	wantPreview := map[string]bool{
 		vertex.ModelGemini31ProPreview:  true,
