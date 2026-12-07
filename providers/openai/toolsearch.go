@@ -28,7 +28,7 @@ const (
 	outputTypeToolSearchOutput = "tool_search_output"
 )
 
-// Native loading changes tool exposure, not function parameters or strictness.
+// Tool search preserves the function parameters and strict flag chosen for the host.
 func nativeSearchTools(defs []llm.ToolDefinition, mapped []responses.ToolUnionParam) []responses.ToolUnionParam {
 	tools := make([]responses.ToolUnionParam, 0, len(mapped)+1)
 	groups := make(map[string]*responses.NamespaceToolParam)

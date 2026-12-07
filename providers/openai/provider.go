@@ -150,6 +150,7 @@ func (p *Provider) NewModel(modelName string, opts ...Option) (llm.Model, error)
 	}
 
 	model.requestMapper.encryptedReasoning = offering.Capabilities.Reasoning
+	model.requestMapper.optionalToolArguments = true
 
 	return model, nil
 }
@@ -173,9 +174,8 @@ type CompatModelDefinition struct {
 // reaches by pointing this provider at a mantle base URL with a
 // SigV4-signing HTTP client (see providers/bedrock/mantle.go).
 //
-// modelName is sent verbatim as the API model ID. All request/response/
-// streaming behaviour is identical to NewModel, except that the native-only
-// reasoning.encrypted_content include is not requested automatically.
+// modelName is sent verbatim as the API model ID. Unlike NewModel, this keeps
+// function tools strict and does not automatically request reasoning.encrypted_content.
 func (p *Provider) NewCompatModel(modelName string, def CompatModelDefinition, opts ...Option) (llm.Model, error) {
 	return p.newCompatModel(modelName, def, opts...)
 }

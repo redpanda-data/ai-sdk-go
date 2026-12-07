@@ -80,12 +80,12 @@ func appendBase64Hint(obj map[string]any) {
 	obj["description"] = hint
 }
 
-// SchemaMapper adapts response format schemas for OpenAI Structured Outputs.
+// SchemaMapper adapts schemas for structured output and strict function tools on compat hosts.
 // It closes objects and makes all properties required, allowing null for optional ones.
 // See: https://platform.openai.com/docs/guides/structured-outputs
 type SchemaMapper struct{}
 
-// NewSchemaMapper creates a new SchemaMapper for structured output.
+// NewSchemaMapper creates a mapper for strict schemas.
 func NewSchemaMapper() *SchemaMapper { return &SchemaMapper{} }
 
 // AdaptSchemaForOpenAI returns a transformed deep copy, never mutating the input.

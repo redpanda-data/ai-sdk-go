@@ -621,42 +621,70 @@ func TestToolMapping(t *testing.T) {
 func TestRequestSchemaMapping(t *testing.T) {
 	t.Parallel()
 
-	const note = `{"type":"object","properties":{"title":{"type":"string"},"id":{"type":"string"}},"required":["title"]}`
+	provider, err := NewProvider("test-key")
+	require.NoError(t, err)
+	native, err := provider.NewModel(ModelGPT4OMini)
+	require.NoError(t, err)
+	compat, err := provider.NewCompatModel("compat-model", CompatModelDefinition{})
+	require.NoError(t, err)
+
+	const note = `{"type":"object","properties":{"title":{"type":"string"},"id":{"type":"string","format":"uri"}},"required":["title"]}`
+	const strictNote = `{"type":"object","properties":{"title":{"type":"string"},"id":{"type":["string","null"]}},"required":["title","id"],"additionalProperties":false}`
 	const nested = `{"type":"object","properties":{"notes":{"type":"array","items":{"type":"object","properties":{
 		"url":{"type":"string","format":"uri"},"metadata":{"type":"object","additionalProperties":true}
 	}}}}}`
 
 	for _, tc := range []struct {
 		name                            string
+		model                           llm.Model
 		req                             llm.Request
 		path, strict, schemaKey, schema string
 	}{
 		{
-			name: "required and optional tool arguments",
-			req:  llm.Request{Tools: []llm.ToolDefinition{{Name: "write_note", Parameters: json.RawMessage(note)}}},
-			path: "tools.0", strict: "false", schemaKey: "parameters", schema: note,
+			name:  "required and optional tool arguments",
+			model: native,
+			req:   llm.Request{Tools: []llm.ToolDefinition{{Name: "write_note", Parameters: json.RawMessage(note)}}},
+			path:  "tools.0", strict: "false", schemaKey: "parameters", schema: note,
 		},
 		{
-			name: "nested arguments in a deferred namespace tool",
-			req:  llm.Request{ToolSearch: true, Tools: []llm.ToolDefinition{{Name: "import_notes", Parameters: json.RawMessage(nested), Deferred: true, Group: llm.ToolGroup{Name: "notes"}}}},
-			path: "tools.0.tools.0", strict: "false", schemaKey: "parameters", schema: nested,
+			name:  "nested arguments in a deferred namespace tool",
+			model: native,
+			req:   llm.Request{ToolSearch: true, Tools: []llm.ToolDefinition{{Name: "import_notes", Parameters: json.RawMessage(nested), Deferred: true, Group: llm.ToolGroup{Name: "notes"}}}},
+			path:  "tools.0.tools.0", strict: "false", schemaKey: "parameters", schema: nested,
 		},
 		{
-			name: "no parameters",
-			req:  llm.Request{Tools: []llm.ToolDefinition{{Name: "ping"}}},
-			path: "tools.0", strict: "false", schemaKey: "parameters", schema: `{"type":"object","properties":{}}`,
+			name:  "no parameters",
+			model: native,
+			req:   llm.Request{Tools: []llm.ToolDefinition{{Name: "ping"}}},
+			path:  "tools.0", strict: "false", schemaKey: "parameters", schema: `{"type":"object","properties":{}}`,
 		},
 		{
-			name: "structured output",
-			req:  llm.Request{ResponseFormat: &llm.ResponseFormat{Type: llm.ResponseFormatJSONSchema, JSONSchema: &llm.JSONSchema{Name: "note", Schema: json.RawMessage(note)}}},
-			path: "text.format", strict: "true", schemaKey: "schema",
-			schema: `{"type":"object","properties":{"title":{"type":"string"},"id":{"type":["string","null"]}},"required":["title","id"],"additionalProperties":false}`,
+			name:  "structured output",
+			model: native,
+			req:   llm.Request{ResponseFormat: &llm.ResponseFormat{Type: llm.ResponseFormatJSONSchema, JSONSchema: &llm.JSONSchema{Name: "note", Schema: json.RawMessage(note)}}},
+			path:  "text.format", strict: "true", schemaKey: "schema",
+			schema: strictNote,
+		},
+		{
+			name:  "compat tool rewrites optional arguments",
+			model: compat,
+			req:   llm.Request{Tools: []llm.ToolDefinition{{Name: "write_note", Parameters: json.RawMessage(note)}}},
+			path:  "tools.0", strict: "true", schemaKey: "parameters", schema: strictNote,
+		},
+		{
+			name:  "compat tool without parameters",
+			model: compat,
+			req:   llm.Request{Tools: []llm.ToolDefinition{{Name: "ping"}}},
+			path:  "tools.0", strict: "true", schemaKey: "parameters", schema: `{"type":"object","properties":{},"additionalProperties":false}`,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			params, err := NewRequestMapper(&Config{}).ToProvider(&tc.req)
+			model, ok := tc.model.(*Model)
+			require.True(t, ok)
+
+			params, err := model.requestMapper.ToProvider(&tc.req)
 			require.NoError(t, err)
 			body, err := json.Marshal(params)
 			require.NoError(t, err)

@@ -35,6 +35,9 @@ type RequestMapper struct {
 	config             *Config
 	schemaMapper       *SchemaMapper
 	encryptedReasoning bool
+	// Native OpenAI sends non-strict function tools with their own schemas.
+	// Other Responses API hosts keep strict tools until each host is checked.
+	optionalToolArguments bool
 }
 
 // NewRequestMapper creates a new RequestMapper with the given configuration.
@@ -401,30 +404,13 @@ func (*RequestMapper) mapRoleToAPI(role llm.MessageRole) (responses.EasyInputMes
 
 // mapToolDefinitions converts unified tool definitions to OpenAI Responses API function tools.
 // Each tool definition is mapped to a FunctionTool variant in the ToolUnionParam.
-func (*RequestMapper) mapToolDefinitions(tools []llm.ToolDefinition) ([]responses.ToolUnionParam, error) {
+func (rm *RequestMapper) mapToolDefinitions(tools []llm.ToolDefinition) ([]responses.ToolUnionParam, error) {
 	apiTools := make([]responses.ToolUnionParam, 0, len(tools))
 
 	for _, tool := range tools {
-		// Parse the parameters JSON schema
-		var parametersMap map[string]any
-
-		if len(tool.Parameters) > 0 {
-			// Keep schema values raw so numeric constraints retain their precision.
-			var fields map[string]json.RawMessage
-			if err := json.Unmarshal(tool.Parameters, &fields); err != nil {
-				return nil, fmt.Errorf("invalid parameters JSON for tool %s: %w", tool.Name, err)
-			}
-
-			parametersMap = make(map[string]any, len(fields))
-			for name, value := range fields {
-				parametersMap[name] = value
-			}
-		} else {
-			// If no parameters provided, use an empty object schema
-			parametersMap = map[string]any{
-				"type":       "object",
-				"properties": map[string]any{},
-			}
+		parametersMap, err := rm.mapToolParameters(tool.Parameters)
+		if err != nil {
+			return nil, fmt.Errorf("invalid parameters JSON for tool %s: %w", tool.Name, err)
 		}
 
 		// Create function tool parameter
@@ -434,7 +420,7 @@ func (*RequestMapper) mapToolDefinitions(tools []llm.ToolDefinition) ([]response
 			Description: param.NewOpt(tool.Description),
 			Parameters:  parametersMap,
 			// If omitted, Responses can infer strict mode from the schema and make optional arguments required.
-			Strict: param.NewOpt(false),
+			Strict: param.NewOpt(!rm.optionalToolArguments),
 		}
 
 		// Create the tool union parameter with the function variant
@@ -446,6 +432,36 @@ func (*RequestMapper) mapToolDefinitions(tools []llm.ToolDefinition) ([]response
 	}
 
 	return apiTools, nil
+}
+
+func (rm *RequestMapper) mapToolParameters(parameters json.RawMessage) (map[string]any, error) {
+	var schema map[string]any
+
+	switch {
+	case len(parameters) == 0:
+		schema = map[string]any{"type": "object", "properties": map[string]any{}}
+	case rm.optionalToolArguments:
+		// Keep schema values raw so numeric constraints retain their precision.
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(parameters, &fields); err != nil {
+			return nil, err
+		}
+
+		schema = make(map[string]any, len(fields))
+		for name, value := range fields {
+			schema[name] = value
+		}
+	default:
+		if err := json.Unmarshal(parameters, &schema); err != nil {
+			return nil, err
+		}
+	}
+
+	if !rm.optionalToolArguments {
+		schema = rm.schemaMapper.AdaptSchemaForOpenAI(schema)
+	}
+
+	return schema, nil
 }
 
 // mapToolChoice converts unified ToolChoice to OpenAI Responses API format.
