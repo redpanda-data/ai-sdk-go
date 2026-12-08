@@ -627,6 +627,8 @@ func TestRequestSchemaMapping(t *testing.T) {
 	require.NoError(t, err)
 	compat, err := provider.NewCompatModel("compat-model", CompatModelDefinition{})
 	require.NoError(t, err)
+	compatNonStrict, err := provider.NewCompatModel("compat-model", CompatModelDefinition{}, WithNonStrictTools())
+	require.NoError(t, err)
 
 	const note = `{"type":"object","properties":{"title":{"type":"string"},"id":{"type":"string","format":"uri"}},"required":["title"]}`
 	const strictNote = `{"type":"object","properties":{"title":{"type":"string"},"id":{"type":["string","null"]}},"required":["title","id"],"additionalProperties":false}`
@@ -670,6 +672,18 @@ func TestRequestSchemaMapping(t *testing.T) {
 			model: compat,
 			req:   llm.Request{Tools: []llm.ToolDefinition{{Name: "write_note", Parameters: json.RawMessage(note)}}},
 			path:  "tools.0", strict: "true", schemaKey: "parameters", schema: strictNote,
+		},
+		{
+			name:  "compat opt-in preserves optional arguments",
+			model: compatNonStrict,
+			req:   llm.Request{Tools: []llm.ToolDefinition{{Name: "write_note", Parameters: json.RawMessage(note)}}},
+			path:  "tools.0", strict: "false", schemaKey: "parameters", schema: note,
+		},
+		{
+			name:  "compat opt-in keeps structured output strict",
+			model: compatNonStrict,
+			req:   llm.Request{ResponseFormat: &llm.ResponseFormat{Type: llm.ResponseFormatJSONSchema, JSONSchema: &llm.JSONSchema{Name: "note", Schema: json.RawMessage(note)}}},
+			path:  "text.format", strict: "true", schemaKey: "schema", schema: strictNote,
 		},
 		{
 			name:  "compat tool without parameters",

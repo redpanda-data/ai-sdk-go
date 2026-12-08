@@ -27,24 +27,24 @@ import (
 	"github.com/openai/openai-go/v3/shared"
 	"github.com/openai/openai-go/v3/shared/constant"
 
+	"github.com/redpanda-data/ai-sdk-go/internal/jsonschema"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
 // RequestMapper handles conversion from unified Request to OpenAI API format.
 type RequestMapper struct {
-	config             *Config
-	schemaMapper       *SchemaMapper
-	encryptedReasoning bool
-	// Native OpenAI sends non-strict function tools with their own schemas.
-	// Other Responses API hosts keep strict tools until each host is checked.
+	config                *Config
+	schemaMapper          *SchemaMapper
+	encryptedReasoning    bool
 	optionalToolArguments bool
 }
 
 // NewRequestMapper creates a new RequestMapper with the given configuration.
 func NewRequestMapper(config *Config) *RequestMapper {
 	return &RequestMapper{
-		config:       config,
-		schemaMapper: NewSchemaMapper(),
+		config:                config,
+		schemaMapper:          NewSchemaMapper(),
+		optionalToolArguments: config.nonStrictTools,
 	}
 }
 
@@ -408,9 +408,13 @@ func (rm *RequestMapper) mapToolDefinitions(tools []llm.ToolDefinition) ([]respo
 	apiTools := make([]responses.ToolUnionParam, 0, len(tools))
 
 	for _, tool := range tools {
-		parametersMap, err := rm.mapToolParameters(tool.Parameters)
+		parametersMap, err := jsonschema.DecodeToolParameters(tool.Parameters, rm.optionalToolArguments)
 		if err != nil {
 			return nil, fmt.Errorf("invalid parameters JSON for tool %s: %w", tool.Name, err)
+		}
+
+		if !rm.optionalToolArguments {
+			parametersMap = rm.schemaMapper.AdaptSchemaForOpenAI(parametersMap)
 		}
 
 		// Create function tool parameter
@@ -432,36 +436,6 @@ func (rm *RequestMapper) mapToolDefinitions(tools []llm.ToolDefinition) ([]respo
 	}
 
 	return apiTools, nil
-}
-
-func (rm *RequestMapper) mapToolParameters(parameters json.RawMessage) (map[string]any, error) {
-	var schema map[string]any
-
-	switch {
-	case len(parameters) == 0:
-		schema = map[string]any{"type": "object", "properties": map[string]any{}}
-	case rm.optionalToolArguments:
-		// Keep schema values raw so numeric constraints retain their precision.
-		var fields map[string]json.RawMessage
-		if err := json.Unmarshal(parameters, &fields); err != nil {
-			return nil, err
-		}
-
-		schema = make(map[string]any, len(fields))
-		for name, value := range fields {
-			schema[name] = value
-		}
-	default:
-		if err := json.Unmarshal(parameters, &schema); err != nil {
-			return nil, err
-		}
-	}
-
-	if !rm.optionalToolArguments {
-		schema = rm.schemaMapper.AdaptSchemaForOpenAI(schema)
-	}
-
-	return schema, nil
 }
 
 // mapToolChoice converts unified ToolChoice to OpenAI Responses API format.

@@ -46,6 +46,7 @@ type Config struct {
 	LogProbs         *bool
 	Stop             []string
 	ReasoningEffort  *llm.ReasoningEffort
+	nonStrictTools   bool
 
 	// Track which options have been set for conflict detection with model constraints
 	setOptions map[string]bool
@@ -66,6 +67,15 @@ func WithConstraints(constraints llm.ModelConstraints) Option {
 func WithCapabilities(caps llm.ModelCapabilities) Option {
 	return func(cfg *Config) error {
 		cfg.CustomCapabilities = &caps
+		return nil
+	}
+}
+
+// WithNonStrictTools sends function tools with strict set to false and leaves their
+// parameter schemas unchanged. Structured output remains strict.
+func WithNonStrictTools() Option {
+	return func(cfg *Config) error {
+		cfg.nonStrictTools = true
 		return nil
 	}
 }

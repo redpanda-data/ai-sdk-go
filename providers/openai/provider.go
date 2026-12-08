@@ -133,7 +133,8 @@ func WithTimeout(timeout time.Duration) ProviderOption {
 // NewModel creates a new OpenAI model instance with the specified configuration.
 // It accepts family names (e.g. "o3"), official aliases (e.g. "gpt-5.6"),
 // and timestamped snapshot IDs (e.g. "o3-2025-04-16"), resolving them
-// against the catalog for capability/constraint lookup.
+// against the catalog for capability/constraint lookup. Function tools always use
+// non-strict schemas so optional arguments stay optional.
 func (p *Provider) NewModel(modelName string, opts ...Option) (llm.Model, error) {
 	offering, ok := Catalog().Resolve(modelName)
 	if !ok {
@@ -174,8 +175,9 @@ type CompatModelDefinition struct {
 // reaches by pointing this provider at a mantle base URL with a
 // SigV4-signing HTTP client (see providers/bedrock/mantle.go).
 //
-// modelName is sent verbatim as the API model ID. Unlike NewModel, this keeps
-// function tools strict and does not automatically request reasoning.encrypted_content.
+// modelName is sent verbatim as the API model ID. Function tools are strict
+// by default; pass WithNonStrictTools to preserve their parameter schemas.
+// Unlike NewModel, this does not automatically request reasoning.encrypted_content.
 func (p *Provider) NewCompatModel(modelName string, def CompatModelDefinition, opts ...Option) (llm.Model, error) {
 	return p.newCompatModel(modelName, def, opts...)
 }
