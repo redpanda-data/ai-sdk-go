@@ -134,16 +134,6 @@ type held struct {
 	recorded string // the lifecycle the catalog records, as the check prints it
 }
 
-// vertexClaudeHeld keeps Claude Haiku 4.5 on the Vertex AI tests until it
-// retires. The test project grants only Haiku 4.5 and Sonnet 5, and Sonnet 5
-// fails the live suite: it thinks adaptively and skips thinking on the
-// reasoning question, and its over-window request gets a 404, not an overflow
-// error. Remove this when the project grants a replacement that passes.
-var vertexClaudeHeld = held{
-	value:    vertex.ModelClaudeHaiku45, //nolint:staticcheck // the hold names the retiring model on purpose
-	recorded: "Retires 2027-02-28, ReplacedBy " + vertex.ModelClaudeHaiku55,
-}
-
 // liveTestModels is every shared model setting in providers/*/*test whose host
 // has a catalog (DeepSeek's have none), with the catalog of the host its tests
 // call.
@@ -161,8 +151,8 @@ func liveTestModels() []liveModel {
 		{setting: "openaitest.TestModelName", value: openaitest.TestModelName, host: openai.ProviderName},
 		{setting: "openaitest.TestReasoningModelName", value: openaitest.TestReasoningModelName, host: openai.ProviderName},
 		{setting: "vertextest.TestGeminiModelName", value: vertextest.TestGeminiModelName, host: vertex.ProviderName},
-		{setting: "vertextest.TestClaudeModelName", value: vertextest.TestClaudeModelName, host: vertex.ProviderName, held: vertexClaudeHeld},
-		{setting: "vertextest.TestClaudeReasoningModelName", value: vertextest.TestClaudeReasoningModelName, host: vertex.ProviderName, held: vertexClaudeHeld},
+		{setting: "vertextest.TestClaudeModelName", value: vertextest.TestClaudeModelName, host: vertex.ProviderName},
+		{setting: "vertextest.TestClaudeReasoningModelName", value: vertextest.TestClaudeReasoningModelName, host: vertex.ProviderName},
 		// openaicompat has no catalog of its own: each setting is dated by the
 		// host its tests point the client at.
 		{setting: "openaicompattest.TestModelName", value: openaicompattest.TestModelName, host: openai.ProviderName},

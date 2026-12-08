@@ -21,8 +21,8 @@ const (
 	TestGeminiModelName = vertex.ModelGemini38Flash
 	// TestClaudeModelName is the Claude model for the live Vertex tests. It
 	// must be a model the test project has granted.
-	TestClaudeModelName = vertex.ModelClaudeHaiku45 //nolint:staticcheck // held until it retires: see vertexClaudeHeld in cmd/catalog-snapshot
+	TestClaudeModelName = vertex.ModelClaudeHaiku55
 	// TestClaudeReasoningModelName is the Claude model for reasoning tests,
 	// under the same grant as TestClaudeModelName.
-	TestClaudeReasoningModelName = vertex.ModelClaudeHaiku45 //nolint:staticcheck // held until it retires: see vertexClaudeHeld in cmd/catalog-snapshot
+	TestClaudeReasoningModelName = vertex.ModelClaudeHaiku55
 )

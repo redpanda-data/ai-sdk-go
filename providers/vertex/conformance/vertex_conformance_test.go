@@ -47,8 +47,9 @@ const (
 	baseURLEnv = "VERTEX_BASE_URL"
 
 	// projectEnv names the variable that overrides the test project. The
-	// override project must have every model in grantedClaudeModels enabled,
-	// or the sweep fails on a 404 for the one it lacks.
+	// override project must have the newest model in grantedClaudeModels of
+	// each Claude series enabled, or the sweep fails on a 404 for the one it
+	// lacks.
 	projectEnv = "VERTEX_TEST_PROJECT"
 
 	geminiTestModel          = vertextest.TestGeminiModelName
@@ -74,6 +75,7 @@ func projectFromEnv() string {
 // grantedClaudeModels are the Claude models enabled in testProject's Model
 // Garden. Vertex answers any other Claude model with a 404.
 var grantedClaudeModels = map[string]bool{
+	vertex.ModelClaudeHaiku55: true,
 	vertex.ModelClaudeHaiku45: true,
 	vertex.ModelClaudeSonnet5: true,
 }
@@ -317,7 +319,7 @@ func TestVertexFixtureCatalog_OnePublisherHalf(t *testing.T) {
 	_, ok = claude.Lookup(vertex.ModelGemini38Flash)
 	assert.False(t, ok, "Claude half must not hold Gemini 3.8 Flash")
 
-	// A fixed date keeps this test from failing once Haiku 4.5 retires.
+	// A fixed date keeps this sweep from changing as catalog dates pass.
 	sweep := claude.At(catalog.MustDate("2026-11-15")).Current()
 	current := make([]string, 0, len(sweep))
 
@@ -325,8 +327,8 @@ func TestVertexFixtureCatalog_OnePublisherHalf(t *testing.T) {
 		current = append(current, o.ID)
 	}
 
-	assert.ElementsMatch(t, []string{vertex.ModelClaudeHaiku45, vertex.ModelClaudeSonnet5}, current,
-		"the sweep must reach every granted Claude model")
+	assert.ElementsMatch(t, []string{vertex.ModelClaudeHaiku55, vertex.ModelClaudeSonnet5}, current,
+		"the sweep must reach the newest granted model in each Claude series")
 
 	gemini := newVertexFixture(provider, catalog.PublisherGoogle).Catalog()
 	require.NotNil(t, gemini)
@@ -376,7 +378,7 @@ func TestVertexFixtureNewModel_RefusesUngrantedClaude(t *testing.T) {
 	provider := newOfflineProvider(t)
 	claude := newVertexFixture(provider, catalog.PublisherAnthropic)
 
-	for _, granted := range []string{vertex.ModelClaudeHaiku45, vertex.ModelClaudeSonnet5} {
+	for _, granted := range []string{vertex.ModelClaudeHaiku55, vertex.ModelClaudeSonnet5} {
 		_, err := claude.NewModel(granted)
 		require.NoError(t, err, granted)
 	}
@@ -430,6 +432,7 @@ func TestVertexFixtureUngrantedModels(t *testing.T) {
 	ungranted := newVertexFixture(provider, catalog.PublisherAnthropic).ungrantedModels()
 	assert.Contains(t, ungranted, vertex.ModelClaudeOpus55)
 	assert.Contains(t, ungranted, vertex.ModelClaudeSonnet46, "an older ungranted model must be named too")
+	assert.NotContains(t, ungranted, vertex.ModelClaudeHaiku55)
 	assert.NotContains(t, ungranted, vertex.ModelClaudeHaiku45)
 	assert.NotContains(t, ungranted, vertex.ModelClaudeSonnet5)
 	assert.NotContains(t, ungranted, vertex.ModelGemini38Flash, "the Claude half must not name Gemini models")
