@@ -46,3 +46,19 @@ type Fixture interface {
 	// Returns an error if the model cannot be created.
 	NewModel(modelName string) (llm.Model, error)
 }
+
+// OptionalReasoningTraces is implemented by a fixture whose reasoning model
+// decides per request whether to think, and may answer the suite's reasoning
+// question with no trace at all. When ReasoningTracesOptional returns true, the
+// reasoning tests accept a response without traces after one attempt and
+// check any traces that do arrive as usual. A fixture that does not implement
+// it must return traces.
+type OptionalReasoningTraces interface {
+	ReasoningTracesOptional() bool
+}
+
+func reasoningTracesOptional(fixture Fixture) bool {
+	o, ok := fixture.(OptionalReasoningTraces)
+
+	return ok && o.ReasoningTracesOptional()
+}

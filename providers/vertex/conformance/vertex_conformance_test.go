@@ -55,8 +55,8 @@ const (
 	claudeTestModel          = vertextest.TestClaudeModelName
 	claudeTestReasoningModel = vertextest.TestClaudeReasoningModelName
 
-	// claudeThinkingBudget is the Claude reasoning model's thinking budget in
-	// tokens. Haiku 4.5 takes a budget, not an effort level.
+	// claudeThinkingBudget is the thinking budget in tokens for a Claude
+	// reasoning model that takes one, such as Haiku 4.5.
 	claudeThinkingBudget = 4096
 )
 
@@ -161,7 +161,33 @@ func (f *VertexFixture) NewReasoningModel(t *testing.T) llm.Model {
 		return f.mustNewModel(t, geminiTestModel, vertex.WithReasoningEffort(vertex.ReasoningEffortMedium))
 	}
 
-	return f.mustNewModel(t, claudeTestReasoningModel, vertex.WithThinkingBudget(claudeThinkingBudget))
+	if claudeReasoningTakesBudget(t) {
+		return f.mustNewModel(t, claudeTestReasoningModel, vertex.WithThinkingBudget(claudeThinkingBudget))
+	}
+
+	return f.mustNewModel(t, claudeTestReasoningModel, vertex.WithReasoningEffort(vertex.ReasoningEffortLow))
+}
+
+// ReasoningTracesOptional reports whether the Claude reasoning model thinks
+// adaptively and takes no thinking budget. Such a model may answer the
+// suite's reasoning question with no trace.
+func (f *VertexFixture) ReasoningTracesOptional() bool {
+	if f.publisher != catalog.PublisherAnthropic {
+		return false
+	}
+
+	offering, ok := vertex.Catalog().Lookup(claudeTestReasoningModel)
+
+	return ok && offering.Reasoning.Adaptive && !offering.Reasoning.Budget
+}
+
+func claudeReasoningTakesBudget(t *testing.T) bool {
+	t.Helper()
+
+	offering, ok := vertex.Catalog().Lookup(claudeTestReasoningModel)
+	require.True(t, ok, "%s is not in the Vertex catalog", claudeTestReasoningModel)
+
+	return offering.Reasoning.Budget
 }
 
 func (f *VertexFixture) Catalog() *catalog.Catalog {
@@ -369,6 +395,23 @@ func TestVertexClaudeTestModelsAreGranted(t *testing.T) {
 
 	assert.True(t, grantedClaudeModels[claudeTestModel], "%s is not in grantedClaudeModels", claudeTestModel)
 	assert.True(t, grantedClaudeModels[claudeTestReasoningModel], "%s is not in grantedClaudeModels", claudeTestReasoningModel)
+}
+
+// TestVertexFixtureReasoningFollowsCatalog checks that the Claude fixture's
+// budget choice and trace rule match the reasoning model's catalog entry.
+func TestVertexFixtureReasoningFollowsCatalog(t *testing.T) {
+	t.Parallel()
+
+	offering, ok := vertex.Catalog().Lookup(claudeTestReasoningModel)
+	require.True(t, ok)
+
+	claude := newVertexFixture(newOfflineProvider(t), catalog.PublisherAnthropic)
+	gemini := newVertexFixture(newOfflineProvider(t), catalog.PublisherGoogle)
+
+	assert.Equal(t, offering.Reasoning.Budget, claudeReasoningTakesBudget(t))
+	assert.Equal(t, offering.Reasoning.Adaptive && !offering.Reasoning.Budget, claude.ReasoningTracesOptional())
+	assert.False(t, gemini.ReasoningTracesOptional(), "Gemini returns thought summaries, so its traces stay required")
+	assert.NotNil(t, claude.NewReasoningModel(t), "the reasoning model builds with the options the catalogue allows")
 }
 
 func TestVertexGeminiTestModelIsInGeminiHalf(t *testing.T) {

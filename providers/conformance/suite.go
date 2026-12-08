@@ -420,6 +420,8 @@ func testGenerateWithReasoning(t *testing.T, fixture Fixture) { //nolint:thelper
 		t.Skip("Model does not support reasoning")
 	}
 
+	tracesOptional := reasoningTracesOptional(fixture)
+
 	t.Run("complex reasoning question", func(t *testing.T) {
 		request := &llm.Request{
 			Messages: []llm.Message{
@@ -432,7 +434,7 @@ func testGenerateWithReasoning(t *testing.T, fixture Fixture) { //nolint:thelper
 			},
 		}
 
-		// Reasoning traces may not appear on every attempt (provider-dependent), so retry.
+		// Reasoning traces may not appear on every attempt (provider-dependent), so retry unless the fixture's traces are optional.
 		const maxAttempts = 3
 
 		var (
@@ -484,12 +486,20 @@ func testGenerateWithReasoning(t *testing.T, fixture Fixture) { //nolint:thelper
 				break
 			}
 
+			if tracesOptional {
+				t.Log("No reasoning traces; the fixture's model thinks adaptively, so traces are optional")
+
+				break
+			}
+
 			if attempt == maxAttempts {
 				t.Fatalf("Complex technical question should trigger reasoning after %d attempts", maxAttempts)
 			}
 		}
 
-		assert.Greater(t, len(allReasoning), 50, "Should show detailed reasoning process")
+		if allReasoning != "" || !tracesOptional {
+			assert.Greater(t, len(allReasoning), 50, "Should show detailed reasoning process")
+		}
 
 		text := response.TextContent()
 		assert.Greater(t, len(text), 200, "Should provide detailed technical analysis")
@@ -521,6 +531,8 @@ func testGenerateEventsWithReasoning(t *testing.T, fixture Fixture) { //nolint:t
 		t.Skip("Model does not support streaming")
 	}
 
+	tracesOptional := reasoningTracesOptional(fixture)
+
 	t.Run("streaming with reasoning traces", func(t *testing.T) {
 		request := &llm.Request{
 			Messages: []llm.Message{
@@ -533,7 +545,7 @@ func testGenerateEventsWithReasoning(t *testing.T, fixture Fixture) { //nolint:t
 			},
 		}
 
-		// Retry up to 3 times to handle flaky reasoning trace streaming
+		// Retry up to 3 times to handle flaky reasoning trace streaming, unless the fixture's traces are optional
 		// Some providers (e.g., OpenAI) don't consistently stream reasoning traces
 		const maxAttempts = 3
 		var (
@@ -617,6 +629,11 @@ func testGenerateEventsWithReasoning(t *testing.T, fixture Fixture) { //nolint:t
 				break
 			}
 
+			if tracesOptional {
+				t.Log("No reasoning traces; the fixture's model thinks adaptively, so traces are optional")
+				break
+			}
+
 			// If this is the last attempt, fail
 			if attempt == maxAttempts {
 				t.Fatalf("Should receive reasoning traces for complex question after %d attempts", maxAttempts)
@@ -624,8 +641,10 @@ func testGenerateEventsWithReasoning(t *testing.T, fixture Fixture) { //nolint:t
 		}
 
 		// Verify reasoning content
-		assert.NotEmpty(t, allReasoning, "Should receive reasoning traces for complex question")
-		assert.Greater(t, len(allReasoning), 50, "Should have substantial reasoning content")
+		if allReasoning != "" || !tracesOptional {
+			assert.NotEmpty(t, allReasoning, "Should receive reasoning traces for complex question")
+			assert.Greater(t, len(allReasoning), 50, "Should have substantial reasoning content")
+		}
 
 		// Verify we got an end event
 		require.True(t, hasEndEvent, "Should receive stream end event")
@@ -659,9 +678,10 @@ func testGenerateEventsWithReasoning(t *testing.T, fixture Fixture) { //nolint:t
 		assert.Equal(t, streamedTextSb.String(), finalText,
 			"StreamEndEvent aggregated text should match all streamed text chunks")
 
-		// Verify reasoning traces are present in final response
 		streamedReasoning := streamedReasoningSb.String()
-		assert.NotEmpty(t, streamedReasoning, "Should have streamed reasoning content")
+		if !tracesOptional {
+			assert.NotEmpty(t, streamedReasoning, "Should have streamed reasoning content")
+		}
 
 		var finalReasoningSb strings.Builder
 

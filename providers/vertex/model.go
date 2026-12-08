@@ -17,6 +17,7 @@ package vertex
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -202,11 +203,9 @@ func (p *Provider) rawPredictMiddleware(model string) option.Middleware {
 			return nil, fmt.Errorf("vertex: read request body: %w", err)
 		}
 
-		if !gjson.GetBytes(body, "anthropic_version").Exists() {
-			body, err = sjson.SetBytes(body, "anthropic_version", anthropicVersion)
-			if err != nil {
-				return nil, fmt.Errorf("vertex: set anthropic_version: %w", err)
-			}
+		body, err = versionFirst(body)
+		if err != nil {
+			return nil, err
 		}
 
 		verb := "rawPredict"
@@ -235,4 +234,43 @@ func (p *Provider) rawPredictMiddleware(model string) option.Middleware {
 
 		return next(r)
 	}
+}
+
+// versionFirst returns body with anthropic_version as its first field,
+// keeping a value the caller set and adding anthropicVersion otherwise. Vertex
+// answers a multi-megabyte body whose anthropic_version comes last with 404
+// "Publisher model ... was not found" rather than the 400 "prompt is too
+// long" that maps to llm.ErrContextOverflow (claude-sonnet-5, 2026-12-07).
+func versionFirst(body []byte) ([]byte, error) {
+	version := anthropicVersion
+	if v := gjson.GetBytes(body, "anthropic_version"); v.Exists() {
+		version = v.String()
+
+		trimmed, err := sjson.DeleteBytes(body, "anthropic_version")
+		if err != nil {
+			return nil, fmt.Errorf("vertex: move anthropic_version: %w", err)
+		}
+
+		body = trimmed
+	}
+
+	rest := bytes.TrimLeft(body, " \t\r\n")
+	if len(rest) == 0 || rest[0] != '{' {
+		return nil, errors.New("vertex: a Claude request body must be a JSON object")
+	}
+
+	field, err := json.Marshal(version)
+	if err != nil {
+		return nil, fmt.Errorf("vertex: encode anthropic_version: %w", err)
+	}
+
+	out := make([]byte, 0, len(rest)+len(field)+24)
+	out = append(out, `{"anthropic_version":`...)
+	out = append(out, field...)
+
+	if inner := bytes.TrimLeft(rest[1:], " \t\r\n"); len(inner) > 0 && inner[0] != '}' {
+		out = append(out, ',')
+	}
+
+	return append(out, rest[1:]...), nil
 }
