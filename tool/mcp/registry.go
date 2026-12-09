@@ -44,6 +44,7 @@ type registryConfig struct {
 	maxToolCacheTTL time.Duration
 	now             func() time.Time
 	toolOptions     []tool.Option
+	readOnly        bool
 }
 
 // WithCredentials requires the application to explicitly resolve an authorization
@@ -83,6 +84,13 @@ func WithRegistryMaxToolCacheTTL(ttl time.Duration) RegistryOption {
 // The default group name is the server ID; a supplied group overrides it.
 func WithRegistryToolOptions(opts ...tool.Option) RegistryOption {
 	return func(c *registryConfig) { c.toolOptions = append(c.toolOptions, opts...) }
+}
+
+// WithRegistryReadOnly keeps only the tools that the server marks with the
+// readOnlyHint annotation, so no other tool can be listed or called. The
+// hint comes from the server. See WithReadOnly for what it cannot guarantee.
+func WithRegistryReadOnly() RegistryOption {
+	return func(c *registryConfig) { c.readOnly = true }
 }
 
 // Registry discovers tools on demand using caller-context credentials. SDK clients
@@ -206,6 +214,11 @@ func (r *Registry) Snapshot(ctx context.Context) (tool.Registry, error) {
 			continue
 		}
 
+		readOnly := isReadOnly(remote)
+		if r.config.readOnly && !readOnly {
+			continue
+		}
+
 		parameters, err := json.Marshal(remote.InputSchema)
 		if err != nil {
 			return nil, fmt.Errorf("mcp: server %q tool %q schema: %w", r.serverID, remote.Name, err)
@@ -216,6 +229,7 @@ func (r *Registry) Snapshot(ctx context.Context) (tool.Registry, error) {
 			definition: llm.ToolDefinition{
 				Name:        mangleHeadIfTooLong(r.serverID+"__"+remote.Name, maxToolNameLen),
 				Description: remote.Description, Parameters: parameters, Type: llm.ToolTypeExtension,
+				ReadOnly: readOnly,
 			},
 		}
 

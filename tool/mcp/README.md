@@ -358,6 +358,29 @@ client, err := mcp.NewClient(
 )
 ```
 
+### Read-only Tools
+
+Every tool definition has a `ReadOnly` field. The client fills it from the
+tool's `readOnlyHint` annotation. A tool without the annotation is not
+read-only, as the MCP specification says.
+
+To register only read-only tools, use `WithReadOnly`:
+
+```go
+client, err := mcp.NewClient(
+    "github-mcp",
+    transport,
+    mcp.WithRegistry(registry),
+    mcp.WithReadOnly(),
+)
+```
+
+`WithReadOnly` also makes `ExecuteTool` refuse tools that are not in the
+synced read-only set. For the caller-scoped `mcp.Registry`, use
+`WithRegistryReadOnly` instead. The server sets the hint, so the option cannot stop a
+server that marks a write tool as read-only. If you need a guarantee, give the
+server read-only credentials.
+
 ### Custom Logger
 
 Provide a custom logger for debugging:
