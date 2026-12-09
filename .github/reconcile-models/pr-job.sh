@@ -154,6 +154,22 @@ sandbox bash -c "
   .build/.bin/golangci-lint run --new --timeout 10m $lint_pkgs ./catalog/...
   task license:check"
 
+# TestLiveTestModelsAreCurrent, which -short skips, runs here without -short.
+# Its failure never fails the job: the body lists each setting it names. A
+# line the body can't show safely still stops the render below. Patched code,
+# so in the sandbox.
+live="$priv/live-models.txt"
+if sandbox go test -count=1 -run '^TestLiveTestModelsAreCurrent$' ./cmd/catalog-snapshot >"$priv/live.log" 2>&1; then
+  : >"$live"
+else
+  cat "$priv/live.log" >&2
+  sed -n 's/^ *live_models_test\.go:[0-9]*: //p' "$priv/live.log" >"$live"
+  if [[ ! -s "$live" ]]; then
+    echo "TestLiveTestModelsAreCurrent failed without naming a setting: see the check job log" >"$live"
+  fi
+  echo "pr-job: TestLiveTestModelsAreCurrent fails on the patched catalogue; listed for review" >&2
+fi
+
 # Where Bedrock names, bare or profile IDs, go now: patched code, so in the sandbox. Its
 # output is checked line by line before the body uses it.
 sandbox go run ./cmd/catalog-routes >"$priv/routes.txt"
@@ -179,7 +195,7 @@ for path in "${code[@]+"${code[@]}"}"; do echo "$path"; done >"$priv/code-files.
 cp catalog/snapshot.json "$priv/snapshot.json"
 # The vendor's folder for the run's combined PR body, as the one-vendor body
 # below reads it.
-cp "$priv/base-snapshot.json" "$priv/snapshot.json" "$priv/code-files.txt" "$priv/base-routes.txt" "$priv/routes.txt" "$out/"
-render -diff "$out/snapshot.diff" -code-files "$priv/code-files.txt" -base-routes "$priv/base-routes.txt" -routes "$priv/routes.txt"
+cp "$priv/base-snapshot.json" "$priv/snapshot.json" "$priv/code-files.txt" "$live" "$priv/base-routes.txt" "$priv/routes.txt" "$out/"
+render -diff "$out/snapshot.diff" -code-files "$priv/code-files.txt" -live-models "$live" -base-routes "$priv/base-routes.txt" -routes "$priv/routes.txt"
 emit changed=true
 echo "pr-job: patch accepted"

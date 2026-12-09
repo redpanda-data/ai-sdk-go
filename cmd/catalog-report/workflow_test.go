@@ -498,6 +498,10 @@ func TestCombineBuildsThePRFromTheVendors(t *testing.T) {
 		return `{"providers": [{"provider": "openai", "offerings": [` + strings.Join(offerings, ", ") + `]}]}` + "\n"
 	}
 	const route = "us-east-1 anthropic.claude-sonnet-5-5 us.anthropic.claude-sonnet-5-5\n"
+	// Both vendors' live-test checks found the same setting to move, as for
+	// a date already on the base: the body lists it once.
+	const liveProblem = `openaitest.TestModelName = "gpt-6-1": openai records Retires 2027-01-01`
+	live := map[string]string{"anthropic": liveProblem + "\n", "openai": liveProblem + "\n"}
 	vendor := func(name, offering, host, before, after string) string {
 		write(filepath.Join(work, "catalog", "snapshot.json"), after)
 		gitIn(t, work, "commit", "-q", "-am", "chore(catalog): reconcile "+name+" models")
@@ -506,7 +510,7 @@ func TestCombineBuildsThePRFromTheVendors(t *testing.T) {
 		gitIn(t, work, "bundle", "create", "-q", filepath.Join(bundles, "reconcile-bundle-"+sha, "reconcile.bundle"), "HEAD", "^"+base)
 
 		vendorFolder(t, filepath.Join(legs, "reconcile-pr-"+name), priced(offering, "https://"+host+"/pricing"), map[string]string{
-			"files.txt": "providers/" + name + "/models.go\ncatalog/snapshot.json\n", "code-files.txt": "",
+			"files.txt": "providers/" + name + "/models.go\ncatalog/snapshot.json\n", "code-files.txt": "", "live-models.txt": live[name],
 			"base-snapshot.json": before, "snapshot.json": after, "base-routes.txt": route, "routes.txt": route,
 		})
 		vendorFolder(t, filepath.Join(quiet, "reconcile-pr-"+name), Report{Changes: []Change{}, NeedsHuman: []NeedsHuman{}, Skipped: []Skipped{}}, nil)
@@ -537,6 +541,11 @@ func TestCombineBuildsThePRFromTheVendors(t *testing.T) {
 	}
 	failed := `{"result": "failure", "outputs": {}}`
 
+	// A live-test line the body can't show: a backtick would end its code span.
+	badLegs := t.TempDir()
+	require.NoError(t, os.CopyFS(badLegs, os.DirFS(legs)))
+	write(filepath.Join(badLegs, "reconcile-pr-openai", "live-models.txt"), "a`b\n")
+
 	tests := []struct {
 		name, legs, anthropic, openai, pending, wantErr string
 		// carry is what the carry job had to carry, and its tip, carried
@@ -551,9 +560,13 @@ func TestCombineBuildsThePRFromTheVendors(t *testing.T) {
 		{
 			name: "two vendors' commits", legs: legs, anthropic: part("success", anthropic, "true"), openai: part("success", openai, "true"), pending: "[]",
 			want:   map[string]string{"tip": openai, "changed": "true"},
-			body:   []string{"## Catalogue drift: anthropic, openai\n", "\n## anthropic\n", "\n## openai\n"},
+			body:   []string{"## Catalogue drift: anthropic, openai\n", "\n## anthropic\n", "\n## openai\n", "the full Test job fails once the PR is ready:\n\n- `" + liveProblem + "`\n\n"},
 			files:  "catalog/snapshot.json\nproviders/anthropic/models.go\nproviders/openai/models.go\n",
 			record: map[string][2]string{"anthropic": {anthropic, "4100"}, "openai": {openai, "4100"}},
+		},
+		{
+			name: "a live-test line the body can't show", legs: badLegs, anthropic: part("success", anthropic, "true"), openai: part("success", openai, "true"), pending: "[]",
+			wantErr: "bad live-test problem line",
 		},
 		{
 			name: "a failed vendor with nothing waiting is left out", legs: legs, anthropic: part("success", anthropic, "true"), openai: failed, pending: `["anthropic"]`,
@@ -564,9 +577,12 @@ func TestCombineBuildsThePRFromTheVendors(t *testing.T) {
 		},
 		{
 			name: "commits carried onto the vendors'", legs: legs, anthropic: part("success", anthropic, "true"), openai: part("success", openai, "true"), pending: "[]",
-			carry:  []string{`["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]`, carried, `["` + carried + `"]`, openai},
-			want:   map[string]string{"tip": carried, "changed": "true"},
-			body:   []string{"### Code changed (1)\n\n- `providers/openai/openaitest/constants.go`\n", "**Not from the bot:** 1 commit: `" + carried[:7] + "` by `t`."},
+			carry: []string{`["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]`, carried, `["` + carried + `"]`, openai},
+			want:  map[string]string{"tip": carried, "changed": "true"},
+			body: []string{
+				"### Code changed (1)\n\n- `providers/openai/openaitest/constants.go`\n", "**Not from the bot:** 1 commit: `" + carried[:7] + "` by `t`.",
+				"The list leaves out the commits people pushed, so one of them may already fix a setting:\n\n- `" + liveProblem + "`\n",
+			},
 			files:  "catalog/snapshot.json\nproviders/anthropic/models.go\nproviders/openai/models.go\nproviders/openai/openaitest/constants.go\n",
 			record: map[string][2]string{"anthropic": {anthropic, "4100"}, "openai": {openai, "4100"}},
 		},
@@ -1410,6 +1426,80 @@ func TestPRJobRefusesPatchesOutsideTheCatalogue(t *testing.T) {
 			assert.Contains(t, string(stderr), "pr-job: "+tt.want)
 		})
 	}
+}
+
+// TestPRJobListsLiveTestProblems runs pr-job.sh's live-test step with a
+// stand-in sandbox and checks the list it hands to catalog-report: empty on a
+// pass, each setting the test names, or one line saying it named none.
+func TestPRJobListsLiveTestProblems(t *testing.T) {
+	t.Parallel()
+
+	raw, err := os.ReadFile(filepath.Join("..", "..", ".github", "reconcile-models", "pr-job.sh"))
+	require.NoError(t, err)
+
+	src := string(raw)
+	start := strings.Index(src, `live="$priv/live-models.txt"`)
+	end := strings.Index(src, "# Where Bedrock names")
+
+	require.Positive(t, start, "pr-job.sh has no live-test step")
+	require.Greater(t, end, start, "pr-job.sh's live-test step isn't before the routes step")
+
+	step := src[start:end]
+
+	tests := []struct {
+		name, log string
+		code      int
+		want      string
+	}{
+		{name: "passes", log: "ok\n", want: ""},
+		{name: "names a setting", log: "    live_models_test.go:9: a.B = \"x\": retires\n--- FAIL\n", code: 1, want: "a.B = \"x\": retires\n"},
+		{name: "names nothing", log: "panic\n", code: 1, want: "TestLiveTestModelsAreCurrent failed without naming a setting: see the check job log\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			priv := t.TempDir()
+			// The step runs under pr-job.sh's set -euo pipefail and must not
+			// fail the job, whatever the test does.
+			script := "set -euo pipefail\nsandbox() { printf '%s' \"$FAKE_LOG\"; return \"$FAKE_CODE\"; }\n" + step
+			cmd := exec.CommandContext(t.Context(), "bash", "-c", script)
+
+			cmd.Env = append(os.Environ(), "priv="+priv, "FAKE_LOG="+tt.log, "FAKE_CODE="+strconv.Itoa(tt.code))
+			output, err := cmd.CombinedOutput()
+			require.NoError(t, err, "the live-test step failed: %s", output)
+
+			got, err := os.ReadFile(filepath.Join(priv, "live-models.txt"))
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, string(got))
+		})
+	}
+}
+
+// TestPRJobHandsOnTheLiveTestList checks that pr-job.sh passes the live-test
+// list to the one-vendor body and copies it into the vendor's folder, where
+// combine.sh reads it.
+func TestPRJobHandsOnTheLiveTestList(t *testing.T) {
+	t.Parallel()
+
+	raw, err := os.ReadFile(filepath.Join("..", "..", ".github", "reconcile-models", "pr-job.sh"))
+	require.NoError(t, err)
+
+	var copied, rendered bool
+
+	for line := range strings.Lines(string(raw)) {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "cp ") && strings.HasSuffix(line, `"$out/"`) {
+			copied = copied || strings.Contains(line, ` "$live" `)
+		}
+
+		if strings.HasPrefix(line, "render ") {
+			rendered = rendered || strings.Contains(line, ` -live-models "$live" `)
+		}
+	}
+
+	assert.True(t, copied, "pr-job.sh doesn't copy the live-test list into the vendor's folder")
+	assert.True(t, rendered, "pr-job.sh doesn't pass the live-test list to render")
 }
 
 // onePatch is a one-line git patch that edits, creates or deletes path.

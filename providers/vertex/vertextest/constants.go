@@ -25,4 +25,17 @@ const (
 	// TestClaudeReasoningModelName is the Claude model for reasoning tests,
 	// under the same grant as TestClaudeModelName.
 	TestClaudeReasoningModelName = vertex.ModelClaudeHaiku55
+
+	// TestProject is the Google Cloud project the live Vertex tests call by
+	// default, as the nightly Vertex AI Conformance workflow does.
+	TestProject = "cloudv2-testing-project"
 )
+
+// GrantedClaudeModels are the Claude models enabled in TestProject's Model
+// Garden. Vertex answers any other Claude model with a 404, so add a model
+// here only once a GCP admin has enabled it there.
+var GrantedClaudeModels = map[string]bool{
+	vertex.ModelClaudeHaiku55: true,
+	vertex.ModelClaudeHaiku45: true, //nolint:staticcheck // enabled until it retires
+	vertex.ModelClaudeSonnet5: true,
+}

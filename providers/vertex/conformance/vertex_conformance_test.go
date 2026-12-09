@@ -47,9 +47,9 @@ const (
 	baseURLEnv = "VERTEX_BASE_URL"
 
 	// projectEnv names the variable that overrides the test project. The
-	// override project must have the newest model in grantedClaudeModels of
-	// each Claude series enabled, or the sweep fails on a 404 for the one it
-	// lacks.
+	// override project must have the newest model in
+	// vertextest.GrantedClaudeModels of each Claude series enabled, or the
+	// sweep fails on a 404 for the one it lacks.
 	projectEnv = "VERTEX_TEST_PROJECT"
 
 	geminiTestModel          = vertextest.TestGeminiModelName
@@ -69,15 +69,7 @@ func projectFromEnv() string {
 		return project
 	}
 
-	return "cloudv2-testing-project"
-}
-
-// grantedClaudeModels are the Claude models enabled in testProject's Model
-// Garden. Vertex answers any other Claude model with a 404.
-var grantedClaudeModels = map[string]bool{
-	vertex.ModelClaudeHaiku55: true,
-	vertex.ModelClaudeHaiku45: true,
-	vertex.ModelClaudeSonnet5: true,
+	return vertextest.TestProject
 }
 
 // VertexFixture implements the conformance.Fixture interface for one
@@ -232,7 +224,7 @@ func (f *VertexFixture) halfCatalog(full *catalog.Catalog) *catalog.Catalog {
 
 // isUngranted does not check which publisher modelName belongs to.
 func (f *VertexFixture) isUngranted(modelName string) bool {
-	return f.publisher == catalog.PublisherAnthropic && !grantedClaudeModels[modelName]
+	return f.publisher == catalog.PublisherAnthropic && !vertextest.GrantedClaudeModels[modelName]
 }
 
 // ungrantedModels lists every model of this half that Catalog leaves out.
@@ -392,11 +384,33 @@ func TestVertexFixtureNewModel_RefusesUngrantedClaude(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// TestVertexFixtureBuildsItsModels builds each model the live suite uses with
+// the options it sends, offline, so a setting the Vertex catalog lacks, or a
+// Gemini model that refuses its reasoning effort, fails under -short. The
+// Claude reasoning model takes a budget or an effort from its catalog entry, so
+// a Claude swap within the catalog builds either way.
+func TestVertexFixtureBuildsItsModels(t *testing.T) {
+	t.Parallel()
+
+	provider := newOfflineProvider(t)
+
+	for _, publisher := range []catalog.Publisher{catalog.PublisherAnthropic, catalog.PublisherGoogle} {
+		fixture := newVertexFixture(provider, publisher)
+
+		t.Run(fixture.Name(), func(t *testing.T) {
+			t.Parallel()
+
+			assert.NotNil(t, fixture.NewStandardModel(t))
+			assert.NotNil(t, fixture.NewReasoningModel(t))
+		})
+	}
+}
+
 func TestVertexClaudeTestModelsAreGranted(t *testing.T) {
 	t.Parallel()
 
-	assert.True(t, grantedClaudeModels[claudeTestModel], "%s is not in grantedClaudeModels", claudeTestModel)
-	assert.True(t, grantedClaudeModels[claudeTestReasoningModel], "%s is not in grantedClaudeModels", claudeTestReasoningModel)
+	assert.True(t, vertextest.GrantedClaudeModels[claudeTestModel], "%s is not in vertextest.GrantedClaudeModels", claudeTestModel)
+	assert.True(t, vertextest.GrantedClaudeModels[claudeTestReasoningModel], "%s is not in vertextest.GrantedClaudeModels", claudeTestReasoningModel)
 }
 
 // TestVertexFixtureReasoningFollowsCatalog checks that the Claude fixture's

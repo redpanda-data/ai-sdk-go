@@ -19,7 +19,9 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -124,6 +126,23 @@ type liveModel struct {
 	host    llm.ProviderID // the catalog that dates the model for this host
 	geo     string         // Bedrock only: the profile prefix NewModel adds to a bare ID
 	held    held           // set only while no swap passes the live tests
+	grant   *grant         // set when the live tests can call only the models their project enabled
+}
+
+// grant is a test project's list of enabled models. A swap the catalog
+// suggests fails the live tests until the project enables it.
+type grant struct {
+	project  string          // e.g. "cloudv2-testing-project"
+	models   map[string]bool // the models enabled there
+	listedIn string          // where the list lives, for the message
+}
+
+// vertexClaudeGrant is the Claude models the Vertex test project enabled.
+// Gemini models need no grant there.
+var vertexClaudeGrant = &grant{
+	project:  vertextest.TestProject,
+	models:   vertextest.GrantedClaudeModels,
+	listedIn: "GrantedClaudeModels in providers/vertex/vertextest/constants.go",
 }
 
 // held keeps a dated model on a setting while every swap fails the live tests.
@@ -151,8 +170,8 @@ func liveTestModels() []liveModel {
 		{setting: "openaitest.TestModelName", value: openaitest.TestModelName, host: openai.ProviderName},
 		{setting: "openaitest.TestReasoningModelName", value: openaitest.TestReasoningModelName, host: openai.ProviderName},
 		{setting: "vertextest.TestGeminiModelName", value: vertextest.TestGeminiModelName, host: vertex.ProviderName},
-		{setting: "vertextest.TestClaudeModelName", value: vertextest.TestClaudeModelName, host: vertex.ProviderName},
-		{setting: "vertextest.TestClaudeReasoningModelName", value: vertextest.TestClaudeReasoningModelName, host: vertex.ProviderName},
+		{setting: "vertextest.TestClaudeModelName", value: vertextest.TestClaudeModelName, host: vertex.ProviderName, grant: vertexClaudeGrant},
+		{setting: "vertextest.TestClaudeReasoningModelName", value: vertextest.TestClaudeReasoningModelName, host: vertex.ProviderName, grant: vertexClaudeGrant},
 		// openaicompat has no catalog of its own: each setting is dated by the
 		// host its tests point the client at.
 		{setting: "openaicompattest.TestModelName", value: openaicompattest.TestModelName, host: openai.ProviderName},
@@ -182,6 +201,14 @@ func TestCheckLiveTestModels(t *testing.T) {
 
 	openaiModel := func(value string) liveModel {
 		return liveModel{setting: "openaitest.TestReasoningModelName", value: value, host: openai.ProviderName}
+	}
+	vertexModel := func(value string, granted ...string) liveModel {
+		g := &grant{project: "test-project", models: map[string]bool{}, listedIn: "the list"}
+		for _, id := range granted {
+			g.models[id] = true
+		}
+
+		return liveModel{setting: "vertextest.TestClaudeModelName", value: value, host: vertex.ProviderName, grant: g}
 	}
 	heldModel := func(value, recorded string) liveModel {
 		m := openaiModel(value)
@@ -214,6 +241,9 @@ func TestCheckLiveTestModels(t *testing.T) {
 				ReplacedBy: "global.anthropic.claude-sonnet-5-5",
 			},
 			"us.anthropic.claude-opus-4-5-20251101-v1:0": {Stage: catalog.StageGA},
+		},
+		vertex.ProviderName: {
+			"claude-haiku-4-5": {Stage: catalog.StageGA, Retires: catalog.MustDate("2027-02-28"), ReplacedBy: "claude-haiku-5-5"},
 		},
 	}
 
@@ -267,6 +297,17 @@ func TestCheckLiveTestModels(t *testing.T) {
 		},
 		// NewModel calls an ID the catalog already knows as it is.
 		{"bedrock offering ID", bedrockModel("us.anthropic.claude-opus-4-5-20251101-v1:0"), ""},
+		{
+			"vertex swap not granted", vertexModel("claude-haiku-4-5"),
+			`vertextest.TestClaudeModelName = "claude-haiku-4-5": gcp.vertex records Retires 2027-02-28, ReplacedBy claude-haiku-5-5. ` +
+				`In providers/vertex/vertextest/constants.go set TestClaudeModelName = "claude-haiku-5-5". ` +
+				`First a GCP admin enables claude-haiku-5-5 in test-project's Model Garden, then add it to the list`,
+		},
+		{
+			"vertex swap granted", vertexModel("claude-haiku-4-5", "claude-haiku-5-5"),
+			`vertextest.TestClaudeModelName = "claude-haiku-4-5": gcp.vertex records Retires 2027-02-28, ReplacedBy claude-haiku-5-5. ` +
+				`In providers/vertex/vertextest/constants.go set TestClaudeModelName = "claude-haiku-5-5"`,
+		},
 		{"held with the recorded lifecycle", heldModel("gpt-5.4", "Retires 2099-01-01, ReplacedBy gpt-5.6-sol"), ""},
 		{
 			"held with another lifecycle", heldModel("gpt-5.4", "Retires 2098-01-01, ReplacedBy gpt-5.6-sol"),
@@ -363,8 +404,25 @@ func checkLiveTestModels(models []liveModel, lifecycles map[llm.ProviderID]map[s
 			continue
 		}
 
-		problems = append(problems, problem+fmt.Sprintf(". In %s set %s = %q", file, name, swap))
+		problem += fmt.Sprintf(". In %s set %s = %q", file, name, swap)
+
+		if m.grant != nil && !m.grant.models[swap] {
+			problem += fmt.Sprintf(". First a GCP admin enables %s in %s's Model Garden, then add it to %s",
+				swap, m.grant.project, m.grant.listedIn)
+		}
+
+		problems = append(problems, problem)
 	}
 
 	return problems
+}
+
+// TestVertexTestProjectMatchesWorkflow keeps vertextest.TestProject the project
+// the nightly Vertex AI Conformance run calls.
+func TestVertexTestProjectMatchesWorkflow(t *testing.T) {
+	t.Parallel()
+
+	workflow, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "vertex-conformance.yml"))
+	require.NoError(t, err)
+	assert.Regexp(t, `(?m)^\s*VERTEX_TEST_PROJECT: *["']?`+regexp.QuoteMeta(vertextest.TestProject)+`["']? *$`, string(workflow))
 }
