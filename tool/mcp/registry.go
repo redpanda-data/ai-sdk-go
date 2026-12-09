@@ -214,8 +214,7 @@ func (r *Registry) Snapshot(ctx context.Context) (tool.Registry, error) {
 			continue
 		}
 
-		readOnly := isReadOnly(remote)
-		if r.config.readOnly && !readOnly {
+		if r.config.readOnly && !isReadOnly(remote) {
 			continue
 		}
 
@@ -229,7 +228,7 @@ func (r *Registry) Snapshot(ctx context.Context) (tool.Registry, error) {
 			definition: llm.ToolDefinition{
 				Name:        mangleHeadIfTooLong(r.serverID+"__"+remote.Name, maxToolNameLen),
 				Description: remote.Description, Parameters: parameters, Type: llm.ToolTypeExtension,
-				ReadOnly: readOnly,
+				ReadOnly: readOnlyHint(remote),
 			},
 		}
 
@@ -340,6 +339,9 @@ type registryTool struct {
 func (t *registryTool) Definition() llm.ToolDefinition {
 	def := t.definition
 	def.Parameters = append(json.RawMessage(nil), def.Parameters...)
+	if def.ReadOnly != nil {
+		def.ReadOnly = new(*def.ReadOnly)
+	}
 
 	return def
 }

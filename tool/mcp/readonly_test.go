@@ -24,6 +24,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/redpanda-data/ai-sdk-go/llm"
 	"github.com/redpanda-data/ai-sdk-go/tool"
 )
 
@@ -45,10 +46,9 @@ func (s *annotatedServer) start(t *testing.T) func() (sdkmcp.Transport, error) {
 
 	server := sdkmcp.NewServer(&sdkmcp.Implementation{Name: "annotated", Version: "1.0.0"}, nil)
 
-	destructive := true
 	tools := []*sdkmcp.Tool{
 		{Name: "search", Annotations: &sdkmcp.ToolAnnotations{ReadOnlyHint: true}},
-		{Name: "delete", Annotations: &sdkmcp.ToolAnnotations{DestructiveHint: &destructive}},
+		{Name: "delete", Annotations: &sdkmcp.ToolAnnotations{DestructiveHint: new(true)}},
 		{Name: "legacy"},
 	}
 
@@ -83,27 +83,36 @@ func startAnnotatedClient(t *testing.T, server *annotatedServer, opts ...ClientO
 	return client
 }
 
+func readOnlyByName(defs []llm.ToolDefinition) map[string]*bool {
+	got := make(map[string]*bool, len(defs))
+	for _, def := range defs {
+		got[def.Name] = def.ReadOnly
+	}
+
+	return got
+}
+
 func TestReadOnlyHint(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name string
 		opts []ClientOption
-		want map[string]bool
+		want map[string]*bool
 	}{
 		{
-			name: "default keeps every tool and reports the hint",
-			want: map[string]bool{"srv__search": true, "srv__delete": false, "srv__legacy": false},
+			name: "default keeps every tool and reports the hint, nil without annotations",
+			want: map[string]*bool{"srv__search": new(true), "srv__delete": new(false), "srv__legacy": nil},
 		},
 		{
 			name: "WithReadOnly keeps only tools marked read-only",
 			opts: []ClientOption{WithReadOnly()},
-			want: map[string]bool{"srv__search": true},
+			want: map[string]*bool{"srv__search": new(true)},
 		},
 		{
 			name: "WithReadOnly applies after WithToolFilter",
 			opts: []ClientOption{WithReadOnly(), WithToolFilter(func(name, _ string) bool { return name != "search" })},
-			want: map[string]bool{},
+			want: map[string]*bool{},
 		},
 	}
 
@@ -116,12 +125,7 @@ func TestReadOnlyHint(t *testing.T) {
 			defs, err := client.ListTools(t.Context())
 			require.NoError(t, err)
 
-			got := make(map[string]bool, len(defs))
-			for _, def := range defs {
-				got[def.Name] = def.ReadOnly
-			}
-
-			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.want, readOnlyByName(defs))
 		})
 	}
 }
@@ -136,7 +140,7 @@ func TestReadOnlyRegistry(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, defs, 1)
 	assert.Equal(t, "srv__search", defs[0].Name)
-	assert.True(t, defs[0].ReadOnly)
+	assert.Equal(t, new(true), defs[0].ReadOnly)
 }
 
 func TestContextRegistryReadOnlyHint(t *testing.T) {
@@ -145,16 +149,16 @@ func TestContextRegistryReadOnlyHint(t *testing.T) {
 	tests := []struct {
 		name string
 		opts []RegistryOption
-		want map[string]bool
+		want map[string]*bool
 	}{
 		{
-			name: "default keeps every tool and reports the hint",
-			want: map[string]bool{"remote__alice_only": false, "remote__shared": false, "remote__search": true, "remote__delete": false},
+			name: "default keeps every tool and reports the hint, nil without annotations",
+			want: map[string]*bool{"remote__alice_only": nil, "remote__shared": nil, "remote__search": new(true), "remote__delete": new(false)},
 		},
 		{
 			name: "WithRegistryReadOnly keeps only tools marked read-only",
 			opts: []RegistryOption{WithRegistryReadOnly()},
-			want: map[string]bool{"remote__search": true},
+			want: map[string]*bool{"remote__search": new(true)},
 		},
 	}
 
@@ -187,12 +191,7 @@ func TestContextRegistryReadOnlyHint(t *testing.T) {
 			defs, err := registry.List(ctx)
 			require.NoError(t, err)
 
-			got := make(map[string]bool, len(defs))
-			for _, def := range defs {
-				got[def.Name] = def.ReadOnly
-			}
-
-			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.want, readOnlyByName(defs))
 
 			if _, kept := tt.want["remote__delete"]; !kept {
 				response, err := registry.Execute(ctx, registryRequest("remote__delete"))

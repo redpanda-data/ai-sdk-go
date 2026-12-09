@@ -310,8 +310,16 @@ func (c *clientImpl) prepareTools(fetched map[string]*sdkmcp.Tool) (map[string]*
 	return prepared, nil
 }
 
-// isReadOnly reports the tool's readOnlyHint. A tool without annotations is
-// not read-only: the MCP specification defaults the hint to false.
+// readOnlyHint is nil when the server sends no annotations. Annotations
+// without the hint mean false, the MCP specification's default.
+func readOnlyHint(t *sdkmcp.Tool) *bool {
+	if t.Annotations == nil {
+		return nil
+	}
+
+	return new(t.Annotations.ReadOnlyHint)
+}
+
 func isReadOnly(t *sdkmcp.Tool) bool {
 	return t.Annotations != nil && t.Annotations.ReadOnlyHint
 }
@@ -341,7 +349,7 @@ func (c *clientImpl) computeToolDiff(prepared map[string]*preparedTool) []regist
 			Description: prep.mcpTool.Description,
 			Parameters:  prep.paramsJSON,
 			Type:        llm.ToolTypeExtension, // MCP tools are remote (extension)
-			ReadOnly:    isReadOnly(prep.mcpTool),
+			ReadOnly:    readOnlyHint(prep.mcpTool),
 		}
 
 		if w, exists := c.tools[namespaced]; exists {

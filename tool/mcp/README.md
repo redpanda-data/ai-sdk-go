@@ -360,9 +360,13 @@ client, err := mcp.NewClient(
 
 ### Read-only Tools
 
-Every tool definition has a `ReadOnly` field. The client fills it from the
-tool's `readOnlyHint` annotation. A tool without the annotation is not
-read-only, as the MCP specification says.
+Every tool definition has a `ReadOnly` field with three states. The client
+fills it from the tool's `readOnlyHint` annotation:
+
+- `true`: the server marks the tool read-only.
+- `false`: the server sends annotations without the hint, so the tool can
+  write, as the MCP specification says.
+- `nil`: the server sends no annotations, so the state is unknown.
 
 To register only read-only tools, use `WithReadOnly`:
 

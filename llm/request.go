@@ -83,11 +83,13 @@ type ToolDefinition struct {
 	// Group organizes discovery. OpenAI native search maps it to a namespace.
 	Group ToolGroup `json:"group,omitzero"`
 
-	// ReadOnly reports that the tool does not change its environment. MCP
-	// tools take it from the server's readOnlyHint annotation. It is a hint
-	// from the tool's author, not a guarantee: do not use it as a security
-	// boundary for tools from untrusted sources. Not sent to the model.
-	ReadOnly bool `json:"read_only,omitempty"`
+	// ReadOnly reports whether the tool changes its environment: true means
+	// read-only, false means it may write, and nil means unknown. MCP tools
+	// take it from the server's readOnlyHint annotation, and nil when the
+	// server sends no annotations. It is a hint from the tool's author, not a
+	// guarantee: do not use it as a security boundary for tools from
+	// untrusted sources. Not sent to the model.
+	ReadOnly *bool `json:"read_only,omitempty"`
 }
 
 // ToolGroup is the capability a tool belongs to, typically one MCP server or
