@@ -160,6 +160,7 @@ type clientImpl struct {
 	sessionWait      time.Duration // bounds the wait for a lost session; see WithSessionWait
 	logger           *slog.Logger
 	toolFilter       ToolFilterFunc
+	readOnly         bool
 	deferTools       bool
 	alwaysLoad       map[string]bool
 	toolGroup        llm.ToolGroup

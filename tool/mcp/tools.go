@@ -97,11 +97,16 @@ func (c *clientImpl) ExecuteTool(ctx context.Context, toolName string, args json
 
 	var serverToolName string
 
-	if wrapper != nil {
+	switch {
+	case wrapper != nil:
 		wrapper.mu.RLock()
 		serverToolName = wrapper.serverToolName
 		wrapper.mu.RUnlock()
-	} else {
+	case c.readOnly:
+		// The fallback below would forward any name to the server, including
+		// the write tools that WithReadOnly dropped at sync.
+		return nil, fmt.Errorf("tool %q is not a synced read-only tool: %w", toolName, tool.ErrToolNotFound)
+	default:
 		// Defensive fallback for callers that hand-construct a namespaced
 		// name instead of taking it from ListTools(). Mangled names cannot
 		// be recovered this way, but plain serverID__tool names still work.
@@ -261,6 +266,13 @@ func (c *clientImpl) prepareTools(fetched map[string]*sdkmcp.Tool) (map[string]*
 			continue
 		}
 
+		if c.readOnly && !isReadOnly(mcpTool) {
+			c.logger.Debug("skipping tool not marked read-only",
+				"tool", mcpTool.Name, "serverID", c.serverID)
+
+			continue
+		}
+
 		// Server-supplied names are untrusted. One outside the specification's
 		// character set cannot be called through any provider, and it would
 		// otherwise reach the model's instructions verbatim.
@@ -298,6 +310,20 @@ func (c *clientImpl) prepareTools(fetched map[string]*sdkmcp.Tool) (map[string]*
 	return prepared, nil
 }
 
+// readOnlyHint is nil when the server sends no annotations. Annotations
+// without the hint mean false, the MCP specification's default.
+func readOnlyHint(t *sdkmcp.Tool) *bool {
+	if t.Annotations == nil {
+		return nil
+	}
+
+	return new(t.Annotations.ReadOnlyHint)
+}
+
+func isReadOnly(t *sdkmcp.Tool) bool {
+	return t.Annotations != nil && t.Annotations.ReadOnlyHint
+}
+
 // computeToolDiff computes the diff between current and prepared tools.
 // Returns registry operations to execute. MUST be called with write lock held.
 func (c *clientImpl) computeToolDiff(prepared map[string]*preparedTool) []registryOp {
@@ -323,6 +349,7 @@ func (c *clientImpl) computeToolDiff(prepared map[string]*preparedTool) []regist
 			Description: prep.mcpTool.Description,
 			Parameters:  prep.paramsJSON,
 			Type:        llm.ToolTypeExtension, // MCP tools are remote (extension)
+			ReadOnly:    readOnlyHint(prep.mcpTool),
 		}
 
 		if w, exists := c.tools[namespaced]; exists {

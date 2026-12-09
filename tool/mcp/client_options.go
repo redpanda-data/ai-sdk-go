@@ -75,6 +75,20 @@ func WithToolFilter(filter ToolFilterFunc) ClientOption {
 	}
 }
 
+// WithReadOnly keeps only the tools that the server marks with the
+// readOnlyHint annotation, in ListTools() and in the registry. A tool without
+// the hint counts as a tool that can write, as the MCP specification says.
+// ExecuteTool() refuses any tool that is not in the synced read-only set.
+//
+// The hint comes from the server. This option limits what the model can call,
+// but it cannot stop a server that marks a write tool as read-only. Give the
+// server read-only credentials when the guarantee matters.
+func WithReadOnly() ClientOption {
+	return func(c *clientImpl) {
+		c.readOnly = true
+	}
+}
+
 // WithShutdownTimeout sets the maximum duration to wait for in-flight operations
 // during graceful shutdown. If the timeout expires, Stop() proceeds to close the
 // session anyway. Defaults to 30 seconds if not set.
