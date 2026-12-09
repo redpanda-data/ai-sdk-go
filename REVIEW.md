@@ -154,6 +154,8 @@ To review one:
   take the new profile and its price.
 - Read the files under "Code changed" as code before marking the PR ready: that
   runs them with secrets.
-- When `TestLiveTestModelsAreCurrent` fails once the PR is ready, push the swap
-  it prints onto this same PR, so the date and the swap merge together. Later
-  runs carry it onto each rebuild while it still applies exactly.
+- Each live-test setting the body lists under **Before you mark it ready** is a
+  swap `TestLiveTestModelsAreCurrent` asks for, and the full Test job fails on
+  it once the PR is ready. Push the swap onto this same PR, so the date and the
+  swap merge together. Later runs carry it onto each rebuild while it still
+  applies exactly, and may still list the setting.

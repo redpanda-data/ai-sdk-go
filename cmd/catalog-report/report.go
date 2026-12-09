@@ -538,6 +538,9 @@ type Base struct {
 	// Carried is each commit people pushed that the carry job carried onto
 	// the vendors' commits.
 	Carried []Commit
+	// LiveModels is each problem TestLiveTestModelsAreCurrent printed on the
+	// patched catalogue.
+	LiveModels []string
 }
 
 // Commit is a commit people pushed: its full SHA and its author's name, as
@@ -550,6 +553,24 @@ type Commit struct {
 // span: printable ASCII with no backtick, so it can't leave the span, and
 // inside it nothing is a link, a mention or markup.
 var printable = regexp.MustCompile("^[ -_a-~]{1,100}$")
+
+// liveModelProblem is a TestLiveTestModelsAreCurrent line the body can show
+// in a code span, on the same terms as printable but up to 1000 characters.
+var liveModelProblem = regexp.MustCompile("^[ -_a-~]{1,1000}$")
+
+// ValidateLiveModels lists every live-test problem line that would be unsafe
+// to render.
+func ValidateLiveModels(lines []string) []string {
+	var problems []string
+
+	for _, line := range lines {
+		if !liveModelProblem.MatchString(line) {
+			problems = append(problems, "bad live-test problem line "+fmt.Sprintf("%q", line))
+		}
+	}
+
+	return problems
+}
 
 // carriedLine names the carried commits, so a reviewer knows the PR holds
 // commits people pushed. Their files are under Code changed like the bot's.
@@ -1642,8 +1663,8 @@ func summaryLine(parts []vendorPart, open int) string {
 
 // checksLine is what a reviewer must do before marking the PR ready: check
 // the values, since pr-job.sh checks only a report's form, and how for a
-// worked-out price; and read the code files, which run with secrets once the
-// PR is ready.
+// worked-out price; read the code files, which run with secrets once the PR
+// is ready; and move each live-test setting base.LiveModels lists.
 func (base Base) checksLine(parts []vendorPart, codeFiles []string) string {
 	line := "**Before you mark it ready:** check each value in Changes against its source, because no automated check does."
 
@@ -1663,7 +1684,23 @@ func (base Base) checksLine(parts []vendorPart, codeFiles []string) string {
 		line += fmt.Sprintf(" Also read the %d files under Code changed as code: marking ready runs them with secrets.", n)
 	}
 
-	return line + "\n\n"
+	if len(base.LiveModels) == 0 {
+		return line + "\n\n"
+	}
+
+	var list strings.Builder
+	for _, problem := range base.LiveModels {
+		list.WriteString("- " + code(problem) + "\n")
+	}
+
+	line += " Then fix each live-test setting below, or the full Test job fails once the PR is ready"
+	// The vendor jobs list these before the carry job adds people's commits,
+	// and carry.sh runs only -short tests.
+	if len(base.Carried) > 0 {
+		line += ". The list leaves out the commits people pushed, so one of them may already fix a setting"
+	}
+
+	return line + ":\n\n" + list.String() + "\n"
 }
 
 // contextLine says what the bot is, for a reviewer who hasn't met it, and

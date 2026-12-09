@@ -1216,6 +1216,67 @@ func TestRenderChecksLine(t *testing.T) {
 	}
 }
 
+// TestRenderLiveModels lists each live-test problem the sandbox found under
+// the checks line, as a code span, and adds nothing when there is none.
+func TestRenderLiveModels(t *testing.T) {
+	t.Parallel()
+
+	problems := []string{
+		`googletest.TestReasoningModelName = "gemini-4-argon": google records Deprecated 2027-03-01. In providers/google/googletest/constants.go set TestReasoningModelName = "gemini-4-carbon"`,
+		`vertextest.TestModelName = "claude-haiku-4-5": vertex records Retires 2027-02-28, ReplacedBy claude-haiku-5-5. In providers/vertex/vertextest/constants.go set TestModelName = "claude-haiku-5-5"`,
+	}
+
+	body := Render(oneVendor(validReport(), Base{}), "", nil, Base{LiveModels: problems})
+
+	// The title, the Context line, the summary line, the checks line, then the list.
+	paragraphs := strings.SplitN(body, "\n\n", 6)
+	require.Len(t, paragraphs, 6)
+	assert.True(t, strings.HasSuffix(paragraphs[3], " Then fix each live-test setting below, or the full Test job fails once the PR is ready:"), paragraphs[3])
+	assert.Equal(t, "- `"+problems[0]+"`\n- `"+problems[1]+"`", paragraphs[4])
+
+	assert.NotContains(t, body, "commits people pushed")
+
+	// The vendor jobs ran the check without the carried commits.
+	carried := Render(oneVendor(validReport(), Base{}), "", nil, Base{LiveModels: problems, Carried: []Commit{{SHA: strings.Repeat("a", 40), Author: "t"}}})
+	assert.Contains(t, carried, " Then fix each live-test setting below, or the full Test job fails once the PR is ready."+
+		" The list leaves out the commits people pushed, so one of them may already fix a setting:\n\n- `"+problems[0]+"`")
+
+	quiet := Render(oneVendor(validReport(), Base{}), "", nil, Base{})
+	assert.NotContains(t, quiet, "live-test setting")
+}
+
+func TestValidateLiveModels(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		line    string
+		wantErr bool
+	}{
+		{"a problem line", `vertextest.TestModelName = "claude-haiku-4-5": vertex records Retires 2027-02-28`, false},
+		{"backtick", "a`b", true},
+		{"newline", "a\nb", true},
+		{"empty", "", true},
+		// One of the longest lines the check prints: a Vertex AI swap that needs a grant.
+		{"a grant line", `vertextest.TestClaudeReasoningModelName = "claude-haiku-4-5": gcp.vertex records Retires 2027-02-28, ReplacedBy claude-haiku-5-5. In providers/vertex/vertextest/constants.go set TestClaudeReasoningModelName = "claude-haiku-5-5". First a GCP admin enables claude-haiku-5-5 in cloudv2-testing-project's Model Garden, then add it to GrantedClaudeModels in providers/vertex/vertextest/constants.go`, false},
+		{"longest allowed", strings.Repeat("a", 1000), false},
+		{"too long", strings.Repeat("a", 1001), true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			problems := ValidateLiveModels([]string{tt.line})
+			if tt.wantErr {
+				assert.NotEmpty(t, problems)
+				return
+			}
+
+			assert.Empty(t, problems)
+		})
+	}
+}
+
 func TestValidateCodeFiles(t *testing.T) {
 	t.Parallel()
 
