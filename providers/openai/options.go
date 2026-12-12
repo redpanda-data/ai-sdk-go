@@ -50,8 +50,20 @@ type Config struct {
 	// uses the project's configured tier.
 	ServiceTier *llm.ServiceTier
 
+	nonStrictTools bool
+
 	// Track which options have been set for conflict detection with model constraints
 	setOptions map[string]bool
+}
+
+// WithNonStrictTools tells NewCompatModel to send function tools with strict:false
+// and preserve their parameter schemas. Use it for endpoints that support optional
+// tool arguments. NewModel already uses this behavior; structured output stays strict.
+func WithNonStrictTools() Option {
+	return func(cfg *Config) error {
+		cfg.nonStrictTools = true
+		return nil
+	}
 }
 
 // WithStore controls whether the provider stores generated responses.

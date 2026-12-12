@@ -25,6 +25,7 @@ import (
 	"github.com/openai/openai-go/v3/shared"
 	"github.com/openai/openai-go/v3/shared/constant"
 
+	"github.com/redpanda-data/ai-sdk-go/internal/jsonschema"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
@@ -376,23 +377,14 @@ func (rm *RequestMapper) mapToolDefinitions(tools []llm.ToolDefinition) ([]opena
 	apiTools := make([]openai.ChatCompletionToolUnionParam, 0, len(tools))
 
 	for _, tool := range tools {
-		// Parse the parameters JSON schema
-		var parametersMap map[string]any
-		if len(tool.Parameters) > 0 {
-			err := json.Unmarshal(tool.Parameters, &parametersMap)
-			if err != nil {
-				return nil, fmt.Errorf("invalid parameters JSON for tool %s: %w", tool.Name, err)
-			}
-		} else {
-			// If no parameters provided, use an empty object schema
-			parametersMap = map[string]any{
-				"type":       "object",
-				"properties": map[string]any{},
-			}
+		params, err := jsonschema.DecodeToolParameters(tool.Parameters, rm.config.nonStrictTools)
+		if err != nil {
+			return nil, fmt.Errorf("invalid parameters JSON for tool %s: %w", tool.Name, err)
 		}
 
-		// Transform schema for OpenAI strict mode
-		params := rm.schemaMapper.AdaptSchemaForOpenAI(parametersMap)
+		if !rm.config.nonStrictTools {
+			params = rm.schemaMapper.AdaptSchemaForOpenAI(params)
+		}
 
 		apiTools = append(apiTools, openai.ChatCompletionToolUnionParam{
 			OfFunction: &openai.ChatCompletionFunctionToolParam{
@@ -401,7 +393,7 @@ func (rm *RequestMapper) mapToolDefinitions(tools []llm.ToolDefinition) ([]opena
 					Name:        tool.Name,
 					Description: param.NewOpt(tool.Description),
 					Parameters:  params,
-					Strict:      param.NewOpt(true), // Enable strict mode for reliable parameter validation
+					Strict:      param.NewOpt(!rm.config.nonStrictTools),
 				},
 			},
 		})
