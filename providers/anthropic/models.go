@@ -433,8 +433,12 @@ func entries() []catalog.Entry {
 				// user-controllable — and returns 400 for non-default sampling
 				// parameters (Claude 4.7 and later, per the model-deprecations
 				// API parameter table). Use adaptive thinking + effort to bias
-				// reasoning depth.
-				SupportedParams: []string{"max_tokens", "reasoning_effort", "speed"},
+				// reasoning depth. Fast mode is not offered: the fast-mode page
+				// lists only Fable 5.2, Mythos 5.2, Opus 5.5 and Opus 5, and a
+				// request to any other model returns an error, per
+				// https://platform.claude.com/docs/en/build-with-claude/fast-mode
+				// (read 2026-12-14).
+				SupportedParams: []string{"max_tokens", "reasoning_effort"},
 			},
 			Reasoning: catalog.ReasoningSupport{
 				Efforts:  []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh, ReasoningEffortXHigh, ReasoningEffortMax},
@@ -656,16 +660,17 @@ func entries() []catalog.Entry {
 				TemperatureRange: [2]float64{0.0, 1.0},
 				MaxInputTokens:   1000000, // 1M context window
 				MaxOutputTokens:  128000,  // 128K output tokens
-				SupportedParams:  []string{"temperature", "top_p", "top_k", "max_tokens", "reasoning_effort", "thinking_budget", "speed"},
+				// "Claude Opus 4.6 doesn't support fast mode": a request with the
+				// fast-mode beta header runs at standard speed, per
+				// https://platform.claude.com/docs/en/build-with-claude/fast-mode
+				// (read 2026-12-14), so speed is not offered.
+				SupportedParams: []string{"temperature", "top_p", "top_k", "max_tokens", "reasoning_effort", "thinking_budget"},
 			},
 			Reasoning: catalog.ReasoningSupport{
 				Efforts:  []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh, ReasoningEffortMax},
 				Adaptive: true,
 				Budget:   true,
 			},
-			// Opus 4.6 accepts speed:"fast" but runs at standard speed and
-			// bills at standard rates, so there is no fast-mode override.
-			Speeds: []Speed{SpeedStandard, SpeedFast},
 			Life: catalog.Lifecycle{
 				Available: catalog.MustDate("2026-02-05"),
 			},

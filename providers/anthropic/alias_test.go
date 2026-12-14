@@ -342,22 +342,18 @@ func TestWithSpeed(t *testing.T) {
 	provider, err := NewProvider("test-key")
 	require.NoError(t, err)
 
-	t.Run("fast speed on Opus 4.6", func(t *testing.T) {
+	t.Run("rejected on Opus 4.6", func(t *testing.T) {
 		t.Parallel()
 
-		model, err := provider.NewModel(ModelClaudeOpus46, WithSpeed(SpeedFast))
-		require.NoError(t, err)
-
-		m, ok := model.(*Model)
-		require.True(t, ok)
-		require.NotNil(t, m.config.Speed)
-		assert.Equal(t, SpeedFast, *m.config.Speed)
+		_, err := provider.NewModel(ModelClaudeOpus46, WithSpeed(SpeedFast))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "speed")
 	})
 
-	t.Run("standard speed on Opus 4.6", func(t *testing.T) {
+	t.Run("standard speed on Opus 5", func(t *testing.T) {
 		t.Parallel()
 
-		model, err := provider.NewModel(ModelClaudeOpus46, WithSpeed(SpeedStandard))
+		model, err := provider.NewModel(ModelClaudeOpus5, WithSpeed(SpeedStandard))
 		require.NoError(t, err)
 
 		m, ok := model.(*Model)

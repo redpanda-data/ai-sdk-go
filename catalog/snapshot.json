@@ -1334,8 +1334,7 @@
               "top_k",
               "max_tokens",
               "reasoning_effort",
-              "thinking_budget",
-              "speed"
+              "thinking_budget"
             ],
             "temperature_range": [
               0,
@@ -1362,10 +1361,6 @@
             "adaptive": true,
             "budget": true
           },
-          "speeds": [
-            "standard",
-            "fast"
-          ],
           "pricing": {
             "default": {
               "base": {
@@ -1433,8 +1428,7 @@
             "max_output_tokens": 128000,
             "supported_params": [
               "max_tokens",
-              "reasoning_effort",
-              "speed"
+              "reasoning_effort"
             ]
           },
           "modalities": {
