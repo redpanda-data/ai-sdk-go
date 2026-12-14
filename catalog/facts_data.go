@@ -62,6 +62,7 @@ const (
 	ModelGPT6_1Terra   ModelID = "openai/gpt-6.1-terra"
 	ModelGPT6_2Astra   ModelID = "openai/gpt-6.2-astra"
 	ModelGPT6_2Sol     ModelID = "openai/gpt-6.2-sol"
+	ModelGPT6_3Astra   ModelID = "openai/gpt-6.3-astra"
 	ModelGPT4o         ModelID = "openai/gpt-4o"
 	ModelGPT4oMini     ModelID = "openai/gpt-4o-mini"
 	ModelGPT4Turbo     ModelID = "openai/gpt-4-turbo"
@@ -111,6 +112,8 @@ const (
 	ModelMuseWonder10 ModelID = "meta/muse-wonder-1.0"
 	// ModelMuseEmber10 identifies Meta's Muse Ember.
 	ModelMuseEmber10 ModelID = "meta/muse-ember-1.0"
+	// ModelMuseEmber11 identifies Meta's Muse Ember 1.1.
+	ModelMuseEmber11 ModelID = "meta/muse-ember-1.1"
 
 	// Models from vendors offered only through Bedrock.
 
@@ -303,7 +306,7 @@ var defaultRegistry = Registry{
 	// ---- OpenAI ----
 	//
 	// The flagship line runs gpt-3.5-turbo → gpt-4-turbo → gpt-4o →
-	// gpt-4.1 → gpt-5 → 5.1 → 5.2 → 5.4 → 5.5 → gpt-5.6-sol → gpt-6-astra → gpt-6.2-astra; the -mini
+	// gpt-4.1 → gpt-5 → 5.1 → 5.2 → 5.4 → 5.5 → gpt-5.6-sol → gpt-6-astra → gpt-6.2-astra → gpt-6.3-astra; the -mini
 	// ladder runs through gpt-5.6-terra, gpt-6-sol and gpt-6.1-sol to gpt-6.2-sol, the -nano
 	// ladder through gpt-5.6-luna to gpt-6-luna, and gpt-6.1-terra starts the
 	// gpt-terra line. GPT-6 moved "Sol" down a tier:
@@ -462,6 +465,16 @@ var defaultRegistry = Registry{
 		Released: MustDate("2026-11-17"), Knowledge: MustDate("2026-06-01"),
 		Description: "GPT-6.2 Sol is OpenAI's go-to model for everyday work, from coding to powering agents at scale.",
 	},
+	// Released per https://developers.openai.com/api/docs/changelog (Dec 11,
+	// 2026, the API launch; read 2026-12-14). Cutoff ("May 18, 2026") per
+	// https://developers.openai.com/api/docs/models/gpt-6.3-astra (read 2026-12-14).
+	// Continues the flagship gpt line after gpt-6.2-astra.
+	ModelGPT6_3Astra: {
+		Publisher:   PublisherOpenAI,
+		DisplayName: "GPT-6.3 Astra", Series: "gpt",
+		Released: MustDate("2026-12-11"), Knowledge: MustDate("2026-05-18"),
+		Description: "GPT-6.3 Astra is OpenAI's flagship reasoning model for complex coding, visual design, and research.",
+	},
 	ModelGPT4o: {
 		Publisher:   PublisherOpenAI,
 		DisplayName: "GPT-4o", Series: "gpt",
@@ -561,6 +574,15 @@ var defaultRegistry = Registry{
 		Released: MustDate("2026-11-09"),
 		// No knowledge cutoff published in the Meta Model API docs.
 		Description: "Muse Ember is the efficient execution model in the Muse family, built for high-volume, repeated work.",
+	},
+	// https://research.meta.ai/blog/muse-ember-1-1 (read 2026-12-14): posted
+	// 2026-12-08, "available today on Muse Code and the Meta Model API".
+	ModelMuseEmber11: {
+		Publisher:   PublisherMeta,
+		DisplayName: "Muse Ember 1.1", Series: "muse-ember",
+		Released: MustDate("2026-12-08"),
+		// No knowledge cutoff published in the Meta Model API docs.
+		Description: "Muse Ember 1.1 is the latest version of Muse Ember, Meta's efficient execution model for high-volume, repeated work, with improved agentic task completion, coding subtasks, and document and image understanding.",
 	},
 
 	// ---- Google ----

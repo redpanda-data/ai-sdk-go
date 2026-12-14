@@ -146,6 +146,14 @@ var (
 		ReasoningEffortHigh,
 		ReasoningEffortXHigh,
 	}
+	// Gemini 2.5 Flash-Lite takes low, medium and high thinking levels, off
+	// by default (https://ai.google.dev/gemini-api/docs/thinking, read
+	// 2026-12-14), beside its numeric budget.
+	gemini25FlashLiteReasoningEfforts = []ReasoningEffort{
+		ReasoningEffortLow,
+		ReasoningEffortMedium,
+		ReasoningEffortHigh,
+	}
 )
 
 // thinkingBudgets holds the numeric budget ranges per offering. Every
@@ -248,7 +256,10 @@ func entries() []catalog.Entry {
 			},
 			// Standard paid tier $3.00/$15.00, implicit cache $0.15, flat across
 			// the 1M window (https://ai.google.dev/gemini-api/docs/pricing, read
-			// 2026-11-23).
+			// 2026-11-23). From 2027-01-12 cache writes on Gemini 4 models cost
+			// 1.25x the base input rate
+			// (https://ai.google.dev/gemini-api/docs/changelog, read 2026-12-14);
+			// only today's rates are tracked.
 			Pricing: pricing.FlatInfo(3.00, 15.00, 0.15),
 		},
 		{
@@ -284,7 +295,10 @@ func entries() []catalog.Entry {
 			},
 			// Standard paid tier $1.50/$7.50, implicit cache $0.075, flat across
 			// the 1M window (https://ai.google.dev/gemini-api/docs/pricing, read
-			// 2026-11-16).
+			// 2026-11-16). From 2027-01-12 cache writes on Gemini 4 models cost
+			// 1.25x the base input rate
+			// (https://ai.google.dev/gemini-api/docs/changelog, read 2026-12-14);
+			// only today's rates are tracked.
 			Pricing: pricing.FlatInfo(1.50, 7.50, 0.075),
 		},
 		{
@@ -319,7 +333,10 @@ func entries() []catalog.Entry {
 			// Standard paid tier $4.00/$20.00, cache $0.20, since the
 			// introductory period ended on 2026-11-30
 			// (https://ai.google.dev/gemini-api/docs/pricing, read
-			// 2026-12-07). No long-context tier is published.
+			// 2026-12-07). No long-context tier is published. From 2027-01-12
+			// cache writes on Gemini 4 models cost 1.25x the base input rate
+			// (https://ai.google.dev/gemini-api/docs/changelog, read
+			// 2026-12-14); only today's rates are tracked.
 			Pricing: pricing.FlatInfo(4.00, 20.00, 0.20),
 		},
 		{
@@ -662,6 +679,7 @@ func entries() []catalog.Entry {
 			Capabilities: geminiCaps,
 			Modalities:   geminiModalities,
 			Reasoning: catalog.ReasoningSupport{
+				Efforts:  gemini25FlashLiteReasoningEfforts,
 				Adaptive: true,
 				Budget:   true,
 			},

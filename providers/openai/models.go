@@ -48,6 +48,10 @@ var (
 		Input:  []catalog.Modality{catalog.ModalityText, catalog.ModalityImage},
 		Output: []catalog.Modality{catalog.ModalityText},
 	}
+	textImageAudio = catalog.Modalities{
+		Input:  []catalog.Modality{catalog.ModalityText, catalog.ModalityImage, catalog.ModalityAudio},
+		Output: []catalog.Modality{catalog.ModalityText},
+	}
 )
 
 // Capability sets shared by the entries below.
@@ -574,6 +578,28 @@ func entries() []catalog.Entry {
 					pricing.NewRates(6.00, 30.00, 0.30).WithCacheCreation(0, 0, 7.50),
 					pricing.NewRates(12.00, 45.00, 0.60).WithCacheCreation(0, 0, 15.00),
 				))),
+		// https://developers.openai.com/api/docs/models/gpt-6.3-astra (read 2026-12-14).
+		// Efforts low through max, as on GPT-6.2 Astra; the page lists audio
+		// among its input modalities. Available per /api/docs/changelog (Dec 11, 2026).
+		withModalities(gpt6Entry(ModelGPT6_3Astra, catalog.ModelGPT6_3Astra,
+			[]ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh, ReasoningEffortXHigh, ReasoningEffortMax},
+			catalog.MustDate("2026-12-11"),
+			// Rates from https://developers.openai.com/api/docs/pricing (read 2026-12-14).
+			// Per M tokens: $8.00 input, $40.00 output, $0.40 cached input, $10.00 cache write.
+			// Above 272K: $16.00 input, $60.00 output, $0.80 cached input, $20.00 cache write.
+			// No Flex or Ultrafast row.
+			pricing.TieredInfo(
+				pricing.NewRates(8.00, 40.00, 0.40).WithCacheCreation(0, 0, 10.00),
+				pricing.Bracket{MinContextTokens: 272_001, Rates: pricing.NewRates(16.00, 60.00, 0.80).WithCacheCreation(0, 0, 20.00)},
+			).
+				WithOverride(batchTier, tieredCard(
+					pricing.NewRates(4.00, 20.00, 0.20).WithCacheCreation(0, 0, 5.00),
+					pricing.NewRates(8.00, 30.00, 0.40).WithCacheCreation(0, 0, 10.00),
+				)).
+				WithOverride(fastTier, tieredCard(
+					pricing.NewRates(16.00, 80.00, 0.80).WithCacheCreation(0, 0, 20.00),
+					pricing.NewRates(32.00, 120.00, 1.60).WithCacheCreation(0, 0, 40.00),
+				))), textImageAudio),
 
 		// GPT-5.6 Series
 		gpt56Entry(ModelGPT5_6Luna, catalog.ModelGPT5_6Luna, nil,
@@ -1095,7 +1121,7 @@ func gpt56Entry(id string, model catalog.ModelID, aliases []string, rates pricin
 }
 
 // gpt6Entry builds a GPT-6 Sol, GPT-6 Luna, GPT-6.1 Sol, GPT-6.1 Terra,
-// GPT-6.2 Astra, or GPT-6.2 Sol entry. They share Astra's capability surface and limits and differ in
+// GPT-6.2 Astra, GPT-6.2 Sol, or GPT-6.3 Astra entry. They share Astra's capability surface and limits and differ in
 // identity, efforts, availability, and rates: GPT-6 Sol, GPT-6 Luna, and
 // GPT-6.1 Terra, unlike Astra, accept reasoning effort none; GPT-6.1 Sol
 // does not.
@@ -1153,6 +1179,11 @@ func tieredCard(short, long pricing.Rates) pricing.RateCard {
 func withToolSearch(caps llm.ModelCapabilities) llm.ModelCapabilities {
 	caps.ToolSearchProtocol = llm.ToolSearchProtocolOpenAI
 	return caps
+}
+
+func withModalities(e catalog.Entry, m catalog.Modalities) catalog.Entry {
+	e.Modalities = m
+	return e
 }
 
 func withoutStructuredOutput(caps llm.ModelCapabilities) llm.ModelCapabilities {
