@@ -589,6 +589,14 @@
       "released": "2026-11-17",
       "knowledge": "2026-06-01"
     },
+    "openai/gpt-6.3-astra": {
+      "display_name": "GPT-6.3 Astra",
+      "publisher": "openai",
+      "description": "GPT-6.3 Astra is OpenAI's flagship reasoning model for complex coding, visual design, and research.",
+      "series": "gpt",
+      "released": "2026-12-11",
+      "knowledge": "2026-05-18"
+    },
     "openai/gpt-oss-120b": {
       "display_name": "GPT OSS 120B",
       "publisher": "openai",
@@ -6695,7 +6703,8 @@
             }
           ],
           "derived": {
-            "price_tier": "high"
+            "price_tier": "high",
+            "replacement": "openai/gpt-6.3-astra"
           }
         },
         {
@@ -6777,6 +6786,91 @@
           ],
           "derived": {
             "price_tier": "medium"
+          }
+        },
+        {
+          "id": "global.openai.gpt-6.3-astra",
+          "model": "openai/gpt-6.3-astra",
+          "display_name": "OpenAI GPT-6.3 Astra (Global)",
+          "wire_apis": [
+            {
+              "protocol": "bedrock_converse",
+              "transport": "bedrock_runtime"
+            },
+            {
+              "protocol": "openai_chat_completions",
+              "transport": "bedrock_runtime"
+            },
+            {
+              "protocol": "openai_responses",
+              "transport": "bedrock_runtime"
+            }
+          ],
+          "capabilities": {
+            "audio": false,
+            "json_mode": false,
+            "multi_turn": true,
+            "reasoning": true,
+            "streaming": true,
+            "structured_output": true,
+            "system_prompts": true,
+            "tool_search": false,
+            "tools": true,
+            "vision": true
+          },
+          "constraints": {
+            "max_input_tokens": 922000,
+            "max_output_tokens": 128000,
+            "supported_params": [
+              "max_tokens"
+            ]
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "reasoning": {},
+          "pricing": {
+            "default": {
+              "base": {
+                "input_microcents_per_million": 800000000,
+                "output_microcents_per_million": 4000000000,
+                "cached_input_microcents_per_million": 40000000,
+                "cache_creation_unknown_ttl_microcents_per_million": 1000000000
+              },
+              "brackets": [
+                {
+                  "min_context_tokens": 272001,
+                  "rates": {
+                    "input_microcents_per_million": 1600000000,
+                    "output_microcents_per_million": 6000000000,
+                    "cached_input_microcents_per_million": 80000000,
+                    "cache_creation_unknown_ttl_microcents_per_million": 2000000000
+                  }
+                }
+              ]
+            }
+          },
+          "lifecycle": {
+            "stage": "ga"
+          },
+          "attributes": [
+            {
+              "key": "inference_geo",
+              "value": "global"
+            },
+            {
+              "key": "structured_output_streaming",
+              "value": "false"
+            }
+          ],
+          "derived": {
+            "price_tier": "high"
           }
         },
         {
@@ -10969,7 +11063,8 @@
             }
           ],
           "derived": {
-            "price_tier": "high"
+            "price_tier": "high",
+            "replacement": "openai/gpt-6.3-astra"
           }
         },
         {
@@ -11051,6 +11146,91 @@
           ],
           "derived": {
             "price_tier": "medium"
+          }
+        },
+        {
+          "id": "us.openai.gpt-6.3-astra",
+          "model": "openai/gpt-6.3-astra",
+          "display_name": "OpenAI GPT-6.3 Astra (US)",
+          "wire_apis": [
+            {
+              "protocol": "bedrock_converse",
+              "transport": "bedrock_runtime"
+            },
+            {
+              "protocol": "openai_chat_completions",
+              "transport": "bedrock_runtime"
+            },
+            {
+              "protocol": "openai_responses",
+              "transport": "bedrock_runtime"
+            }
+          ],
+          "capabilities": {
+            "audio": false,
+            "json_mode": false,
+            "multi_turn": true,
+            "reasoning": true,
+            "streaming": true,
+            "structured_output": true,
+            "system_prompts": true,
+            "tool_search": false,
+            "tools": true,
+            "vision": true
+          },
+          "constraints": {
+            "max_input_tokens": 922000,
+            "max_output_tokens": 128000,
+            "supported_params": [
+              "max_tokens"
+            ]
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "reasoning": {},
+          "pricing": {
+            "default": {
+              "base": {
+                "input_microcents_per_million": 880000000,
+                "output_microcents_per_million": 4400000000,
+                "cached_input_microcents_per_million": 44000000,
+                "cache_creation_unknown_ttl_microcents_per_million": 1100000000
+              },
+              "brackets": [
+                {
+                  "min_context_tokens": 272001,
+                  "rates": {
+                    "input_microcents_per_million": 1760000000,
+                    "output_microcents_per_million": 6600000000,
+                    "cached_input_microcents_per_million": 88000000,
+                    "cache_creation_unknown_ttl_microcents_per_million": 2200000000
+                  }
+                }
+              ]
+            }
+          },
+          "lifecycle": {
+            "stage": "ga"
+          },
+          "attributes": [
+            {
+              "key": "inference_geo",
+              "value": "us"
+            },
+            {
+              "key": "structured_output_streaming",
+              "value": "false"
+            }
+          ],
+          "derived": {
+            "price_tier": "high"
           }
         }
       ]
@@ -20335,7 +20515,8 @@
             "available": "2026-11-17"
           },
           "derived": {
-            "price_tier": "high"
+            "price_tier": "high",
+            "replacement": "openai/gpt-6.3-astra"
           }
         },
         {
@@ -20486,6 +20667,135 @@
           },
           "derived": {
             "price_tier": "medium"
+          }
+        },
+        {
+          "id": "gpt-6.3-astra",
+          "model": "openai/gpt-6.3-astra",
+          "display_name": "GPT-6.3 Astra",
+          "wire_apis": [
+            {
+              "protocol": "openai_chat_completions",
+              "transport": "direct"
+            },
+            {
+              "protocol": "openai_responses",
+              "transport": "direct"
+            }
+          ],
+          "capabilities": {
+            "audio": true,
+            "json_mode": true,
+            "multi_turn": true,
+            "reasoning": true,
+            "streaming": true,
+            "structured_output": true,
+            "system_prompts": true,
+            "tool_search": true,
+            "tools": true,
+            "vision": true
+          },
+          "constraints": {
+            "max_input_tokens": 922000,
+            "max_output_tokens": 128000,
+            "supported_params": [
+              "max_tokens",
+              "reasoning_effort",
+              "reasoning_summary"
+            ]
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "audio"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "reasoning": {
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          },
+          "pricing": {
+            "default": {
+              "base": {
+                "input_microcents_per_million": 800000000,
+                "output_microcents_per_million": 4000000000,
+                "cached_input_microcents_per_million": 40000000,
+                "cache_creation_unknown_ttl_microcents_per_million": 1000000000
+              },
+              "brackets": [
+                {
+                  "min_context_tokens": 272001,
+                  "rates": {
+                    "input_microcents_per_million": 1600000000,
+                    "output_microcents_per_million": 6000000000,
+                    "cached_input_microcents_per_million": 80000000,
+                    "cache_creation_unknown_ttl_microcents_per_million": 2000000000
+                  }
+                }
+              ]
+            },
+            "overrides": [
+              {
+                "service_tier": "batch",
+                "rate_card": {
+                  "base": {
+                    "input_microcents_per_million": 400000000,
+                    "output_microcents_per_million": 2000000000,
+                    "cached_input_microcents_per_million": 20000000,
+                    "cache_creation_unknown_ttl_microcents_per_million": 500000000
+                  },
+                  "brackets": [
+                    {
+                      "min_context_tokens": 272001,
+                      "rates": {
+                        "input_microcents_per_million": 800000000,
+                        "output_microcents_per_million": 3000000000,
+                        "cached_input_microcents_per_million": 40000000,
+                        "cache_creation_unknown_ttl_microcents_per_million": 1000000000
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "service_tier": "priority",
+                "rate_card": {
+                  "base": {
+                    "input_microcents_per_million": 1600000000,
+                    "output_microcents_per_million": 8000000000,
+                    "cached_input_microcents_per_million": 80000000,
+                    "cache_creation_unknown_ttl_microcents_per_million": 2000000000
+                  },
+                  "brackets": [
+                    {
+                      "min_context_tokens": 272001,
+                      "rates": {
+                        "input_microcents_per_million": 3200000000,
+                        "output_microcents_per_million": 12000000000,
+                        "cached_input_microcents_per_million": 160000000,
+                        "cache_creation_unknown_ttl_microcents_per_million": 4000000000
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "lifecycle": {
+            "stage": "ga",
+            "available": "2026-12-11"
+          },
+          "derived": {
+            "price_tier": "high"
           }
         },
         {

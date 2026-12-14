@@ -89,6 +89,9 @@ var unknownTTLCacheModels = map[string]bool{
 	ModelGPT62SolGlobal: true,
 	ModelGPT62SolUS:     true,
 
+	ModelGPT63AstraGlobal: true,
+	ModelGPT63AstraUS:     true,
+
 	// Amazon Ergo-1.0 bills 30-minute cache writes (model card, read 2026-12-07).
 	ModelErgo10Global: true,
 	ModelErgo10US:     true,

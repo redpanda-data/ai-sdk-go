@@ -368,6 +368,12 @@ const (
 	ModelGPT62SolGlobal = "global." + ModelGPT62Sol
 	ModelGPT62SolUS     = "us." + ModelGPT62Sol
 
+	// ModelGPT63Astra is GPT-6.3 Astra's bare ID, split the same way as
+	// GPT-6.2 Astra's.
+	ModelGPT63Astra       = "openai.gpt-6.3-astra"
+	ModelGPT63AstraGlobal = "global." + ModelGPT63Astra
+	ModelGPT63AstraUS     = "us." + ModelGPT63Astra
+
 	// ModelGPT55 is GPT-5.5's bare ID. On bedrock-runtime it only builds the
 	// US and global profile IDs; the bare ID is not registered.
 	ModelGPT55       = "openai.gpt-5.5"
@@ -1899,6 +1905,47 @@ var bedrockFamilies = []family{
 			Brackets: []pricing.Bracket{{
 				MinContextTokens: 272_001,
 				Rates:            pricing.NewRates(4.40, 16.50, 0.22).WithCacheCreation(0, 0, 5.50),
+			}},
+		},
+	},
+	{
+		// OpenAI GPT-6.3 Astra — inference-profile-only on bedrock-runtime:
+		// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-3-astra.html
+		// (read 2026-12-14; launched 2026-12-11, EOL no sooner than
+		// 2027-12-11, a floor, so Retires stays unset). Standard tier only.
+		// Explicit caching isn't supported with Converse, and JSON Schema
+		// output is non-streaming only. The card lists text and image input
+		// only, and its 130,000 max output tokens exceeds OpenAI's documented
+		// 128,000, so the family reuses Astra's capabilities and constraints
+		// (capped at the vendor's limit). Its source-region table is GPT-6
+		// Sol's. The bedrock-mantle bare ID (us-east-1) has profiles beside
+		// it, so it isn't registered.
+		BareID:            ModelGPT63Astra,
+		NoStreamingSchema: true,
+		WireAPIs:          openAIRuntimeWireAPIs,
+		Model:             catalog.ModelGPT6_3Astra,
+		DisplayName:       "OpenAI GPT-6.3 Astra",
+		Profiles:          []string{"global", "us"},
+		ProfileRegions:    gpt6SolProfileRegions,
+		NoCachePoints:     true,
+		Capabilities:      gpt6AstraCaps,
+		Modalities:        gpt56Modalities,
+		Constraints:       gpt6AstraConstraints,
+		Reasoning:         converseReasoningNoControls,
+		// Rates from the AWS price list (read 2026-12-14), matching the card:
+		// https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrockFoundationModels/current/us-east-1/index.json
+		GlobalRates: &pricing.RateCard{
+			Base: pricing.NewRates(8.00, 40.00, 0.40).WithCacheCreation(0, 0, 10.00),
+			Brackets: []pricing.Bracket{{
+				MinContextTokens: 272_001,
+				Rates:            pricing.NewRates(16.00, 60.00, 0.80).WithCacheCreation(0, 0, 20.00),
+			}},
+		},
+		Rates: pricing.RateCard{
+			Base: pricing.NewRates(8.80, 44.00, 0.44).WithCacheCreation(0, 0, 11.00),
+			Brackets: []pricing.Bracket{{
+				MinContextTokens: 272_001,
+				Rates:            pricing.NewRates(17.60, 66.00, 0.88).WithCacheCreation(0, 0, 22.00),
 			}},
 		},
 	},

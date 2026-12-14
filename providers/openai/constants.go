@@ -85,6 +85,9 @@ const (
 	// ModelGPT6_2Sol is the GPT-6.2 everyday model, succeeding GPT-6.1 Sol.
 	// It rejects reasoning effort none.
 	ModelGPT6_2Sol = "gpt-6.2-sol"
+	// ModelGPT6_3Astra is the GPT-6.3 flagship, succeeding GPT-6.2 Astra. It
+	// takes audio input and rejects reasoning effort none.
+	ModelGPT6_3Astra = "gpt-6.3-astra"
 
 	// ModelGPT5_6Luna is the cost-optimized GPT-5.6 model.
 	ModelGPT5_6Luna = shared.ChatModelGPT5_6Luna
