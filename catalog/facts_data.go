@@ -112,6 +112,8 @@ const (
 	ModelMuseWonder10 ModelID = "meta/muse-wonder-1.0"
 	// ModelMuseEmber10 identifies Meta's Muse Ember.
 	ModelMuseEmber10 ModelID = "meta/muse-ember-1.0"
+	// ModelMuseEmber11 identifies Meta's Muse Ember 1.1.
+	ModelMuseEmber11 ModelID = "meta/muse-ember-1.1"
 
 	// Models from vendors offered only through Bedrock.
 
@@ -572,6 +574,15 @@ var defaultRegistry = Registry{
 		Released: MustDate("2026-11-09"),
 		// No knowledge cutoff published in the Meta Model API docs.
 		Description: "Muse Ember is the efficient execution model in the Muse family, built for high-volume, repeated work.",
+	},
+	// https://research.meta.ai/blog/muse-ember-1-1 (read 2026-12-14): posted
+	// 2026-12-08, "available today on Muse Code and the Meta Model API".
+	ModelMuseEmber11: {
+		Publisher:   PublisherMeta,
+		DisplayName: "Muse Ember 1.1", Series: "muse-ember",
+		Released: MustDate("2026-12-08"),
+		// No knowledge cutoff published in the Meta Model API docs.
+		Description: "Muse Ember 1.1 is the latest version of Muse Ember, Meta's efficient execution model for high-volume, repeated work, with improved agentic task completion, coding subtasks, and document and image understanding.",
 	},
 
 	// ---- Google ----
