@@ -12697,6 +12697,11 @@
             ]
           },
           "reasoning": {
+            "efforts": [
+              "low",
+              "medium",
+              "high"
+            ],
             "adaptive": true,
             "budget": true
           },
