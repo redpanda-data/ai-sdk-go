@@ -68,7 +68,7 @@ and retain full labels and exact offsets in their data view.
 - `ecdf`: `data: {unit, datasets: [{label, data: [number, ...]}]}`. Supply actual samples, not averages or precomputed percentile summaries. At most 20 datasets and 2,000 observations across them. Consumers sort and draw a staircase for `count(samples <= x) / sample size`, grouping ties; no smoothing or fabricated samples. Each series has its own denominator. Returned sample order and values are unchanged.
 - `nodeLink`: `data: {nodes: [{id, label}], links: [{source, target}]}`. Directed, unweighted relationships. Cycles and isolated nodes are supported; IDs must be unique and every endpoint must exist. At most 100 nodes and 500 links. Repeated directed edges and self-links are rejected. Position and distance have no metric meaning; use Sankey for quantitative flows.
 
-These are optional structured-output capabilities. `New()` still returns PNGs using the existing line, bar, scatter and histogram implementation. No renderer, network call, trace collection or factual-provenance guarantee is added to the SDK.
+These are optional structured-output capabilities. [`plot.New()`](../plot/README.md) still returns PNGs using the existing line, bar, scatter and histogram implementation. No renderer, network call, trace collection or factual-provenance guarantee is added to the SDK.
 
 ## Targets, stages and distribution comparisons
 

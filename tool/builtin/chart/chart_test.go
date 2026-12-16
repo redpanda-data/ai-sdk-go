@@ -594,6 +594,8 @@ func TestChartEncodedOutputSizeBoundary(t *testing.T) {
 	}
 }
 
+// The build info covers the whole test binary, so a test-only import of the
+// PNG renderer would also fail this test.
 func TestChartToolDoesNotLinkThePNGRenderer(t *testing.T) {
 	t.Parallel()
 

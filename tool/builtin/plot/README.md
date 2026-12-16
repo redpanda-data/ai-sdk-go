@@ -15,6 +15,7 @@ This remains the default. No global mode or shared configuration changes it.
 
 `plot.NewChart()` is deprecated. Use [`chart.New()`](../chart/README.md), the
 same validated chart-data tool without the PNG renderer's dependencies.
+Register `plot.New()` or `chart.New()`, never both: both tools are named `plot`.
 
 ## Output flow
 
