@@ -46,6 +46,10 @@ func contractPreflight(t *testing.T, cases []contractCase, spend *contractSpend)
 
 		worst += contractReservation(c, int64(len(b)+4096), int64(output))
 		if c.Feature == contractTools || c.Feature == contractReasoningHistory || c.Feature == contractCacheRepeat {
+			if c.Feature == contractTools && c.Options.ReplyMaxOutputTokens > 0 {
+				output = c.Options.ReplyMaxOutputTokens
+			}
+
 			worst += contractReservation(c, 32*1024+4096, int64(output))
 		}
 	}

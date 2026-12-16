@@ -77,23 +77,25 @@ const (
 )
 
 var (
-	contractLive         = flag.Bool("fireworks-live", false, "run optional direct Fireworks checks; requires credentials and a budget")
-	contractRecord       = flag.Bool("fireworks-record", false, "write sanitized exchanges after a successful live run for review")
-	contractModel        = flag.String("fireworks-model", "", "limit live native cases to one exact catalog model ID")
-	contractRecordOutput = flag.String("fireworks-record-output", "", "write a successful live recording here for review and manual promotion")
-	contractKeyFile      = flag.String("fireworks-key-file", "", "credential file, read only inside the test process")
-	contractBudget       = flag.Float64("fireworks-budget-usd", 0, "explicit per-run conservative request spend limit in USD")
+	contractLive            = flag.Bool("fireworks-live", false, "run optional direct Fireworks checks; requires credentials and a budget")
+	contractRecord          = flag.Bool("fireworks-record", false, "write sanitized exchanges after a successful live run for review")
+	contractModel           = flag.String("fireworks-model", "", "limit live native cases to one exact catalog model ID")
+	contractOpenAIToolCases = flag.Bool("fireworks-openai-tool-cases", false, "limit live checks to Chat Completions and Responses tool cases for one exact model ID")
+	contractRecordOutput    = flag.String("fireworks-record-output", "", "write a successful live recording here for review and manual promotion")
+	contractKeyFile         = flag.String("fireworks-key-file", "", "credential file, read only inside the test process")
+	contractBudget          = flag.Float64("fireworks-budget-usd", 0, "explicit per-run conservative request spend limit in USD")
 )
 
 type contractCase struct {
-	Model        string                 `json:"model"`
-	API          catalog.WireProtocol   `json:"api"`
-	Transport    catalog.WireTransport  `json:"transport"`
-	Stream       bool                   `json:"stream"`
-	Feature      string                 `json:"feature"`
-	Effort       string                 `json:"effort,omitempty"`
-	Options      contractRequestOptions `json:"-"`
-	replayEffort *string                `json:"-"`
+	Model             string                 `json:"model"`
+	API               catalog.WireProtocol   `json:"api"`
+	Transport         catalog.WireTransport  `json:"transport"`
+	Stream            bool                   `json:"stream"`
+	Feature           string                 `json:"feature"`
+	Effort            string                 `json:"effort,omitempty"`
+	Options           contractRequestOptions `json:"-"`
+	replayEffort      *string                `json:"-"`
+	replayStrictTools bool                   `json:"-"`
 }
 
 func (c contractCase) key() string {
@@ -472,17 +474,18 @@ func contractReplay(t *testing.T, evidence contractEvidence, chunkSize int) {
 }
 
 type contractNativeOptions struct {
-	Catalog  *catalog.Catalog
-	AsOf     time.Time
-	Model    string
-	Record   bool
-	Output   string
-	Budget   float64
-	Key      string
-	BaseURL  string
-	Client   *http.Client
-	Revision string
-	Cases    []contractCase
+	Catalog         *catalog.Catalog
+	AsOf            time.Time
+	Model           string
+	Record          bool
+	Output          string
+	Budget          float64
+	Key             string
+	BaseURL         string
+	Client          *http.Client
+	Revision        string
+	Cases           []contractCase
+	OpenAIToolCases bool
 }
 
 func (o contractNativeOptions) validate() error {
@@ -492,6 +495,10 @@ func (o contractNativeOptions) validate() error {
 
 	if o.Record && o.Output == "" {
 		return errors.New("recording requires an explicit output path; review before promoting fixtures")
+	}
+
+	if o.OpenAIToolCases && o.Model == "" {
+		return errors.New("-fireworks-openai-tool-cases requires an explicit -fireworks-model")
 	}
 
 	if o.Catalog == nil || len(contractActiveOfferings(o.Catalog, o.AsOf, o.Model)) == 0 {
@@ -526,12 +533,30 @@ func TestFireworksContractLive(t *testing.T) {
 	require.NoError(t, err)
 
 	opts := contractNativeOptions{
-		Catalog: fireworks.Catalog(), AsOf: catalog.Today(), Model: *contractModel,
+		Catalog: fireworks.Catalog(), AsOf: catalog.Today(), Model: *contractModel, OpenAIToolCases: *contractOpenAIToolCases,
 		Record: *contractRecord, Output: *contractRecordOutput, Budget: *contractBudget, Key: key,
 		BaseURL: "https://api.fireworks.ai", Revision: strings.TrimSpace(string(revision)),
 		Client: &http.Client{Timeout: 90 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }},
 	}
 	require.NoError(t, contractRunNative(t, opts))
+}
+
+func contractSelectOpenAIToolCases(cases []contractCase, primary []contractEvidence) []contractCase {
+	options := make(map[string]contractRequestOptions, len(primary))
+	for _, row := range primary {
+		options[row.Case.key()] = row.Options
+	}
+
+	var selected []contractCase
+
+	for _, c := range cases {
+		if c.Feature == contractTools && (c.API == catalog.WireProtocolOpenAIChatCompletions || c.API == catalog.WireProtocolOpenAIResponses) {
+			c.Options = options[c.key()]
+			selected = append(selected, c)
+		}
+	}
+
+	return selected
 }
 
 func contractRunNative(t *testing.T, opts contractNativeOptions) error {
@@ -552,6 +577,13 @@ func contractRunNative(t *testing.T, opts contractNativeOptions) error {
 		require.NotEmpty(t, cases, "no selected native cases")
 	}
 
+	if opts.OpenAIToolCases {
+		cases = contractSelectOpenAIToolCases(cases, contractLoadManifest(t).Evidence)
+		if len(cases) != 4 {
+			return errors.New("expected streaming and nonstreaming tool cases on both OpenAI protocols")
+		}
+	}
+
 	output := ""
 	if opts.Record {
 		output = opts.Output
@@ -560,6 +592,10 @@ func contractRunNative(t *testing.T, opts contractNativeOptions) error {
 	manifest := contractManifest{Version: contractVersion, CapturedAt: time.Now().UTC(), SDKRevision: opts.Revision, Scope: "sdk_direct_upstream_only", RunKind: "full_matrix", Blocked: []string{"gateway interception, enforcement, spending, tenant isolation and real CLI clients are separate cloudv2 acceptance", "Priority requests are unsupported where effective-tier response attribution is unavailable"}}
 	if opts.Model != "" {
 		manifest.RunKind = "selected_model"
+	}
+
+	if opts.OpenAIToolCases {
+		manifest.RunKind = "openai_tool_cases"
 	}
 
 	ctx, stop := signal.NotifyContext(t.Context(), os.Interrupt, syscall.SIGTERM)
@@ -571,9 +607,11 @@ func contractRunNative(t *testing.T, opts contractNativeOptions) error {
 
 	failed := false
 
-	for _, base := range cases {
+	for i, base := range cases {
 		c := base
-		c.Options = contractSemanticOptions(base)
+		if !opts.OpenAIToolCases {
+			c.Options = contractSemanticOptions(base)
+		}
 		if contractControlRejection(c.Feature) {
 			c.Options.MaxOutputTokens = 16
 		}
@@ -583,7 +621,7 @@ func contractRunNative(t *testing.T, opts contractNativeOptions) error {
 			break
 		}
 
-		if !t.Run(c.key(), func(t *testing.T) {
+		ok := t.Run(c.key(), func(t *testing.T) {
 			evidence := contractEvidence{Case: base, Options: c.Options, Capture: contractCaptureProvenance{TestVersion: contractVersion, CapturedAt: time.Now().UTC(), SDKRevision: manifest.SDKRevision}}
 			defer func() {
 				evidence.Failed = t.Failed() || t.Skipped()
@@ -601,8 +639,13 @@ func contractRunNative(t *testing.T, opts contractNativeOptions) error {
 				contractCheckpoint(t, output, manifest, &evidence, budget)
 				return e
 			})
-		}) {
+		})
+		if !ok || len(manifest.Evidence) != i+1 || manifest.Evidence[i].Failed {
 			failed = true
+
+			if opts.OpenAIToolCases {
+				break
+			}
 		}
 	}
 

@@ -33,10 +33,10 @@ func contractToolConfig(c contractCase, request map[string]any) {
 		request[contractTools] = []any{map[string]any{"name": "lookup", "description": "Look up a secret word by key.", "input_schema": parameters}}
 		request["tool_choice"] = map[string]any{"type": "tool", "name": "lookup"}
 	case catalog.WireProtocolOpenAIChatCompletions:
-		request[contractTools] = []any{map[string]any{"type": "function", "function": map[string]any{"name": "lookup", "description": "Look up a secret word by key.", "parameters": parameters, "strict": true}}}
+		request[contractTools] = []any{map[string]any{"type": "function", "function": map[string]any{"name": "lookup", "description": "Look up a secret word by key.", "parameters": parameters, "strict": c.replayStrictTools}}}
 		request["tool_choice"] = map[string]any{"type": "function", "function": map[string]any{"name": "lookup"}}
 	case catalog.WireProtocolOpenAIResponses:
-		request[contractTools] = []any{map[string]any{"type": "function", "name": "lookup", "description": "Look up a secret word by key.", "parameters": parameters, "strict": true}}
+		request[contractTools] = []any{map[string]any{"type": "function", "name": "lookup", "description": "Look up a secret word by key.", "parameters": parameters, "strict": c.replayStrictTools}}
 		request["tool_choice"] = map[string]any{"type": "function", "name": "lookup"}
 	}
 }
@@ -109,6 +109,21 @@ func contractRecordedCase(t *testing.T, evidence contractEvidence) contractCase 
 	c := evidence.Case
 	c.Options = evidence.Options
 	c.replayEffort = &effort
+
+	if c.Feature == contractTools && (c.API == catalog.WireProtocolOpenAIChatCompletions || c.API == catalog.WireProtocolOpenAIResponses) {
+		tools := contractArray(request[contractTools])
+		require.Len(t, tools, 1)
+
+		function := contractObject(tools[0])
+		if c.API == catalog.WireProtocolOpenAIChatCompletions {
+			function = contractObject(function["function"])
+		}
+
+		strict, ok := function["strict"].(bool)
+		require.True(t, ok, "recorded function tool must specify boolean strict")
+
+		c.replayStrictTools = strict
+	}
 
 	return c
 }

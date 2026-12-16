@@ -26,6 +26,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 
 	"github.com/redpanda-data/ai-sdk-go/catalog"
 	"github.com/redpanda-data/ai-sdk-go/llm"
@@ -266,7 +267,14 @@ func TestFactoryWireDispatch(t *testing.T) {
 
 					runtime, err := provider.newModelFromOffering(id, offering, opts...)
 					require.NoError(t, err)
-					response, err := runtime.Generate(t.Context(), &llm.Request{Messages: []llm.Message{llm.NewMessage(llm.RoleSystem, llm.NewTextPart("Be concise.")), llm.NewMessage(llm.RoleUser, llm.NewTextPart("Reply OK."))}})
+					const schema = `{"type":"object","properties":{"id":{"type":"string"}}}`
+
+					request := &llm.Request{Messages: []llm.Message{llm.NewMessage(llm.RoleSystem, llm.NewTextPart("Be concise.")), llm.NewMessage(llm.RoleUser, llm.NewTextPart("Reply OK."))}}
+					if protocol != catalog.WireProtocolAnthropicMessages {
+						request.Tools = []llm.ToolDefinition{{Name: "lookup", Parameters: json.RawMessage(schema)}}
+					}
+
+					response, err := runtime.Generate(t.Context(), request)
 					require.NoError(t, err)
 					assert.Equal(t, "OK", response.TextContent())
 					assert.Equal(t, id, response.InvokedModelID)
@@ -280,6 +288,17 @@ func TestFactoryWireDispatch(t *testing.T) {
 					assert.NotContains(t, string(encodedBody), "cache_control")
 					assert.NotContains(t, string(encodedBody), "budget_tokens")
 					assert.NotContains(t, string(encodedBody), "display")
+
+					if protocol != catalog.WireProtocolAnthropicMessages {
+						path := "tools.0"
+						if protocol == catalog.WireProtocolOpenAIChatCompletions {
+							path = "tools.0.function"
+						}
+
+						function := gjson.GetBytes(encodedBody, path)
+						assert.Equal(t, "false", function.Get("strict").Raw)
+						assert.JSONEq(t, schema, function.Get("parameters").Raw)
+					}
 
 					if protocol == catalog.WireProtocolOpenAIResponses {
 						switch id {

@@ -107,7 +107,7 @@ func contractSyntheticNativeOptions(t *testing.T, baseURL, output string) contra
 	other := fireworks.ModelDeepSeekV41Flash
 
 	return contractNativeOptions{
-		Catalog: contractCatalogWithNativeOnlyOffering(t), AsOf: catalog.Today(), Model: model,
+		Catalog: contractCatalogWithNativeOnlyOffering(t), AsOf: catalog.MustDate("2026-11-16"), Model: model,
 		Record: true, Output: output, Budget: 1, Key: contractSyntheticKey,
 		BaseURL: baseURL, Client: &http.Client{Timeout: 10 * time.Second}, Revision: "synthetic-revision",
 		Cases: []contractCase{
@@ -193,6 +193,22 @@ func TestFireworksContractSyntheticNativeRecording(t *testing.T) {
 	contractReplay(t, report.Evidence[0], 3)
 }
 
+func TestFireworksContractSyntheticOpenAIToolCases(t *testing.T) {
+	t.Parallel()
+
+	model := fireworks.ModelMiniMaxM3
+	cases := contractInventoryAt(t, fireworks.Catalog(), catalog.MustDate("2026-11-16"), model)
+	chat := contractCase{Model: model, API: catalog.WireProtocolOpenAIChatCompletions, Transport: catalog.WireTransportDirect, Feature: contractTools}
+	responses := chat
+	responses.API = catalog.WireProtocolOpenAIResponses
+	chatStream, responsesStream := chat, responses
+	chatStream.Stream, responsesStream.Stream = true, true
+
+	primary := contractEvidence{Case: chat, Options: contractRequestOptions{UserPrompt: "call lookup once", ReplyMaxOutputTokens: 2048, ToolResult: "violet-lantern-zebra"}}
+	chat.Options = primary.Options
+	require.ElementsMatch(t, []contractCase{chat, chatStream, responses, responsesStream}, contractSelectOpenAIToolCases(cases, []contractEvidence{primary}))
+}
+
 func TestFireworksContractSyntheticNativeValidation(t *testing.T) {
 	t.Parallel()
 
@@ -206,6 +222,7 @@ func TestFireworksContractSyntheticNativeValidation(t *testing.T) {
 			o.Model = fireworks.ModelGPTOSS120B
 			o.AsOf = time.Date(2030, time.January, 1, 0, 0, 0, 0, time.UTC)
 		}, "no active cases"},
+		{"unscoped_tools", func(o *contractNativeOptions) { o.Model = ""; o.OpenAIToolCases = true }, "explicit -fireworks-model"},
 		{"missing_output", func(o *contractNativeOptions) { o.Output = "" }, "explicit output path"},
 		{"missing_budget", func(o *contractNativeOptions) { o.Budget = 0 }, "finite positive"},
 	} {
@@ -256,6 +273,24 @@ func TestFireworksContractSyntheticNativeFailure(t *testing.T) {
 	require.Contains(t, string(b), "[REDACTED]")
 }
 
+func TestFireworksContractSyntheticOpenAIToolBudgetStop(t *testing.T) {
+	t.Parallel()
+
+	output := filepath.Join(t.TempDir(), "capture.json")
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	cmd := exec.CommandContext(t.Context(), executable, "-test.run=^TestFireworksContractSyntheticNativeFailureWorker$", "-test.v", "-fireworks-openai-tool-cases")
+
+	cmd.Env = append(os.Environ(), "FIREWORKS_SYNTHETIC_OUTPUT="+output)
+	logs, err := cmd.CombinedOutput()
+	require.Error(t, err)
+	require.Contains(t, string(logs), "approved spend cap reached")
+	require.NoFileExists(t, output)
+	checkpoint := contractReadReport(t, output+".incomplete.json")
+	require.Len(t, checkpoint.Evidence, 1, "no further cases after a failed reservation")
+	require.True(t, checkpoint.Evidence[0].Failed)
+}
+
 //nolint:tparallel // Exercise the native runner's sequential budget reservations.
 func TestFireworksContractSyntheticNativeFailureWorker(t *testing.T) {
 	t.Parallel()
@@ -266,5 +301,10 @@ func TestFireworksContractSyntheticNativeFailureWorker(t *testing.T) {
 	}
 
 	opts := contractSyntheticNativeOptions(t, os.Getenv("FIREWORKS_SYNTHETIC_URL"), output)
+	if *contractOpenAIToolCases {
+		opts.OpenAIToolCases = true
+		opts.Cases = nil
+		opts.Budget = 1e-12
+	}
 	require.ErrorContains(t, contractRunNative(t, opts), "success recording unchanged")
 }

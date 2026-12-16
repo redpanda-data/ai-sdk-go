@@ -15,6 +15,8 @@
 package fireworks_test
 
 import (
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -116,6 +118,44 @@ func TestFireworksContractSyntheticSelectedInventory(t *testing.T) {
 	require.NotEmpty(t, cases)
 	for _, c := range cases {
 		require.Equal(t, model, c.Model)
+	}
+}
+
+func TestFireworksContractToolStrictness(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		api  catalog.WireProtocol
+		tool string
+	}{
+		{catalog.WireProtocolOpenAIChatCompletions, `{"tools":[{"type":"function","function":{"strict":%t}}]}`},
+		{catalog.WireProtocolOpenAIResponses, `{"tools":[{"type":"function","strict":%t}]}`},
+	} {
+		t.Run(string(tc.api), func(t *testing.T) {
+			t.Parallel()
+
+			c := contractCase{API: tc.api, Feature: contractTools}
+			strict := func(c contractCase) any {
+				request := contractRequest(t, c)
+				tools := contractArray(request[contractTools])
+				require.Len(t, tools, 1)
+
+				function := contractObject(tools[0])
+				if tc.api == catalog.WireProtocolOpenAIChatCompletions {
+					function = contractObject(function["function"])
+				}
+
+				return function["strict"]
+			}
+
+			require.Equal(t, false, strict(c), "new captures must explicitly opt out of strict tools")
+
+			for _, recorded := range []bool{true, false} {
+				body := json.RawMessage(fmt.Sprintf(tc.tool, recorded))
+				evidence := contractEvidence{Case: c, Exchanges: []contractExchange{{Request: body}}}
+				require.Equal(t, recorded, strict(contractRecordedCase(t, evidence)))
+			}
+		})
 	}
 }
 

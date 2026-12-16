@@ -29,6 +29,33 @@ import (
 	"encoding/json"
 )
 
+// DecodeToolParameters defaults missing parameters to an empty object schema.
+// With rawValues, it leaves values encoded so numeric constraints round-trip exactly.
+func DecodeToolParameters(parameters json.RawMessage, rawValues bool) (map[string]any, error) {
+	if len(parameters) == 0 {
+		return map[string]any{"type": "object", "properties": map[string]any{}}, nil
+	}
+
+	if !rawValues {
+		var schema map[string]any
+		err := json.Unmarshal(parameters, &schema)
+
+		return schema, err
+	}
+
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(parameters, &fields); err != nil {
+		return nil, err
+	}
+
+	schema := make(map[string]any, len(fields))
+	for name, value := range fields {
+		schema[name] = value
+	}
+
+	return schema, nil
+}
+
 // DeepCopy returns a JSON round-tripped deep copy of a schema, so adapters can
 // mutate freely without touching the caller's input.
 func DeepCopy(m map[string]any) (map[string]any, error) {

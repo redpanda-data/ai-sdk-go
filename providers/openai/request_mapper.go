@@ -27,21 +27,24 @@ import (
 	"github.com/openai/openai-go/v3/shared"
 	"github.com/openai/openai-go/v3/shared/constant"
 
+	"github.com/redpanda-data/ai-sdk-go/internal/jsonschema"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
 // RequestMapper handles conversion from unified Request to OpenAI API format.
 type RequestMapper struct {
-	config             *Config
-	schemaMapper       *SchemaMapper
-	encryptedReasoning bool
+	config                *Config
+	schemaMapper          *SchemaMapper
+	encryptedReasoning    bool
+	optionalToolArguments bool
 }
 
 // NewRequestMapper creates a new RequestMapper with the given configuration.
 func NewRequestMapper(config *Config) *RequestMapper {
 	return &RequestMapper{
-		config:       config,
-		schemaMapper: NewSchemaMapper(),
+		config:                config,
+		schemaMapper:          NewSchemaMapper(),
+		optionalToolArguments: config.nonStrictTools,
 	}
 }
 
@@ -405,32 +408,23 @@ func (rm *RequestMapper) mapToolDefinitions(tools []llm.ToolDefinition) ([]respo
 	apiTools := make([]responses.ToolUnionParam, 0, len(tools))
 
 	for _, tool := range tools {
-		// Parse the parameters JSON schema
-		var parametersMap map[string]any
-		if len(tool.Parameters) > 0 {
-			err := json.Unmarshal(tool.Parameters, &parametersMap)
-			if err != nil {
-				return nil, fmt.Errorf("invalid parameters JSON for tool %s: %w", tool.Name, err)
-			}
-		} else {
-			// If no parameters provided, use an empty object schema
-			parametersMap = map[string]any{
-				"type":       "object",
-				"properties": map[string]any{},
-			}
+		parametersMap, err := jsonschema.DecodeToolParameters(tool.Parameters, rm.optionalToolArguments)
+		if err != nil {
+			return nil, fmt.Errorf("invalid parameters JSON for tool %s: %w", tool.Name, err)
 		}
 
-		// Apply OpenAI schema transformation to ensure compatibility
-		// This ensures all properties are marked as required and uses union types for optional fields
-		adaptedSchema := rm.schemaMapper.AdaptSchemaForOpenAI(parametersMap)
+		if !rm.optionalToolArguments {
+			parametersMap = rm.schemaMapper.AdaptSchemaForOpenAI(parametersMap)
+		}
 
 		// Create function tool parameter
 		functionTool := &responses.FunctionToolParam{
 			Type:        constant.Function(""),
 			Name:        tool.Name,
 			Description: param.NewOpt(tool.Description),
-			Parameters:  adaptedSchema,      // Use the OpenAI-adapted schema
-			Strict:      param.NewOpt(true), // Enable strict parameter validation for reliability
+			Parameters:  parametersMap,
+			// If omitted, Responses can infer strict mode from the schema and make optional arguments required.
+			Strict: param.NewOpt(!rm.optionalToolArguments),
 		}
 
 		// Create the tool union parameter with the function variant
