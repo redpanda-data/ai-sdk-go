@@ -28,16 +28,17 @@ import (
 func TestReplayNeverEqualsMangledName(t *testing.T) {
 	t.Parallel()
 
-	names := map[string]string{
-		"65 chars":  strings.Repeat("a", 30) + "__" + strings.Repeat("b", 33),
-		"200 chars": strings.Repeat("a", 100) + "__" + strings.Repeat("b", 98),
+	names := map[string][2]string{
+		"65 chars, readable form": {strings.Repeat("a", 30), strings.Repeat("b", 33)},
+		"200 chars, hash form":    {strings.Repeat("a", 100), strings.Repeat("b", 98)},
 	}
 
 	for label, n := range names {
 		t.Run(label, func(t *testing.T) {
 			t.Parallel()
 
-			assert.NotEqual(t, mangleHeadIfTooLong(n, maxToolNameLen), toolname.Replay(n))
+			full := n[0] + namespaceSep + n[1]
+			assert.NotEqual(t, namespacedToolName(n[0], n[1], maxToolNameLen), toolname.Replay(full))
 		})
 	}
 }
