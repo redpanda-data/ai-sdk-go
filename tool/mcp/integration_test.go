@@ -417,9 +417,9 @@ func TestIntegrationExecuteToolMangledName(t *testing.T) { //nolint:paralleltest
 	require.NoError(t, err)
 
 	mangled := toolNameContaining(t, tools, "unreasonably_long_name")
-	assert.Equal(t, mangleHeadIfTooLong("test-server__"+longName, maxToolNameLen), mangled)
+	assert.Equal(t, namespacedToolName("test-server", longName, maxToolNameLen), mangled)
 	assert.LessOrEqual(t, len(mangled), maxToolNameLen)
-	assert.NotContains(t, mangled, "test-server__", "mangling replaces the serverID prefix")
+	assert.False(t, strings.HasPrefix(mangled, "test-server__"), "a shortened name must not route as the plain serverID prefix")
 
 	// Dispatch must resolve the mangled name through the wrapper and
 	// forward the ORIGINAL tool name to the server; the handler echoes

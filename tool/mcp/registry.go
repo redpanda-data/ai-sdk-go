@@ -226,7 +226,7 @@ func (r *Registry) Snapshot(ctx context.Context) (tool.Registry, error) {
 		wrapped := &registryTool{
 			registry: r, partition: credentials.PartitionKey, rawName: remote.Name, parameterHeaders: registryParameterTrie(remote.InputSchema),
 			definition: llm.ToolDefinition{
-				Name:        mangleHeadIfTooLong(r.serverID+"__"+remote.Name, maxToolNameLen),
+				Name:        namespacedToolName(r.serverID, remote.Name, maxToolNameLen),
 				Description: remote.Description, Parameters: parameters, Type: llm.ToolTypeExtension,
 				ReadOnly: readOnlyHint(remote),
 			},

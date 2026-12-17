@@ -475,10 +475,9 @@ func (c *clientImpl) autoSyncLoop() {
 
 // namespaceTool creates a namespaced tool name to prevent collisions.
 // Format: serverID__toolName (double underscore for LLM API compatibility).
-// Names exceeding maxToolNameLen (64) are mangled to fit.
+// Names exceeding maxToolNameLen (64) are shortened to fit (namespacedToolName).
 func (c *clientImpl) namespaceTool(name string) string {
-	full := fmt.Sprintf("%s__%s", c.serverID, name)
-	return mangleHeadIfTooLong(full, maxToolNameLen)
+	return namespacedToolName(c.serverID, name, maxToolNameLen)
 }
 
 // toolWrapper wraps an MCP tool and implements the tool.Tool interface.
