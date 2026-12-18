@@ -280,8 +280,16 @@ func (r *registry) Execute(ctx context.Context, req *llm.ToolRequestPart) (*llm.
 		defer cancel()
 	}
 
-	// Execute the tool
-	result, err := registered.tool.Execute(executeCtx, req.Arguments)
+	var (
+		result json.RawMessage
+		images []llm.ImageData
+		err    error
+	)
+	if it, ok := registered.tool.(ImageTool); ok {
+		result, images, err = it.ExecuteWithImages(executeCtx, req.Arguments)
+	} else {
+		result, err = registered.tool.Execute(executeCtx, req.Arguments)
+	}
 
 	var resultErr *ResultError
 	if errors.As(err, &resultErr) {
@@ -315,6 +323,7 @@ func (r *registry) Execute(ctx context.Context, req *llm.ToolRequestPart) (*llm.
 		ID:     req.ID,
 		Name:   req.Name,
 		Result: processedResult,
+		Images: images,
 	}, nil
 }
 

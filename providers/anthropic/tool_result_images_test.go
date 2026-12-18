@@ -1,0 +1,44 @@
+// Copyright 2026 Redpanda Data, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package anthropic
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/redpanda-data/ai-sdk-go/llm"
+)
+
+func TestToolResultImages(t *testing.T) {
+	t.Parallel()
+
+	resp := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"text":"page"}`), false)
+	resp.Images = []llm.ImageData{{MIMEType: "image/png", Data: []byte("png-bytes")}}
+
+	apiReq := mapCachedRequest(t, []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Part{llm.NewTextPart("read it")}},
+		{Role: llm.RoleAssistant, Content: []llm.Part{llm.NewToolRequestPart("call_1", "read_page", json.RawMessage(`{}`))}},
+		{Role: llm.RoleUser, Content: []llm.Part{resp}},
+	})
+
+	body, err := json.Marshal(apiReq.Messages[len(apiReq.Messages)-1])
+	require.NoError(t, err)
+	assert.Contains(t, string(body), `"type":"image"`)
+	assert.Contains(t, string(body), `"media_type":"image/png"`)
+	assert.Contains(t, string(body), `"data":"cG5nLWJ5dGVz"`)
+}

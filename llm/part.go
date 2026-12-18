@@ -79,6 +79,16 @@ type ToolResponsePart struct {
 	// IsError indicates the tool reported a failure.
 	// When true, Result typically contains an error payload.
 	IsError bool `json:"is_error,omitempty"`
+
+	// Images are pictures the tool returned beside Result. Providers that
+	// accept images in a tool result send them with it; others drop them.
+	Images []ImageData `json:"images,omitempty"`
+}
+
+// ImageData is one encoded image, such as a PNG or JPEG.
+type ImageData struct {
+	MIMEType string `json:"mime_type"`
+	Data     []byte `json:"data"`
 }
 
 // ToolSearchPart preserves one provider-hosted discovery call or result in

@@ -15,6 +15,7 @@
 package anthropic
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -491,6 +492,19 @@ func (rm *RequestMapper) mapToolResultBlock(part *llm.ToolResponsePart) (anthrop
 			Type: constant.Text(""),
 			Text: string(part.Result),
 		}},
+	}
+
+	for _, img := range part.Images {
+		content = append(content, anthropic.BetaToolResultBlockParamContentUnion{
+			OfImage: &anthropic.BetaImageBlockParam{
+				Type: constant.Image(""),
+				Source: anthropic.BetaImageBlockParamSourceUnion{OfBase64: &anthropic.BetaBase64ImageSourceParam{
+					Type:      constant.Base64(""),
+					MediaType: anthropic.BetaBase64ImageSourceMediaType(img.MIMEType),
+					Data:      base64.StdEncoding.EncodeToString(img.Data),
+				}},
+			},
+		})
 	}
 
 	return anthropic.BetaContentBlockParamUnion{

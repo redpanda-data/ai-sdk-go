@@ -37,3 +37,10 @@ type Tool interface {
 	// Input and output are JSON for maximum flexibility across tool types
 	Execute(ctx context.Context, args json.RawMessage) (json.RawMessage, error)
 }
+
+// ImageTool is a Tool that can return images beside its JSON result. The
+// registry prefers ExecuteWithImages when a tool implements it.
+type ImageTool interface {
+	Tool
+	ExecuteWithImages(ctx context.Context, args json.RawMessage) (json.RawMessage, []llm.ImageData, error)
+}

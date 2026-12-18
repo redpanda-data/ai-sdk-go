@@ -347,6 +347,19 @@ func (t *registryTool) Definition() llm.ToolDefinition {
 }
 
 func (t *registryTool) Execute(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+	return t.execute(ctx, args, nil)
+}
+
+// ExecuteWithImages returns the result's image blocks as images, leaving a
+// text note in their place in the JSON result.
+func (t *registryTool) ExecuteWithImages(ctx context.Context, args json.RawMessage) (json.RawMessage, []llm.ImageData, error) {
+	var images []llm.ImageData
+	payload, err := t.execute(ctx, args, &images)
+
+	return payload, images, err
+}
+
+func (t *registryTool) execute(ctx context.Context, args json.RawMessage, images *[]llm.ImageData) (json.RawMessage, error) {
 	ctx, end, err := t.registry.begin(ctx)
 	if err != nil {
 		return nil, err
@@ -383,6 +396,10 @@ func (t *registryTool) Execute(ctx context.Context, args json.RawMessage) (json.
 		t.registry.retireClosed(entry, err)
 
 		return nil, fmt.Errorf("mcp: call tool: %w", err)
+	}
+
+	if images != nil {
+		*images = extractImages(result)
 	}
 
 	payload, err := json.Marshal(result)

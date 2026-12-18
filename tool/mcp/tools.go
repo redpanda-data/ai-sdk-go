@@ -77,6 +77,10 @@ func (c *clientImpl) ListTools(context.Context) ([]llm.ToolDefinition, error) {
 //	tools, _ := client.ListTools(ctx)
 //	result, _ := client.ExecuteTool(ctx, tools[0].Name, argsJSON)
 func (c *clientImpl) ExecuteTool(ctx context.Context, toolName string, args json.RawMessage) (json.RawMessage, error) {
+	return c.executeTool(ctx, toolName, args, nil)
+}
+
+func (c *clientImpl) executeTool(ctx context.Context, toolName string, args json.RawMessage, images *[]llm.ImageData) (json.RawMessage, error) {
 	end, err := c.beginOp()
 	if err != nil {
 		return nil, err
@@ -143,6 +147,10 @@ func (c *clientImpl) ExecuteTool(ctx context.Context, toolName string, args json
 	})
 	if err != nil {
 		return nil, fmt.Errorf("tool %q execution failed: %w", toolName, err)
+	}
+
+	if images != nil {
+		*images = extractImages(result)
 	}
 
 	content, err := json.Marshal(result.Content)
@@ -508,4 +516,17 @@ func (w *toolWrapper) Execute(ctx context.Context, args json.RawMessage) (json.R
 	w.mu.RUnlock()
 
 	return w.client.ExecuteTool(ctx, toolName, args)
+}
+
+// ExecuteWithImages is Execute, with the result's image blocks returned as
+// images.
+func (w *toolWrapper) ExecuteWithImages(ctx context.Context, args json.RawMessage) (json.RawMessage, []llm.ImageData, error) {
+	w.mu.RLock()
+	toolName := w.definition.Name
+	w.mu.RUnlock()
+
+	var images []llm.ImageData
+	payload, err := w.client.executeTool(ctx, toolName, args, &images)
+
+	return payload, images, err
 }
