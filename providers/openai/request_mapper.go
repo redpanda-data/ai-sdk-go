@@ -153,6 +153,11 @@ func (rm *RequestMapper) ToProvider(req *llm.Request) (responses.ResponseNewPara
 func (rm *RequestMapper) mapMessagesToInputItems(messages []llm.Message) ([]responses.ResponseInputItemUnionParam, error) {
 	items := make([]responses.ResponseInputItemUnionParam, 0, len(messages)*2) // Pre-allocate for potential expansion
 
+	var images toolimage.Selection
+	if !rm.noImageInput {
+		images = toolimage.Select(messages)
+	}
+
 	for _, msg := range messages {
 		// Process each part in the message content
 		for _, part := range msg.Content {
@@ -189,7 +194,7 @@ func (rm *RequestMapper) mapMessagesToInputItems(messages []llm.Message) ([]resp
 					return nil, fmt.Errorf("%w: tool response parts require RoleUser, got %s", llm.ErrRequestMapping, msg.Role)
 				}
 
-				item, err := rm.mapToolResponseMessage(p)
+				item, err := mapToolResponseMessage(p, images)
 				if err != nil {
 					return nil, err
 				}
@@ -250,17 +255,17 @@ func (*RequestMapper) mapToolRequestMessage(part *llm.ToolRequestPart) (response
 }
 
 // mapToolResponseMessage converts a tool response part to a function call output input item.
-func (rm *RequestMapper) mapToolResponseMessage(part *llm.ToolResponsePart) (responses.ResponseInputItemUnionParam, error) {
+func mapToolResponseMessage(part *llm.ToolResponsePart, images toolimage.Selection) (responses.ResponseInputItemUnionParam, error) {
 	if part == nil {
 		return responses.ResponseInputItemUnionParam{}, errors.New("nil ToolResponsePart")
 	}
 
-	sendImages := !rm.noImageInput && len(part.Images) > 0
-	notes := toolimage.Notes(part, sendImages)
+	sent := images.Images(part)
+	notes := images.Notes(part)
 
 	var output responses.ResponseInputItemFunctionCallOutputOutputUnionParam
 
-	if sendImages {
+	if len(sent) > 0 {
 		items := responses.ResponseFunctionCallOutputItemListParam{
 			{OfInputText: &responses.ResponseInputTextContentParam{Text: string(part.Result)}},
 		}
@@ -270,7 +275,7 @@ func (rm *RequestMapper) mapToolResponseMessage(part *llm.ToolResponsePart) (res
 			})
 		}
 
-		for _, img := range part.Images {
+		for _, img := range sent {
 			items = append(items, responses.ResponseFunctionCallOutputItemUnionParam{
 				OfInputImage: &responses.ResponseInputImageContentParam{ImageURL: param.NewOpt(toolimage.DataURL(img))},
 			})

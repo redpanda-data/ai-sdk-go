@@ -15,12 +15,14 @@
 package anthropic
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage/toolimagetest"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
@@ -28,7 +30,12 @@ func TestToolResultImages(t *testing.T) {
 	t.Parallel()
 
 	resp := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"text":"page"}`), false)
-	resp.Images = []llm.ImageData{{MIMEType: "image/png", Data: []byte("png-bytes")}}
+	pngBytes := toolimagetest.PNG(1, 1)
+	resp.Images = []llm.ImageData{
+		{MIMEType: "image/png", Data: pngBytes},
+		{MIMEType: "image/svg+xml", Data: []byte("<svg/>")},
+		{MIMEType: "image/png", Data: []byte("not a png")},
+	}
 
 	apiReq := mapCachedRequest(t, []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Part{llm.NewTextPart("read it")}},
@@ -40,7 +47,9 @@ func TestToolResultImages(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(body), `"type":"image"`)
 	assert.Contains(t, string(body), `"media_type":"image/png"`)
-	assert.Contains(t, string(body), `"data":"cG5nLWJ5dGVz"`)
+	assert.Contains(t, string(body), `"data":"`+base64.StdEncoding.EncodeToString(pngBytes)+`"`)
+	assert.NotContains(t, string(body), "svg")
+	assert.Contains(t, string(body), "[2 image(s) this tool result says are attached could not be shown to this model]")
 }
 
 func TestToolResultImagesOmitted(t *testing.T) {
@@ -59,5 +68,5 @@ func TestToolResultImagesOmitted(t *testing.T) {
 	require.NotNil(t, result)
 	require.Len(t, result.Content, 2)
 	assert.JSONEq(t, `{"text":"page"}`, result.Content[0].OfText.Text)
-	assert.Equal(t, "[2 image(s) from this tool result are no longer available]", result.Content[1].OfText.Text)
+	assert.Equal(t, "[2 image(s) this tool result says are attached are no longer available]", result.Content[1].OfText.Text)
 }

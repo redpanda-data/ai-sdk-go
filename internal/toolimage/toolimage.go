@@ -12,36 +12,141 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package toolimage holds the wording providers use when a tool result's
-// images are not sent with it, so every provider tells the model the same.
+// Package toolimage decides which tool result images a request carries and
+// words the notes for the rest, so every provider sends and tells the same.
+//
+// One set of limits serves every provider, the strictest documented:
+//
+//   - Bedrock Converse: 20 images per request; 3.75 MB per image.
+//   - Anthropic: 100 images per request; 5 MB of base64 (3.75 MB raw) and
+//     8000 px a side per image, 2000 px above 20 images (moot at 20).
+//   - OpenAI: 20 MB per image.
+//   - Gemini: 20 MB per request including inline data, which base64 grows by 4/3.
 package toolimage
 
 import (
+	"bytes"
 	"encoding/base64"
 	"fmt"
+	"image"
+	_ "image/gif"  // registers GIF for image.DecodeConfig
+	_ "image/jpeg" // registers JPEG for image.DecodeConfig
+	_ "image/png"  // registers PNG for image.DecodeConfig
+	"mime"
+	"net/http"
+	"slices"
+	"strings"
+
+	_ "golang.org/x/image/webp" // registers WebP for image.DecodeConfig
 
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
-// NotShownNote tells the model a tool result carried images this model
-// cannot be sent.
-func NotShownNote(count int) string {
-	return fmt.Sprintf("[%d image(s) from this tool result could not be shown to this model]", count)
+const (
+	maxImagesPerRequest = 20
+	maxImageBytes       = 3_750_000
+	maxImageEdge        = 8000
+	// 12 MB raw is 16 MB of base64, leaving Gemini's 20 MB request room for text.
+	maxRequestImageBytes = 12_000_000
+)
+
+// SupportedTypes are the image types every provider but Gemini accepts.
+var SupportedTypes = []string{"image/png", "image/jpeg", "image/gif", "image/webp"}
+
+// SupportedType returns declared, normalized, when it is one of
+// SupportedTypes and data sniffs as that type.
+func SupportedType(declared string, data []byte) (string, bool) {
+	mediaType, _, err := mime.ParseMediaType(declared)
+	if err != nil {
+		return "", false
+	}
+
+	mediaType = strings.ToLower(mediaType)
+	if mediaType == "image/jpg" {
+		mediaType = "image/jpeg"
+	}
+
+	if !slices.Contains(SupportedTypes, mediaType) || http.DetectContentType(data) != mediaType {
+		return "", false
+	}
+
+	return mediaType, true
 }
 
-// OmittedNote tells the model a tool result once carried images that are no
-// longer available.
-func OmittedNote(count int) string {
-	return fmt.Sprintf("[%d image(s) from this tool result are no longer available]", count)
+// Selection is the tool result images one request carries. The zero value
+// carries none, for models that take no images.
+type Selection struct {
+	kept map[*llm.ToolResponsePart][]llm.ImageData
 }
 
-// Notes returns the notes for part's omitted images and, when imagesSent is
-// false, for its images that will not be sent.
-func Notes(part *llm.ToolResponsePart, imagesSent bool) []string {
+// Select picks the images of msgs' tool results one request carries, newest
+// first, types normalized; accepted narrows SupportedTypes when given.
+func Select(msgs []llm.Message, accepted ...string) Selection {
+	sel := Selection{kept: map[*llm.ToolResponsePart][]llm.ImageData{}}
+	visited := map[*llm.ToolResponsePart]bool{}
+	count, total := 0, 0
+
+	for i := len(msgs) - 1; i >= 0 && count < maxImagesPerRequest; i-- {
+		for j := len(msgs[i].Content) - 1; j >= 0 && count < maxImagesPerRequest; j-- {
+			part, ok := msgs[i].Content[j].(*llm.ToolResponsePart)
+			if !ok || part == nil || visited[part] {
+				continue
+			}
+
+			visited[part] = true
+
+			for _, img := range part.Images {
+				if count == maxImagesPerRequest {
+					break
+				}
+
+				mimeType, ok := sendable(img, accepted)
+				if !ok || total+len(img.Data) > maxRequestImageBytes {
+					continue
+				}
+
+				sel.kept[part] = append(sel.kept[part], llm.ImageData{MIMEType: mimeType, Data: img.Data})
+				count++
+				total += len(img.Data)
+			}
+		}
+	}
+
+	return sel
+}
+
+// sendable returns img's normalized type when it is accepted and within the
+// per-image limits.
+func sendable(img llm.ImageData, accepted []string) (string, bool) {
+	if len(img.Data) == 0 || len(img.Data) > maxImageBytes {
+		return "", false
+	}
+
+	mimeType, ok := SupportedType(img.MIMEType, img.Data)
+	if !ok || (len(accepted) > 0 && !slices.Contains(accepted, mimeType)) {
+		return "", false
+	}
+
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(img.Data))
+	if err != nil || cfg.Width > maxImageEdge || cfg.Height > maxImageEdge {
+		return "", false
+	}
+
+	return mimeType, true
+}
+
+// Images returns the images of part the request carries.
+func (s Selection) Images(part *llm.ToolResponsePart) []llm.ImageData {
+	return s.kept[part]
+}
+
+// Notes returns the notes for part's images the request does not carry and
+// for those it once carried.
+func (s Selection) Notes(part *llm.ToolResponsePart) []string {
 	var notes []string
 
-	if !imagesSent && len(part.Images) > 0 {
-		notes = append(notes, NotShownNote(len(part.Images)))
+	if notShown := len(part.Images) - len(s.kept[part]); notShown > 0 {
+		notes = append(notes, NotShownNote(notShown))
 	}
 
 	if part.ImagesOmitted > 0 {
@@ -49,6 +154,18 @@ func Notes(part *llm.ToolResponsePart, imagesSent bool) []string {
 	}
 
 	return notes
+}
+
+// NotShownNote tells the model a tool result carried images this request
+// does not send.
+func NotShownNote(count int) string {
+	return fmt.Sprintf("[%d image(s) this tool result says are attached could not be shown to this model]", count)
+}
+
+// OmittedNote tells the model a tool result once carried images that are no
+// longer available.
+func OmittedNote(count int) string {
+	return fmt.Sprintf("[%d image(s) this tool result says are attached are no longer available]", count)
 }
 
 // CallLabel introduces images sent apart from the tool output they came from.

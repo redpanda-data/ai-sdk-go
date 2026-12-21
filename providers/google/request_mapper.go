@@ -18,7 +18,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 
 	"google.golang.org/genai"
 
@@ -157,11 +156,13 @@ func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]*genai.Content, 
 	var contents []*genai.Content
 	var systemInstruction *genai.Content
 
+	images := toolimage.Select(messages, geminiImageTypes...)
+
 	for _, msg := range messages {
 		switch msg.Role {
 		case llm.RoleSystem:
 			// System messages go into the system instruction
-			parts, err := rm.mapParts(msg.Content)
+			parts, err := rm.mapParts(msg.Content, images)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -172,7 +173,7 @@ func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]*genai.Content, 
 			}
 
 		case llm.RoleUser:
-			parts, err := rm.mapParts(msg.Content)
+			parts, err := rm.mapParts(msg.Content, images)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -183,7 +184,7 @@ func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]*genai.Content, 
 			})
 
 		case llm.RoleAssistant:
-			parts, err := rm.mapParts(msg.Content)
+			parts, err := rm.mapParts(msg.Content, images)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -218,7 +219,7 @@ func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]*genai.Content, 
 // TODO: only text/tool/reasoning parts are mapped. The catalog
 // advertises image (and on some models audio/video/document) input
 // because the models accept it; llm.Part has no binary part yet.
-func (rm *RequestMapper) mapParts(parts []llm.Part) ([]*genai.Part, error) {
+func (rm *RequestMapper) mapParts(parts []llm.Part, images toolimage.Selection) ([]*genai.Part, error) {
 	geminiParts := make([]*genai.Part, 0, len(parts))
 
 	var trailing []*genai.Part
@@ -256,16 +257,9 @@ func (rm *RequestMapper) mapParts(parts []llm.Part) ([]*genai.Part, error) {
 				}
 			}
 
-			sendable := slices.DeleteFunc(slices.Clone(p.Images), func(img llm.ImageData) bool {
-				return !geminiImageTypes[img.MIMEType]
-			})
+			sendable := images.Images(p)
 
-			notes := toolimage.Notes(p, true)
-			if notShown := len(p.Images) - len(sendable); notShown > 0 {
-				notes = append(notes, toolimage.NotShownNote(notShown))
-			}
-
-			if len(notes) > 0 {
+			if notes := images.Notes(p); len(notes) > 0 {
 				if response == nil {
 					response = map[string]any{}
 				}
@@ -318,11 +312,7 @@ func (rm *RequestMapper) mapParts(parts []llm.Part) ([]*genai.Part, error) {
 const imageNotesKey = "image_notes"
 
 // geminiImageTypes are the tool image types Gemini accepts; it takes no GIF.
-var geminiImageTypes = map[string]bool{
-	"image/png":  true,
-	"image/jpeg": true,
-	"image/webp": true,
-}
+var geminiImageTypes = []string{"image/png", "image/jpeg", "image/webp"}
 
 // mapToolDefinitions converts our tool definitions to Gemini format.
 func (rm *RequestMapper) mapToolDefinitions(tools []llm.ToolDefinition) ([]*genai.Tool, error) {

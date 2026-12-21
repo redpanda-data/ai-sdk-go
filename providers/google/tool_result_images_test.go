@@ -22,7 +22,14 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/genai"
 
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage/toolimagetest"
 	"github.com/redpanda-data/ai-sdk-go/llm"
+)
+
+var (
+	testPNG  = toolimagetest.PNG(1, 1)
+	testJPEG = toolimagetest.JPEG(1, 1)
+	testWebP = toolimagetest.WebP()
 )
 
 func newGeminiMapper(t *testing.T, modelName string) *RequestMapper {
@@ -54,7 +61,7 @@ func TestToolResultImagesNative(t *testing.T) {
 	t.Parallel()
 
 	resp := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"page":1}`), false)
-	resp.Images = []llm.ImageData{{MIMEType: "image/png", Data: []byte("png-bytes")}}
+	resp.Images = []llm.ImageData{{MIMEType: "image/png", Data: testPNG}}
 	plain := llm.NewToolResponsePart("call_2", "lookup", json.RawMessage(`{"ok":true}`), false)
 
 	parts := toolTurnParts(t, newGeminiMapper(t, ModelGemini3FlashPreview), resp, plain)
@@ -62,7 +69,7 @@ func TestToolResultImagesNative(t *testing.T) {
 	require.Len(t, parts, 2)
 	require.NotNil(t, parts[0].FunctionResponse)
 	assert.Equal(t, map[string]any{"page": float64(1)}, parts[0].FunctionResponse.Response)
-	assert.Equal(t, []*genai.FunctionResponsePart{{InlineData: &genai.FunctionResponseBlob{MIMEType: "image/png", Data: []byte("png-bytes")}}},
+	assert.Equal(t, []*genai.FunctionResponsePart{{InlineData: &genai.FunctionResponseBlob{MIMEType: "image/png", Data: testPNG}}},
 		parts[0].FunctionResponse.Parts)
 	assert.Empty(t, parts[1].FunctionResponse.Parts)
 }
@@ -71,9 +78,9 @@ func TestToolResultImagesInlineForGemini2(t *testing.T) {
 	t.Parallel()
 
 	first := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"page":1}`), false)
-	first.Images = []llm.ImageData{{MIMEType: "image/png", Data: []byte("png-bytes")}}
+	first.Images = []llm.ImageData{{MIMEType: "image/png", Data: testPNG}}
 	second := llm.NewToolResponsePart("call_2", "read_page", json.RawMessage(`{"page":2}`), false)
-	second.Images = []llm.ImageData{{MIMEType: "image/jpeg", Data: []byte("jpeg-bytes")}}
+	second.Images = []llm.ImageData{{MIMEType: "image/jpeg", Data: testJPEG}}
 
 	parts := toolTurnParts(t, newGeminiMapper(t, ModelGemini25Flash), first, second)
 
@@ -81,9 +88,9 @@ func TestToolResultImagesInlineForGemini2(t *testing.T) {
 	assert.Empty(t, parts[0].FunctionResponse.Parts)
 	assert.Empty(t, parts[1].FunctionResponse.Parts)
 	assert.Equal(t, "Images from the result of tool call call_1 (read_page):", parts[2].Text)
-	assert.Equal(t, &genai.Blob{MIMEType: "image/png", Data: []byte("png-bytes")}, parts[3].InlineData)
+	assert.Equal(t, &genai.Blob{MIMEType: "image/png", Data: testPNG}, parts[3].InlineData)
 	assert.Equal(t, "Images from the result of tool call call_2 (read_page):", parts[4].Text)
-	assert.Equal(t, &genai.Blob{MIMEType: "image/jpeg", Data: []byte("jpeg-bytes")}, parts[5].InlineData)
+	assert.Equal(t, &genai.Blob{MIMEType: "image/jpeg", Data: testJPEG}, parts[5].InlineData)
 }
 
 func TestToolResultImagesOmitted(t *testing.T) {
@@ -95,7 +102,7 @@ func TestToolResultImagesOmitted(t *testing.T) {
 	parts := toolTurnParts(t, newGeminiMapper(t, ModelGemini3FlashPreview), resp)
 
 	require.Len(t, parts, 1)
-	assert.Equal(t, map[string]any{"image_notes": []string{"[2 image(s) from this tool result are no longer available]"}},
+	assert.Equal(t, map[string]any{"image_notes": []string{"[2 image(s) this tool result says are attached are no longer available]"}},
 		parts[0].FunctionResponse.Response)
 }
 
@@ -103,13 +110,13 @@ func TestToolResultGIFNotShown(t *testing.T) {
 	t.Parallel()
 
 	resp := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"page":1}`), false)
-	resp.Images = []llm.ImageData{{MIMEType: "image/gif", Data: []byte("gif")}, {MIMEType: "image/webp", Data: []byte("webp")}}
+	resp.Images = []llm.ImageData{{MIMEType: "image/gif", Data: toolimagetest.GIF(1, 1)}, {MIMEType: "image/webp", Data: testWebP}}
 
 	parts := toolTurnParts(t, newGeminiMapper(t, ModelGemini3FlashPreview), resp)
 
 	require.Len(t, parts, 1)
-	assert.Equal(t, []string{"[1 image(s) from this tool result could not be shown to this model]"},
+	assert.Equal(t, []string{"[1 image(s) this tool result says are attached could not be shown to this model]"},
 		parts[0].FunctionResponse.Response["image_notes"])
-	assert.Equal(t, []*genai.FunctionResponsePart{{InlineData: &genai.FunctionResponseBlob{MIMEType: "image/webp", Data: []byte("webp")}}},
+	assert.Equal(t, []*genai.FunctionResponsePart{{InlineData: &genai.FunctionResponseBlob{MIMEType: "image/webp", Data: testWebP}}},
 		parts[0].FunctionResponse.Parts)
 }

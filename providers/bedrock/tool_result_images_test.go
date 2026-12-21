@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage/toolimagetest"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
@@ -59,10 +60,10 @@ func TestToolResultImages(t *testing.T) {
 
 	resp := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"text":"page"}`), false)
 	resp.Images = []llm.ImageData{
-		{MIMEType: "image/png", Data: []byte("png")},
-		{MIMEType: "image/jpeg", Data: []byte("jpeg")},
-		{MIMEType: "image/gif", Data: []byte("gif")},
-		{MIMEType: "image/webp", Data: []byte("webp")},
+		{MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)},
+		{MIMEType: "image/jpeg", Data: toolimagetest.JPEG(1, 1)},
+		{MIMEType: "image/gif", Data: toolimagetest.GIF(1, 1)},
+		{MIMEType: "image/webp", Data: toolimagetest.WebP()},
 	}
 
 	content := toolResultContent(t, newMapper(t), resp)
@@ -70,14 +71,11 @@ func TestToolResultImages(t *testing.T) {
 	require.Len(t, content, 5)
 	assert.JSONEq(t, `{"text":"page"}`, textOf(t, content[0]))
 
-	for i, want := range []struct {
-		format types.ImageFormat
-		data   string
-	}{{types.ImageFormatPng, "png"}, {types.ImageFormatJpeg, "jpeg"}, {types.ImageFormatGif, "gif"}, {types.ImageFormatWebp, "webp"}} {
+	for i, format := range []types.ImageFormat{types.ImageFormatPng, types.ImageFormatJpeg, types.ImageFormatGif, types.ImageFormatWebp} {
 		img, ok := content[i+1].(*types.ToolResultContentBlockMemberImage)
 		require.True(t, ok, "%T", content[i+1])
-		assert.Equal(t, want.format, img.Value.Format)
-		assert.Equal(t, &types.ImageSourceMemberBytes{Value: []byte(want.data)}, img.Value.Source)
+		assert.Equal(t, format, img.Value.Format)
+		assert.Equal(t, &types.ImageSourceMemberBytes{Value: resp.Images[i].Data}, img.Value.Source)
 	}
 }
 
@@ -85,15 +83,15 @@ func TestToolResultImageNotes(t *testing.T) {
 	t.Parallel()
 
 	resp := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"text":"page"}`), false)
-	resp.Images = []llm.ImageData{{MIMEType: "image/png", Data: []byte("png")}, {MIMEType: "image/bmp", Data: []byte("bmp")}}
+	resp.Images = []llm.ImageData{{MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)}, {MIMEType: "image/bmp", Data: []byte("bmp")}}
 	resp.ImagesOmitted = 3
 
 	content := toolResultContent(t, newMapper(t), resp)
 
 	require.Len(t, content, 4)
-	assert.Equal(t, "[3 image(s) from this tool result are no longer available]", textOf(t, content[1]))
-	assert.IsType(t, &types.ToolResultContentBlockMemberImage{}, content[2])
-	assert.Equal(t, "[1 image(s) from this tool result could not be shown to this model]", textOf(t, content[3]))
+	assert.Equal(t, "[1 image(s) this tool result says are attached could not be shown to this model]", textOf(t, content[1]))
+	assert.Equal(t, "[3 image(s) this tool result says are attached are no longer available]", textOf(t, content[2]))
+	assert.IsType(t, &types.ToolResultContentBlockMemberImage{}, content[3])
 
 	textOnly := newMapper(t)
 	textOnly.noImageInput = true
@@ -101,8 +99,62 @@ func TestToolResultImageNotes(t *testing.T) {
 	content = toolResultContent(t, textOnly, resp)
 
 	require.Len(t, content, 3)
-	assert.Equal(t, "[2 image(s) from this tool result could not be shown to this model]", textOf(t, content[1]))
-	assert.Equal(t, "[3 image(s) from this tool result are no longer available]", textOf(t, content[2]))
+	assert.Equal(t, "[2 image(s) this tool result says are attached could not be shown to this model]", textOf(t, content[1]))
+	assert.Equal(t, "[3 image(s) this tool result says are attached are no longer available]", textOf(t, content[2]))
+}
+
+func TestToolResultImagesPerRequestLimit(t *testing.T) {
+	t.Parallel()
+
+	older := llm.NewToolResponsePart("call_1", "screenshot", json.RawMessage(`{}`), false)
+	newer := llm.NewToolResponsePart("call_2", "screenshot", json.RawMessage(`{}`), false)
+
+	for range 15 {
+		older.Images = append(older.Images, llm.ImageData{MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)})
+		newer.Images = append(newer.Images, llm.ImageData{MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)})
+	}
+
+	input, err := newMapper(t).ToConverseInput(&llm.Request{Messages: []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Part{llm.NewTextPart("look")}},
+		{Role: llm.RoleAssistant, Content: []llm.Part{
+			llm.NewToolRequestPart("call_1", "screenshot", json.RawMessage(`{}`)),
+			llm.NewToolRequestPart("call_2", "screenshot", json.RawMessage(`{}`)),
+		}},
+		{Role: llm.RoleUser, Content: []llm.Part{older, newer}},
+	}})
+	require.NoError(t, err)
+
+	last := input.Messages[len(input.Messages)-1]
+	require.Len(t, last.Content, 3)
+	assert.IsType(t, &types.ContentBlockMemberCachePoint{}, last.Content[2])
+
+	countImages := func(block types.ContentBlock) (int, []string) {
+		result, ok := block.(*types.ContentBlockMemberToolResult)
+		require.True(t, ok, "%T", block)
+
+		images := 0
+
+		var texts []string
+
+		for _, content := range result.Value.Content {
+			switch c := content.(type) {
+			case *types.ToolResultContentBlockMemberImage:
+				images++
+			case *types.ToolResultContentBlockMemberText:
+				texts = append(texts, c.Value)
+			}
+		}
+
+		return images, texts
+	}
+
+	olderImages, olderTexts := countImages(last.Content[0])
+	newerImages, newerTexts := countImages(last.Content[1])
+
+	assert.Equal(t, 5, olderImages)
+	assert.Equal(t, 15, newerImages)
+	assert.Contains(t, olderTexts, "[10 image(s) this tool result says are attached could not be shown to this model]")
+	assert.Equal(t, []string{"{}"}, newerTexts)
 }
 
 func TestToolResultWithoutImagesIsUnchanged(t *testing.T) {

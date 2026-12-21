@@ -21,6 +21,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage/toolimagetest"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
@@ -45,7 +47,8 @@ func TestToolResultImages(t *testing.T) {
 	t.Parallel()
 
 	resp := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"text":"page"}`), false)
-	resp.Images = []llm.ImageData{{MIMEType: "image/png", Data: []byte("png-bytes")}}
+	png := llm.ImageData{MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)}
+	resp.Images = []llm.ImageData{png, {MIMEType: "image/tiff", Data: []byte("tiff")}}
 	resp.ImagesOmitted = 1
 
 	assert.JSONEq(t, `{
@@ -53,8 +56,9 @@ func TestToolResultImages(t *testing.T) {
 		"call_id": "call_1",
 		"output": [
 			{"type": "input_text", "text": "{\"text\":\"page\"}"},
-			{"type": "input_text", "text": "[1 image(s) from this tool result are no longer available]"},
-			{"type": "input_image", "image_url": "data:image/png;base64,cG5nLWJ5dGVz"}
+			{"type": "input_text", "text": "[1 image(s) this tool result says are attached could not be shown to this model]"},
+			{"type": "input_text", "text": "[1 image(s) this tool result says are attached are no longer available]"},
+			{"type": "input_image", "image_url": "`+toolimage.DataURL(png)+`"}
 		]
 	}`, functionCallOutputJSON(t, NewRequestMapper(&Config{}), resp))
 }
@@ -63,7 +67,7 @@ func TestToolResultImageNotes(t *testing.T) {
 	t.Parallel()
 
 	resp := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"text":"page"}`), false)
-	resp.Images = []llm.ImageData{{MIMEType: "image/png", Data: []byte("png-bytes")}}
+	resp.Images = []llm.ImageData{{MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)}}
 
 	textOnly := NewRequestMapper(&Config{})
 	textOnly.noImageInput = true
@@ -71,7 +75,7 @@ func TestToolResultImageNotes(t *testing.T) {
 	assert.JSONEq(t, `{
 		"type": "function_call_output",
 		"call_id": "call_1",
-		"output": "{\"text\":\"page\"}\n[1 image(s) from this tool result could not be shown to this model]"
+		"output": "{\"text\":\"page\"}\n[1 image(s) this tool result says are attached could not be shown to this model]"
 	}`, functionCallOutputJSON(t, textOnly, resp))
 
 	plain := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"text":"page"}`), false)

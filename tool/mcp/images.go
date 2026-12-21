@@ -16,22 +16,12 @@ package mcp
 
 import (
 	"fmt"
-	"mime"
-	"net/http"
-	"strings"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
-
-// supportedImageTypes are the image types every provider accepts.
-var supportedImageTypes = map[string]bool{
-	"image/png":  true,
-	"image/jpeg": true,
-	"image/gif":  true,
-	"image/webp": true,
-}
 
 // extractImages moves result's image blocks out of its content, leaving a
 // text note in each one's place so the JSON result stays small and the model
@@ -65,7 +55,7 @@ func takeImages(result *sdkmcp.CallToolResult, keep bool) []llm.ImageData {
 
 		seen++
 
-		mimeType, supported := supportedImageType(img.MIMEType, img.Data)
+		mimeType, supported := toolimage.SupportedType(img.MIMEType, img.Data)
 
 		var note string
 
@@ -83,24 +73,4 @@ func takeImages(result *sdkmcp.CallToolResult, keep bool) []llm.ImageData {
 	}
 
 	return images
-}
-
-// supportedImageType returns the normalized declared type when it is
-// supported and the bytes sniff as that type.
-func supportedImageType(declared string, data []byte) (string, bool) {
-	mediaType, _, err := mime.ParseMediaType(declared)
-	if err != nil {
-		return "", false
-	}
-
-	mediaType = strings.ToLower(mediaType)
-	if mediaType == "image/jpg" {
-		mediaType = "image/jpeg"
-	}
-
-	if !supportedImageTypes[mediaType] || http.DetectContentType(data) != mediaType {
-		return "", false
-	}
-
-	return mediaType, true
 }

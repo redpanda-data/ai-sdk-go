@@ -243,6 +243,8 @@ func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]anthropic.BetaMe
 
 	var systemBlocks []anthropic.BetaTextBlockParam
 
+	images := toolimage.Select(messages)
+
 	for _, msg := range messages {
 		switch msg.Role {
 		case llm.RoleSystem:
@@ -257,7 +259,7 @@ func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]anthropic.BetaMe
 			}
 
 		case llm.RoleUser:
-			apiMsg, err := rm.mapUserMessage(msg)
+			apiMsg, err := rm.mapUserMessage(msg, images)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -347,7 +349,7 @@ func markLastCacheableBlock(msg *anthropic.BetaMessageParam) {
 }
 
 // mapUserMessage converts a user message to Anthropic format.
-func (rm *RequestMapper) mapUserMessage(msg llm.Message) (anthropic.BetaMessageParam, error) {
+func (rm *RequestMapper) mapUserMessage(msg llm.Message, images toolimage.Selection) (anthropic.BetaMessageParam, error) {
 	apiMsg := anthropic.BetaMessageParam{
 		Role: anthropic.BetaMessageParamRoleUser,
 	}
@@ -363,7 +365,7 @@ func (rm *RequestMapper) mapUserMessage(msg llm.Message) (anthropic.BetaMessageP
 			})
 
 		case *llm.ToolResponsePart:
-			block, err := rm.mapToolResultBlock(p)
+			block, err := rm.mapToolResultBlock(p, images)
 			if err != nil {
 				return apiMsg, err
 			}
@@ -483,7 +485,7 @@ func (rm *RequestMapper) mapAssistantMessage(msg llm.Message) (anthropic.BetaMes
 }
 
 // mapToolResultBlock converts a tool response to Anthropic's tool_result format.
-func (rm *RequestMapper) mapToolResultBlock(part *llm.ToolResponsePart) (anthropic.BetaContentBlockParamUnion, error) {
+func (rm *RequestMapper) mapToolResultBlock(part *llm.ToolResponsePart, images toolimage.Selection) (anthropic.BetaContentBlockParamUnion, error) {
 	if part == nil {
 		return anthropic.BetaContentBlockParamUnion{}, errors.New("nil ToolResponsePart")
 	}
@@ -495,13 +497,13 @@ func (rm *RequestMapper) mapToolResultBlock(part *llm.ToolResponsePart) (anthrop
 		}},
 	}
 
-	for _, note := range toolimage.Notes(part, true) {
+	for _, note := range images.Notes(part) {
 		content = append(content, anthropic.BetaToolResultBlockParamContentUnion{
 			OfText: &anthropic.BetaTextBlockParam{Type: constant.Text(""), Text: note},
 		})
 	}
 
-	for _, img := range part.Images {
+	for _, img := range images.Images(part) {
 		content = append(content, anthropic.BetaToolResultBlockParamContentUnion{
 			OfImage: &anthropic.BetaImageBlockParam{
 				Type: constant.Image(""),

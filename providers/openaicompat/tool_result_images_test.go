@@ -21,6 +21,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage/toolimagetest"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
@@ -51,21 +53,23 @@ func TestToolResultImages(t *testing.T) {
 	t.Parallel()
 
 	first := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"page":1}`), false)
-	first.Images = []llm.ImageData{{MIMEType: "image/png", Data: []byte("png-bytes")}}
+	png := llm.ImageData{MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)}
+	jpeg := llm.ImageData{MIMEType: "image/jpeg", Data: toolimagetest.JPEG(1, 1)}
+	first.Images = []llm.ImageData{png}
 	first.ImagesOmitted = 1
 	second := llm.NewToolResponsePart("call_2", "lookup", json.RawMessage(`{"ok":true}`), false)
 	third := llm.NewToolResponsePart("call_3", "read_page", json.RawMessage(`{"page":2}`), false)
-	third.Images = []llm.ImageData{{MIMEType: "image/jpeg", Data: []byte("jpeg-bytes")}}
+	third.Images = []llm.ImageData{jpeg, {MIMEType: "image/jpeg", Data: []byte("not a jpeg")}}
 
 	assert.JSONEq(t, `[
-		{"role": "tool", "tool_call_id": "call_1", "content": "{\"page\":1}\n[1 image(s) from this tool result are no longer available]"},
+		{"role": "tool", "tool_call_id": "call_1", "content": "{\"page\":1}\n[1 image(s) this tool result says are attached are no longer available]"},
 		{"role": "tool", "tool_call_id": "call_2", "content": "{\"ok\":true}"},
-		{"role": "tool", "tool_call_id": "call_3", "content": "{\"page\":2}"},
+		{"role": "tool", "tool_call_id": "call_3", "content": "{\"page\":2}\n[1 image(s) this tool result says are attached could not be shown to this model]"},
 		{"role": "user", "content": [
 			{"type": "text", "text": "Images from the result of tool call call_1 (read_page):"},
-			{"type": "image_url", "image_url": {"url": "data:image/png;base64,cG5nLWJ5dGVz"}},
+			{"type": "image_url", "image_url": {"url": "`+toolimage.DataURL(png)+`"}},
 			{"type": "text", "text": "Images from the result of tool call call_3 (read_page):"},
-			{"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,anBlZy1ieXRlcw=="}}
+			{"type": "image_url", "image_url": {"url": "`+toolimage.DataURL(jpeg)+`"}}
 		]}
 	]`, mapToolTurnJSON(t, NewRequestMapper(&Config{}), first, second, third))
 }
@@ -74,13 +78,13 @@ func TestToolResultImagesWithoutVision(t *testing.T) {
 	t.Parallel()
 
 	resp := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"page":1}`), false)
-	resp.Images = []llm.ImageData{{MIMEType: "image/png", Data: []byte("png-bytes")}}
+	resp.Images = []llm.ImageData{{MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)}}
 
 	textOnly := NewRequestMapper(&Config{})
 	textOnly.noImageInput = true
 
 	assert.JSONEq(t, `[
-		{"role": "tool", "tool_call_id": "call_1", "content": "{\"page\":1}\n[1 image(s) from this tool result could not be shown to this model]"}
+		{"role": "tool", "tool_call_id": "call_1", "content": "{\"page\":1}\n[1 image(s) this tool result says are attached could not be shown to this model]"}
 	]`, mapToolTurnJSON(t, textOnly, resp))
 
 	provider, err := NewProvider("test-key", WithBaseURL("http://localhost"))
