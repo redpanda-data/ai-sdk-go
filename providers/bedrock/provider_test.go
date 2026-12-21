@@ -681,7 +681,9 @@ func TestNewModel_ClaudeSonnet55Routing(t *testing.T) {
 		{"bare from Melbourne routes AU", "ap-southeast-4", ModelClaudeSonnet55, ModelClaudeSonnet55AU, false},
 		{"explicit AU from Tokyo", "ap-northeast-1", ModelClaudeSonnet55AU, "", true},
 		{"explicit AU from US", "us-east-1", ModelClaudeSonnet55AU, "", true},
-		{"bare from Tokyo routes global", "ap-northeast-1", ModelClaudeSonnet55, ModelClaudeSonnet55Global, false},
+		{"bare from Tokyo routes JP", "ap-northeast-1", ModelClaudeSonnet55, ModelClaudeSonnet55JP, false},
+		{"bare from Osaka routes JP", "ap-northeast-3", ModelClaudeSonnet55, ModelClaudeSonnet55JP, false},
+		{"bare from Seoul routes global", "ap-northeast-2", ModelClaudeSonnet55, ModelClaudeSonnet55Global, false},
 		{"bare from GovCloud", "us-gov-west-1", ModelClaudeSonnet55, "", true},
 		{"bare from unknown region", "unknown", ModelClaudeSonnet55, "", true},
 		{"explicit US from US", "us-east-1", ModelClaudeSonnet55US, ModelClaudeSonnet55US, false},
@@ -690,7 +692,8 @@ func TestNewModel_ClaudeSonnet55Routing(t *testing.T) {
 		{"explicit US from EU", "eu-west-1", ModelClaudeSonnet55US, "", true},
 		{"explicit EU from US", "us-east-1", ModelClaudeSonnet55EU, "", true},
 		{"explicit AU from Sydney", "ap-southeast-2", "au." + ModelClaudeSonnet55, ModelClaudeSonnet55AU, false},
-		{"explicit JP is unpublished", "ap-northeast-1", "jp." + ModelClaudeSonnet55, "", true},
+		{"explicit JP from Tokyo", "ap-northeast-1", "jp." + ModelClaudeSonnet55, ModelClaudeSonnet55JP, false},
+		{"explicit JP from US", "us-east-1", ModelClaudeSonnet55JP, "", true},
 	}
 
 	for _, tt := range tests {

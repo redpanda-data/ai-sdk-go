@@ -158,13 +158,15 @@ var claudeFable52ProfileRegions = map[string]string{
 }
 
 // claudeSonnet55ProfileRegions maps every published source region to its
-// preferred profile. Sonnet 5.5 publishes US, EU, AU, and global profiles: the
-// US geo covers the US and Canada regions, the EU geo the EU regions, and
-// AU covers Sydney/Melbourne. Other published commercial regions use global. GovCloud
-// (us-gov-*) is intentionally omitted, so bare and geo-prefixed calls from
-// it fail fast rather than reaching AWS.
+// preferred profile. Sonnet 5.5 publishes US, EU, AU, JP, and global profiles:
+// the US geo covers the US and Canada regions, the EU geo the EU regions, AU
+// covers Sydney/Melbourne, and JP Tokyo/Osaka. Other published commercial
+// regions use global. The card's CA profile is not an offered region, so
+// Canada stays on US. GovCloud (us-gov-*) is intentionally omitted, so bare
+// and geo-prefixed calls from it fail fast rather than reaching AWS.
 //
 // Source: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5-5.html
+// (JP source regions read 2026-12-21).
 var claudeSonnet55ProfileRegions = map[string]string{
 	"us-east-1":    "us",
 	"us-east-2":    "us",
@@ -183,9 +185,9 @@ var claudeSonnet55ProfileRegions = map[string]string{
 	"eu-west-3":    "eu",
 
 	"ap-east-2":      globalProfileRegion,
-	"ap-northeast-1": globalProfileRegion,
+	"ap-northeast-1": "jp",
 	"ap-northeast-2": globalProfileRegion,
-	"ap-northeast-3": globalProfileRegion,
+	"ap-northeast-3": "jp",
 	"ap-south-1":     globalProfileRegion,
 	"ap-south-2":     globalProfileRegion,
 	"ap-southeast-1": globalProfileRegion,
