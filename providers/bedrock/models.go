@@ -35,6 +35,7 @@ const (
 	regionLondon    = "eu-west-2"
 	regionIreland   = "eu-west-1"
 	regionMilan     = "eu-south-1"
+	regionGovWest   = "us-gov-west-1"
 )
 
 // Model ID constants for Claude models on Bedrock.
@@ -83,13 +84,15 @@ const (
 
 	// ModelClaudeSonnet55 is the bare Bedrock ID for Claude Sonnet 5.5
 	// (inference-profile-only — invoke via one of the prefixed variants).
-	// AWS publishes the global, us., eu., and au. profiles:
+	// AWS publishes the global, us., eu., au. and jp. profiles (jp. added to
+	// the card by 2026-12-21; its ca. profile is not an offered region):
 	// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5-5.html
 	ModelClaudeSonnet55       = "anthropic.claude-sonnet-5-5"
 	ModelClaudeSonnet55Global = "global." + ModelClaudeSonnet55
 	ModelClaudeSonnet55US     = "us." + ModelClaudeSonnet55
 	ModelClaudeSonnet55EU     = "eu." + ModelClaudeSonnet55
 	ModelClaudeSonnet55AU     = "au." + ModelClaudeSonnet55
+	ModelClaudeSonnet55JP     = "jp." + ModelClaudeSonnet55
 
 	// ModelClaudeSonnet5 is the bare Bedrock ID for Claude Sonnet 5
 	// (inference-profile-only — invoke via one of the prefixed variants).
@@ -1234,9 +1237,13 @@ var bedrockFamilies = []family{
 	},
 	{
 		// Claude Sonnet 5.5 — inference-profile-only on bedrock-runtime. AWS
-		// publishes global, US, EU, and AU profiles (the geo IDs were added to
-		// the model card after launch):
+		// publishes global, US, EU, AU and JP profiles (the geo IDs were added
+		// to the model card after launch; JP read 2026-12-21, and its CA
+		// profile is not an offered region):
 		// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5-5.html
+		// The JP profile's Tokyo rates equal the other geo profiles' (read
+		// 2026-12-21):
+		// https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrockFoundationModels/current/ap-northeast-1/index.json
 		// Standard cache hits: $0.10 global/$0.11 geo, verified 2026-10-16.
 		// Current rates only; historical usage is not effective-dated. AWS
 		// dates its 50% cache-read reduction to 2026-10-07; that date is not
@@ -1247,7 +1254,7 @@ var bedrockFamilies = []family{
 		TokenCounting:  claudeMantleTokenCounting,
 		Model:          catalog.ModelClaudeSonnet55,
 		DisplayName:    "Claude Sonnet 5.5",
-		Profiles:       []string{"global", "us", "eu", "au"},
+		Profiles:       []string{"global", "us", "eu", "au", "jp"},
 		Capabilities:   claudeStandardCaps,
 		Modalities:     claudeModalities,
 		Constraints:    claudeNoSampling1MConstraints,
@@ -2137,6 +2144,13 @@ var bedrockFamilies = []family{
 			{Match: pricing.Selector{ServiceTier: llm.ServiceTierPriority}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.245, 0.70, 0)}},
 			{Match: pricing.Selector{Region: regionFrankfurt, ServiceTier: llm.ServiceTierFlex}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.084, 0.24, 0)}},
 			{Match: pricing.Selector{Region: regionFrankfurt, ServiceTier: llm.ServiceTierPriority}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.294, 0.84, 0)}},
+			// GovCloud West, which the card now lists, from the us-gov-west-1
+			// price list file
+			// (https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrock/current/us-gov-west-1/index.json,
+			// read 2026-12-21).
+			{Match: pricing.Selector{Region: regionGovWest}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.168, 0.48, 0)}},
+			{Match: pricing.Selector{Region: regionGovWest, ServiceTier: llm.ServiceTierFlex}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.084, 0.24, 0)}},
+			{Match: pricing.Selector{Region: regionGovWest, ServiceTier: llm.ServiceTierPriority}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.294, 0.84, 0)}},
 		},
 	},
 	{
@@ -2162,6 +2176,11 @@ var bedrockFamilies = []family{
 			{Match: pricing.Selector{ServiceTier: llm.ServiceTierPriority}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.2275, 0.70, 0)}},
 			{Match: pricing.Selector{Region: regionFrankfurt, ServiceTier: llm.ServiceTierFlex}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.078, 0.24, 0)}},
 			{Match: pricing.Selector{Region: regionFrankfurt, ServiceTier: llm.ServiceTierPriority}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.273, 0.84, 0)}},
+			// GovCloud West from the us-gov-west-1 price list file, as for
+			// Gemma 4 31B (read 2026-12-21).
+			{Match: pricing.Selector{Region: regionGovWest}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.156, 0.48, 0)}},
+			{Match: pricing.Selector{Region: regionGovWest, ServiceTier: llm.ServiceTierFlex}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.078, 0.24, 0)}},
+			{Match: pricing.Selector{Region: regionGovWest, ServiceTier: llm.ServiceTierPriority}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.273, 0.84, 0)}},
 		},
 	},
 	{
@@ -2187,6 +2206,11 @@ var bedrockFamilies = []family{
 			{Match: pricing.Selector{ServiceTier: llm.ServiceTierPriority}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.07, 0.14, 0)}},
 			{Match: pricing.Selector{Region: regionFrankfurt, ServiceTier: llm.ServiceTierFlex}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.024, 0.048, 0)}},
 			{Match: pricing.Selector{Region: regionFrankfurt, ServiceTier: llm.ServiceTierPriority}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.084, 0.168, 0)}},
+			// GovCloud West from the us-gov-west-1 price list file, as for
+			// Gemma 4 31B (read 2026-12-21).
+			{Match: pricing.Selector{Region: regionGovWest}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.048, 0.096, 0)}},
+			{Match: pricing.Selector{Region: regionGovWest, ServiceTier: llm.ServiceTierFlex}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.024, 0.048, 0)}},
+			{Match: pricing.Selector{Region: regionGovWest, ServiceTier: llm.ServiceTierPriority}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.084, 0.168, 0)}},
 		},
 	},
 }

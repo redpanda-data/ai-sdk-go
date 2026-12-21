@@ -162,6 +162,14 @@
       "released": "2026-10-17",
       "open_weights": true
     },
+    "deepseek/deepseek-v4.1-flash-1214": {
+      "display_name": "DeepSeek V4.1 Flash 1214",
+      "publisher": "deepseek",
+      "description": "DeepSeek's December 14 update to V4.1 Flash, with stronger agent capabilities for long-horizon tasks.",
+      "series": "deepseek-flash",
+      "released": "2026-12-14",
+      "open_weights": true
+    },
     "google/gemini-2.5-flash": {
       "display_name": "Gemini 2.5 Flash",
       "publisher": "google",
@@ -288,6 +296,13 @@
       "series": "gemini-neon",
       "released": "2026-11-18",
       "knowledge": "2026-03-31"
+    },
+    "google/gemini-helium": {
+      "display_name": "Gemini Helium",
+      "publisher": "google",
+      "description": "Gemini Helium delivers best-in-class intelligence with speed and efficiency for high-volume workloads, parallel subagents, and complex everyday tasks, featuring a unified 1M-token context window, five configurable thinking levels, and automatic video processing by default.",
+      "series": "gemini-flash",
+      "released": "2026-12-18"
     },
     "google/gemma-4-26b-a4b": {
       "display_name": "Gemma 4 26B A4B",
@@ -6983,6 +6998,35 @@
                     "output_microcents_per_million": 84000000
                   }
                 }
+              },
+              {
+                "region": "us-gov-west-1",
+                "rate_card": {
+                  "base": {
+                    "input_microcents_per_million": 15600000,
+                    "output_microcents_per_million": 48000000
+                  }
+                }
+              },
+              {
+                "service_tier": "flex",
+                "region": "us-gov-west-1",
+                "rate_card": {
+                  "base": {
+                    "input_microcents_per_million": 7800000,
+                    "output_microcents_per_million": 24000000
+                  }
+                }
+              },
+              {
+                "service_tier": "priority",
+                "region": "us-gov-west-1",
+                "rate_card": {
+                  "base": {
+                    "input_microcents_per_million": 27300000,
+                    "output_microcents_per_million": 84000000
+                  }
+                }
               }
             ]
           },
@@ -7091,6 +7135,35 @@
               {
                 "service_tier": "priority",
                 "region": "eu-central-1",
+                "rate_card": {
+                  "base": {
+                    "input_microcents_per_million": 29400000,
+                    "output_microcents_per_million": 84000000
+                  }
+                }
+              },
+              {
+                "region": "us-gov-west-1",
+                "rate_card": {
+                  "base": {
+                    "input_microcents_per_million": 16800000,
+                    "output_microcents_per_million": 48000000
+                  }
+                }
+              },
+              {
+                "service_tier": "flex",
+                "region": "us-gov-west-1",
+                "rate_card": {
+                  "base": {
+                    "input_microcents_per_million": 8400000,
+                    "output_microcents_per_million": 24000000
+                  }
+                }
+              },
+              {
+                "service_tier": "priority",
+                "region": "us-gov-west-1",
                 "rate_card": {
                   "base": {
                     "input_microcents_per_million": 29400000,
@@ -7206,6 +7279,35 @@
               {
                 "service_tier": "priority",
                 "region": "eu-central-1",
+                "rate_card": {
+                  "base": {
+                    "input_microcents_per_million": 8400000,
+                    "output_microcents_per_million": 16800000
+                  }
+                }
+              },
+              {
+                "region": "us-gov-west-1",
+                "rate_card": {
+                  "base": {
+                    "input_microcents_per_million": 4800000,
+                    "output_microcents_per_million": 9600000
+                  }
+                }
+              },
+              {
+                "service_tier": "flex",
+                "region": "us-gov-west-1",
+                "rate_card": {
+                  "base": {
+                    "input_microcents_per_million": 2400000,
+                    "output_microcents_per_million": 4800000
+                  }
+                }
+              },
+              {
+                "service_tier": "priority",
+                "region": "us-gov-west-1",
                 "rate_card": {
                   "base": {
                     "input_microcents_per_million": 8400000,
@@ -7941,6 +8043,95 @@
           "derived": {
             "price_tier": "medium",
             "replacement": "anthropic/claude-sonnet-5"
+          }
+        },
+        {
+          "id": "jp.anthropic.claude-sonnet-5-5",
+          "model": "anthropic/claude-sonnet-5-5",
+          "display_name": "Claude Sonnet 5.5 (JP)",
+          "wire_apis": [
+            {
+              "protocol": "anthropic_messages",
+              "transport": "bedrock_invoke_model"
+            },
+            {
+              "protocol": "anthropic_messages",
+              "transport": "bedrock_runtime"
+            },
+            {
+              "protocol": "bedrock_converse",
+              "transport": "bedrock_runtime"
+            }
+          ],
+          "token_counting": [
+            {
+              "protocol": "anthropic_messages",
+              "transport": "bedrock_mantle"
+            }
+          ],
+          "capabilities": {
+            "audio": false,
+            "json_mode": false,
+            "multi_turn": true,
+            "reasoning": true,
+            "streaming": true,
+            "structured_output": true,
+            "system_prompts": true,
+            "tool_search": false,
+            "tools": true,
+            "vision": true
+          },
+          "constraints": {
+            "max_input_tokens": 1000000,
+            "max_output_tokens": 128000,
+            "supported_params": [
+              "max_tokens",
+              "stop"
+            ]
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "document"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "reasoning": {
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "adaptive": true,
+            "thinking_prefix_check": true
+          },
+          "pricing": {
+            "default": {
+              "base": {
+                "input_microcents_per_million": 220000000,
+                "output_microcents_per_million": 1100000000,
+                "cached_input_microcents_per_million": 11000000,
+                "cache_creation_5m_microcents_per_million": 275000000,
+                "cache_creation_1h_microcents_per_million": 440000000
+              }
+            }
+          },
+          "lifecycle": {
+            "stage": "ga"
+          },
+          "attributes": [
+            {
+              "key": "inference_geo",
+              "value": "jp"
+            }
+          ],
+          "derived": {
+            "price_tier": "medium"
           }
         },
         {
@@ -11592,6 +11783,181 @@
             }
           ],
           "derived": {
+            "price_tier": "low",
+            "replacement": "deepseek/deepseek-v4.1-flash-1214"
+          }
+        },
+        {
+          "id": "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+          "model": "deepseek/deepseek-v4.1-flash-1214",
+          "display_name": "DeepSeek V4.1 Flash 1214",
+          "resolution_policy": "exact",
+          "wire_apis": [
+            {
+              "protocol": "anthropic_messages",
+              "transport": "direct"
+            },
+            {
+              "protocol": "openai_chat_completions",
+              "transport": "direct"
+            },
+            {
+              "protocol": "openai_responses",
+              "transport": "direct"
+            }
+          ],
+          "wire_api_support": [
+            {
+              "protocol": "anthropic_messages",
+              "transport": "direct",
+              "capabilities": {
+                "audio": false,
+                "json_mode": false,
+                "multi_turn": true,
+                "reasoning": true,
+                "streaming": true,
+                "structured_output": true,
+                "system_prompts": true,
+                "tool_search": false,
+                "tools": true,
+                "vision": true
+              },
+              "reasoning": {
+                "efforts": [
+                  "none",
+                  "low",
+                  "high",
+                  "max"
+                ]
+              }
+            },
+            {
+              "protocol": "openai_chat_completions",
+              "transport": "direct",
+              "capabilities": {
+                "audio": false,
+                "json_mode": true,
+                "multi_turn": true,
+                "reasoning": true,
+                "streaming": true,
+                "structured_output": true,
+                "system_prompts": true,
+                "tool_search": false,
+                "tools": true,
+                "vision": true
+              },
+              "reasoning": {
+                "efforts": [
+                  "none",
+                  "low",
+                  "high",
+                  "max"
+                ]
+              }
+            },
+            {
+              "protocol": "openai_responses",
+              "transport": "direct",
+              "capabilities": {
+                "audio": false,
+                "json_mode": true,
+                "multi_turn": true,
+                "reasoning": true,
+                "streaming": true,
+                "structured_output": true,
+                "system_prompts": true,
+                "tool_search": false,
+                "tools": true,
+                "vision": true
+              },
+              "reasoning": {
+                "efforts": [
+                  "none",
+                  "low",
+                  "high",
+                  "max"
+                ]
+              }
+            }
+          ],
+          "capabilities": {
+            "audio": false,
+            "json_mode": true,
+            "multi_turn": true,
+            "reasoning": true,
+            "streaming": true,
+            "structured_output": true,
+            "system_prompts": true,
+            "tool_search": false,
+            "tools": true,
+            "vision": true
+          },
+          "constraints": {
+            "max_input_tokens": 1048576,
+            "max_output_tokens": 393216,
+            "temperature_range": [
+              0,
+              2
+            ]
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "reasoning": {
+            "efforts": [
+              "none",
+              "low",
+              "high",
+              "max"
+            ]
+          },
+          "pricing": {
+            "default": {
+              "base": {
+                "input_microcents_per_million": 15000000,
+                "output_microcents_per_million": 60000000,
+                "cached_input_microcents_per_million": 300000,
+                "cache_creation_5m_microcents_per_million": -1,
+                "cache_creation_1h_microcents_per_million": -1,
+                "cache_creation_unknown_ttl_microcents_per_million": -1
+              }
+            },
+            "overrides": [
+              {
+                "service_tier": "priority",
+                "rate_card": {
+                  "base": {
+                    "input_microcents_per_million": 18750000,
+                    "output_microcents_per_million": 75000000,
+                    "cached_input_microcents_per_million": 375000,
+                    "cache_creation_5m_microcents_per_million": -1,
+                    "cache_creation_1h_microcents_per_million": -1,
+                    "cache_creation_unknown_ttl_microcents_per_million": -1
+                  }
+                }
+              }
+            ]
+          },
+          "lifecycle": {
+            "stage": "ga"
+          },
+          "attributes": [
+            {
+              "key": "pricing_checked",
+              "value": "2026-12-21"
+            },
+            {
+              "key": "priority_tier_status",
+              "value": "blocked_missing_effective_tier"
+            }
+          ],
+          "derived": {
             "price_tier": "low"
           }
         },
@@ -13747,7 +14113,8 @@
             "available": "2026-11-12"
           },
           "derived": {
-            "price_tier": "medium"
+            "price_tier": "medium",
+            "replacement": "google/gemini-helium"
           }
         },
         {
@@ -13819,6 +14186,81 @@
           "lifecycle": {
             "stage": "ga",
             "available": "2026-11-18"
+          },
+          "derived": {
+            "price_tier": "medium"
+          }
+        },
+        {
+          "id": "gemini-helium",
+          "model": "google/gemini-helium",
+          "display_name": "Gemini Helium",
+          "wire_apis": [
+            {
+              "protocol": "gemini_generate_content",
+              "transport": "direct"
+            }
+          ],
+          "capabilities": {
+            "audio": true,
+            "json_mode": true,
+            "multi_turn": true,
+            "reasoning": true,
+            "streaming": true,
+            "structured_output": true,
+            "system_prompts": true,
+            "tool_search": false,
+            "tools": true,
+            "vision": true
+          },
+          "constraints": {
+            "max_input_tokens": 1048576,
+            "max_output_tokens": 65536,
+            "supported_params": [
+              "temperature",
+              "top_p",
+              "top_k",
+              "max_tokens",
+              "stop"
+            ],
+            "temperature_range": [
+              0,
+              2
+            ]
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "audio",
+              "video",
+              "document"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "reasoning": {
+            "efforts": [
+              "minimal",
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ]
+          },
+          "pricing": {
+            "default": {
+              "base": {
+                "input_microcents_per_million": 150000000,
+                "output_microcents_per_million": 750000000,
+                "cached_input_microcents_per_million": 7500000
+              }
+            }
+          },
+          "lifecycle": {
+            "stage": "ga",
+            "available": "2026-12-18"
           },
           "derived": {
             "price_tier": "medium"
@@ -17027,9 +17469,9 @@
           "pricing": {
             "default": {
               "base": {
-                "input_microcents_per_million": -1,
-                "output_microcents_per_million": -1,
-                "cached_input_microcents_per_million": -1
+                "input_microcents_per_million": 7000000,
+                "output_microcents_per_million": 35000000,
+                "cached_input_microcents_per_million": 200000
               }
             }
           },
@@ -17038,7 +17480,7 @@
             "available": "2026-12-08"
           },
           "derived": {
-            "price_tier": "free"
+            "price_tier": "low"
           }
         },
         {

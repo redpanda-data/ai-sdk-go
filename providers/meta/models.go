@@ -218,10 +218,9 @@ func entries() []catalog.Entry {
 		// On Model API since 2026-12-08 per https://research.meta.ai/blog/muse-ember-1-1
 		// (read 2026-12-14).
 		Life: catalog.Lifecycle{Available: catalog.MustDate("2026-12-08")},
-		// https://dev.meta.ai/docs/pricing-rate-limits (read 2026-12-14) — Standard
-		// mode; free on Model API from 2026-12-08 until 11:59pm Pacific Time on
-		// 2026-12-15. After that: $0.07 input, $0.35 output, $0.002 cached input
-		// per 1M tokens, the same rate at any context length.
-		Pricing: pricing.FlatInfo(pricing.RateFree, pricing.RateFree, pricing.RateFree),
+		// https://dev.meta.ai/docs/pricing-rate-limits (read 2026-12-21) — Standard
+		// mode, the same rate at any context length. The free launch period
+		// ended at 11:59pm Pacific Time on 2026-12-15.
+		Pricing: pricing.FlatInfo(0.07, 0.35, 0.002),
 	}}
 }

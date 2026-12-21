@@ -31,6 +31,7 @@ const (
 	ModelMiniMaxM3            = "accounts/fireworks/models/minimax-m3"
 	ModelDeepSeekV41Flash     = "accounts/fireworks/models/deepseek-v4p1-flash"
 	ModelDeepSeekV41Flash1017 = "accounts/fireworks/models/deepseek-v4p1-flash-1017"
+	ModelDeepSeekV41Flash1214 = "accounts/fireworks/models/deepseek-v4p1-flash-1214"
 	ModelKimiK3               = "accounts/fireworks/models/kimi-k3"
 	ModelKimiK31Pro           = "accounts/fireworks/models/kimi-k3p1-pro"
 
@@ -93,6 +94,18 @@ func entries() []catalog.Entry {
 	// https://docs.fireworks.ai/updates/changelog (read 2026-11-16; 2026-10-19 "New models on Serverless: DeepSeek V4.1 Flash 1017").
 	deepseek1017.Life.Available = catalog.MustDate("2026-10-19")
 
+	// Rates: https://docs.fireworks.ai/serverless/pricing (read 2026-12-21).
+	// Image input: https://fireworks.ai/models/deepseek-ai/deepseek-v4p1-flash-1214 (read 2026-12-21).
+	// Window and output ceiling for version 1214: https://api-docs.deepseek.com/quick_start/pricing
+	// (read 2026-12-21; 1M context, 384K maximum output) and https://api-docs.deepseek.com/api/list-models
+	// (1048576 / 393216); the Fireworks page shows "1040k" and gives no output cap.
+	// Efforts: https://docs.fireworks.ai/api-reference/post-chatcompletions.md (read 2026-12-21; DeepSeek V4.1 map).
+	deepseek1214 := serverlessEntry(ModelDeepSeekV41Flash1214, catalog.ModelDeepSeekV41Flash1214, 1048576, 393216, true,
+		serverlessPrice(.15, .60, .003, .1875, .75, .00375))
+	deepseek1214.Reasoning.Efforts = []llm.ReasoningEffort{"none", "low", "high", "max"}
+	deepseek1214.WireAPISupport = apiSupport(deepseek1214.Capabilities, deepseek1214.Reasoning)
+	deepseek1214.Attributes["pricing_checked"] = "2026-12-21"
+
 	// Host FAQ explicitly permits output up to the remaining window:
 	// https://fireworks.ai/models/fireworks/kimi-k3 (read 2026-11-04).
 	kimi := serverlessEntry(ModelKimiK3, catalog.ModelKimiK3, 1048576, 1048576, true,
@@ -112,7 +125,7 @@ func entries() []catalog.Entry {
 		serverlessPrice(2, 10, .20, 3, 15, .30))
 	kimi31Pro.Attributes["pricing_checked"] = "2026-11-16"
 
-	return []catalog.Entry{glm, flash, mini, oss, deepseek, deepseek1017, kimi, kimi31Pro}
+	return []catalog.Entry{glm, flash, mini, oss, deepseek, deepseek1017, deepseek1214, kimi, kimi31Pro}
 }
 
 func serverlessPrice(input, output, cached, priorityInput, priorityOutput, priorityCached float64) pricing.Info {

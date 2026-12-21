@@ -82,11 +82,13 @@ const (
 	ModelMiniMaxM3            ModelID = "minimax/minimax-m3"
 	ModelDeepSeekV41Flash     ModelID = "deepseek/deepseek-v4.1-flash"
 	ModelDeepSeekV41Flash1017 ModelID = "deepseek/deepseek-v4.1-flash-1017"
+	ModelDeepSeekV41Flash1214 ModelID = "deepseek/deepseek-v4.1-flash-1214"
 	ModelKimiK3               ModelID = "moonshotai/kimi-k3"
 	ModelKimiK31Pro           ModelID = "moonshotai/kimi-k3.1-pro"
 
 	// Google models.
 
+	ModelGeminiHelium        ModelID = "google/gemini-helium"
 	ModelGemini4Neon         ModelID = "google/gemini-4-neon"
 	ModelGemini4Hydrogen     ModelID = "google/gemini-4-hydrogen"
 	ModelGemini4Carbon       ModelID = "google/gemini-4-carbon"
@@ -175,6 +177,12 @@ var defaultRegistry = Registry{
 		// https://api-docs.deepseek.com/news/news261017 (read 2026-11-04).
 		Released: MustDate("2026-10-17"), OpenWeights: true,
 		Description: "DeepSeek's October 17 update to its open-weight multimodal coding model.",
+	},
+	ModelDeepSeekV41Flash1214: {
+		Publisher: PublisherDeepSeek, DisplayName: "DeepSeek V4.1 Flash 1214", Series: "deepseek-flash",
+		// https://api-docs.deepseek.com/news/news261214 (read 2026-12-21; live across web, app and API).
+		Released: MustDate("2026-12-14"), OpenWeights: true,
+		Description: "DeepSeek's December 14 update to V4.1 Flash, with stronger agent capabilities for long-horizon tasks.",
 	},
 	ModelKimiK3: {
 		Publisher: PublisherMoonshotAI, DisplayName: "Kimi K3", Series: "kimi",
@@ -586,6 +594,19 @@ var defaultRegistry = Registry{
 	},
 
 	// ---- Google ----
+	ModelGeminiHelium: {
+		Publisher:   PublisherGoogle,
+		DisplayName: "Gemini Helium", Series: "gemini-flash",
+		// In the Flash series after Gemini 4 Hydrogen: the changelog calls it
+		// "Succeeding gemini-4-hydrogen". gemini-helium became generally
+		// available on 2026-12-18 per
+		// https://ai.google.dev/gemini-api/docs/changelog (read 2026-12-21),
+		// its first mention. No named page gives a knowledge cutoff
+		// (https://ai.google.dev/gemini-api/docs/models/gemini-helium, read
+		// 2026-12-21; Vertex has no model page for it yet).
+		Released:    MustDate("2026-12-18"),
+		Description: "Gemini Helium delivers best-in-class intelligence with speed and efficiency for high-volume workloads, parallel subagents, and complex everyday tasks, featuring a unified 1M-token context window, five configurable thinking levels, and automatic video processing by default.",
+	},
 	ModelGemini4Neon: {
 		Publisher:   PublisherGoogle,
 		DisplayName: "Gemini 4 Neon", Series: "gemini-neon",
