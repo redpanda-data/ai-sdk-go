@@ -289,6 +289,13 @@
       "released": "2026-11-18",
       "knowledge": "2026-03-31"
     },
+    "google/gemini-helium": {
+      "display_name": "Gemini Helium",
+      "publisher": "google",
+      "description": "Gemini Helium delivers best-in-class intelligence with speed and efficiency for high-volume workloads, parallel subagents, and complex everyday tasks, featuring a unified 1M-token context window, five configurable thinking levels, and automatic video processing by default.",
+      "series": "gemini-flash",
+      "released": "2026-12-18"
+    },
     "google/gemma-4-26b-a4b": {
       "display_name": "Gemma 4 26B A4B",
       "publisher": "google",
@@ -6983,6 +6990,35 @@
                     "output_microcents_per_million": 84000000
                   }
                 }
+              },
+              {
+                "region": "us-gov-west-1",
+                "rate_card": {
+                  "base": {
+                    "input_microcents_per_million": 15600000,
+                    "output_microcents_per_million": 48000000
+                  }
+                }
+              },
+              {
+                "service_tier": "flex",
+                "region": "us-gov-west-1",
+                "rate_card": {
+                  "base": {
+                    "input_microcents_per_million": 7800000,
+                    "output_microcents_per_million": 24000000
+                  }
+                }
+              },
+              {
+                "service_tier": "priority",
+                "region": "us-gov-west-1",
+                "rate_card": {
+                  "base": {
+                    "input_microcents_per_million": 27300000,
+                    "output_microcents_per_million": 84000000
+                  }
+                }
               }
             ]
           },
@@ -7091,6 +7127,35 @@
               {
                 "service_tier": "priority",
                 "region": "eu-central-1",
+                "rate_card": {
+                  "base": {
+                    "input_microcents_per_million": 29400000,
+                    "output_microcents_per_million": 84000000
+                  }
+                }
+              },
+              {
+                "region": "us-gov-west-1",
+                "rate_card": {
+                  "base": {
+                    "input_microcents_per_million": 16800000,
+                    "output_microcents_per_million": 48000000
+                  }
+                }
+              },
+              {
+                "service_tier": "flex",
+                "region": "us-gov-west-1",
+                "rate_card": {
+                  "base": {
+                    "input_microcents_per_million": 8400000,
+                    "output_microcents_per_million": 24000000
+                  }
+                }
+              },
+              {
+                "service_tier": "priority",
+                "region": "us-gov-west-1",
                 "rate_card": {
                   "base": {
                     "input_microcents_per_million": 29400000,
@@ -7206,6 +7271,35 @@
               {
                 "service_tier": "priority",
                 "region": "eu-central-1",
+                "rate_card": {
+                  "base": {
+                    "input_microcents_per_million": 8400000,
+                    "output_microcents_per_million": 16800000
+                  }
+                }
+              },
+              {
+                "region": "us-gov-west-1",
+                "rate_card": {
+                  "base": {
+                    "input_microcents_per_million": 4800000,
+                    "output_microcents_per_million": 9600000
+                  }
+                }
+              },
+              {
+                "service_tier": "flex",
+                "region": "us-gov-west-1",
+                "rate_card": {
+                  "base": {
+                    "input_microcents_per_million": 2400000,
+                    "output_microcents_per_million": 4800000
+                  }
+                }
+              },
+              {
+                "service_tier": "priority",
+                "region": "us-gov-west-1",
                 "rate_card": {
                   "base": {
                     "input_microcents_per_million": 8400000,
@@ -13836,7 +13930,8 @@
             "available": "2026-11-12"
           },
           "derived": {
-            "price_tier": "medium"
+            "price_tier": "medium",
+            "replacement": "google/gemini-helium"
           }
         },
         {
@@ -13908,6 +14003,81 @@
           "lifecycle": {
             "stage": "ga",
             "available": "2026-11-18"
+          },
+          "derived": {
+            "price_tier": "medium"
+          }
+        },
+        {
+          "id": "gemini-helium",
+          "model": "google/gemini-helium",
+          "display_name": "Gemini Helium",
+          "wire_apis": [
+            {
+              "protocol": "gemini_generate_content",
+              "transport": "direct"
+            }
+          ],
+          "capabilities": {
+            "audio": true,
+            "json_mode": true,
+            "multi_turn": true,
+            "reasoning": true,
+            "streaming": true,
+            "structured_output": true,
+            "system_prompts": true,
+            "tool_search": false,
+            "tools": true,
+            "vision": true
+          },
+          "constraints": {
+            "max_input_tokens": 1048576,
+            "max_output_tokens": 65536,
+            "supported_params": [
+              "temperature",
+              "top_p",
+              "top_k",
+              "max_tokens",
+              "stop"
+            ],
+            "temperature_range": [
+              0,
+              2
+            ]
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "audio",
+              "video",
+              "document"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "reasoning": {
+            "efforts": [
+              "minimal",
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ]
+          },
+          "pricing": {
+            "default": {
+              "base": {
+                "input_microcents_per_million": 150000000,
+                "output_microcents_per_million": 750000000,
+                "cached_input_microcents_per_million": 7500000
+              }
+            }
+          },
+          "lifecycle": {
+            "stage": "ga",
+            "available": "2026-12-18"
           },
           "derived": {
             "price_tier": "medium"

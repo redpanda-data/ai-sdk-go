@@ -87,6 +87,7 @@ const (
 
 	// Google models.
 
+	ModelGeminiHelium        ModelID = "google/gemini-helium"
 	ModelGemini4Neon         ModelID = "google/gemini-4-neon"
 	ModelGemini4Hydrogen     ModelID = "google/gemini-4-hydrogen"
 	ModelGemini4Carbon       ModelID = "google/gemini-4-carbon"
@@ -586,6 +587,19 @@ var defaultRegistry = Registry{
 	},
 
 	// ---- Google ----
+	ModelGeminiHelium: {
+		Publisher:   PublisherGoogle,
+		DisplayName: "Gemini Helium", Series: "gemini-flash",
+		// In the Flash series after Gemini 4 Hydrogen: the changelog calls it
+		// "Succeeding gemini-4-hydrogen". gemini-helium became generally
+		// available on 2026-12-18 per
+		// https://ai.google.dev/gemini-api/docs/changelog (read 2026-12-21),
+		// its first mention. No named page gives a knowledge cutoff
+		// (https://ai.google.dev/gemini-api/docs/models/gemini-helium, read
+		// 2026-12-21; Vertex has no model page for it yet).
+		Released:    MustDate("2026-12-18"),
+		Description: "Gemini Helium delivers best-in-class intelligence with speed and efficiency for high-volume workloads, parallel subagents, and complex everyday tasks, featuring a unified 1M-token context window, five configurable thinking levels, and automatic video processing by default.",
+	},
 	ModelGemini4Neon: {
 		Publisher:   PublisherGoogle,
 		DisplayName: "Gemini 4 Neon", Series: "gemini-neon",
