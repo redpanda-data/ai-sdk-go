@@ -17286,9 +17286,9 @@
           "pricing": {
             "default": {
               "base": {
-                "input_microcents_per_million": -1,
-                "output_microcents_per_million": -1,
-                "cached_input_microcents_per_million": -1
+                "input_microcents_per_million": 7000000,
+                "output_microcents_per_million": 35000000,
+                "cached_input_microcents_per_million": 200000
               }
             }
           },
@@ -17297,7 +17297,7 @@
             "available": "2026-12-08"
           },
           "derived": {
-            "price_tier": "free"
+            "price_tier": "low"
           }
         },
         {
