@@ -17,6 +17,7 @@ package mcp
 import (
 	"encoding/base64"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -79,7 +80,6 @@ func TestExtractImagesAllowList(t *testing.T) {
 		{name: "bmp", mimeType: "image/bmp", data: "BM\x00\x00"},
 		{name: "declared png is jpeg", mimeType: "image/png", data: jpegMagic},
 		{name: "declared webp is plain riff", mimeType: "image/webp", data: "RIFF\x24\x00\x00\x00WAVEfmt "},
-		{name: "empty", mimeType: "image/png", data: ""},
 		{name: "malformed type", mimeType: "image/", data: pngMagic},
 	}
 
@@ -106,6 +106,22 @@ func TestExtractImagesAllowList(t *testing.T) {
 			assert.Equal(t, "[image 1 ("+tc.want+") is attached to this tool result]", text)
 		})
 	}
+}
+
+func TestExtractImagesUnsupportedNotes(t *testing.T) {
+	t.Parallel()
+
+	result := &sdkmcp.CallToolResult{Content: []sdkmcp.Content{
+		&sdkmcp.ImageContent{MIMEType: "image/png"},
+		&sdkmcp.ImageContent{MIMEType: "image/x-\x00evil]\n" + strings.Repeat("a", 100), Data: []byte("data")},
+		&sdkmcp.ImageContent{MIMEType: "\x01", Data: []byte("data")},
+	}}
+
+	assert.Empty(t, extractImages(result))
+	assert.Equal(t, "[image 1 was not attached: it is empty]", noteText(t, result.Content[0]))
+	assert.Equal(t, "[image 2 (image/x-evil"+strings.Repeat("a", 64-len("image/x-evil"))+"...) was not attached: unsupported image type]",
+		noteText(t, result.Content[1]))
+	assert.Equal(t, "[image 3 (unknown type) was not attached: unsupported image type]", noteText(t, result.Content[2]))
 }
 
 func TestExtractImagesNumbersEveryImage(t *testing.T) {

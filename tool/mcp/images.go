@@ -16,6 +16,7 @@ package mcp
 
 import (
 	"fmt"
+	"strings"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -60,8 +61,10 @@ func takeImages(result *sdkmcp.CallToolResult, keep bool) []llm.ImageData {
 		var note string
 
 		switch {
+		case len(img.Data) == 0:
+			note = fmt.Sprintf("[image %d was not attached: it is empty]", seen)
 		case !supported:
-			note = fmt.Sprintf("[image %d (%s) was not attached: unsupported image type]", seen, img.MIMEType)
+			note = fmt.Sprintf("[image %d (%s) was not attached: unsupported image type]", seen, noteMIMEType(img.MIMEType))
 		case !keep:
 			note = fmt.Sprintf("[image %d (%s) was not attached to this tool result]", seen, mimeType)
 		default:
@@ -73,4 +76,27 @@ func takeImages(result *sdkmcp.CallToolResult, keep bool) []llm.ImageData {
 	}
 
 	return images
+}
+
+const maxNoteMIMETypeLength = 64
+
+// noteMIMEType makes a server's declared type safe to echo in a note.
+func noteMIMEType(mimeType string) string {
+	clean := strings.Map(func(r rune) rune {
+		if r < ' ' || r > '~' || r == '[' || r == ']' {
+			return -1
+		}
+
+		return r
+	}, mimeType)
+
+	if len(clean) > maxNoteMIMETypeLength {
+		clean = clean[:maxNoteMIMETypeLength] + "..."
+	}
+
+	if clean == "" {
+		return "unknown type"
+	}
+
+	return clean
 }
