@@ -201,8 +201,6 @@ func (s compactionStats) changed() bool {
 // messages from the front using the cut rule. Compaction on a history that
 // already fits is a no-op.
 func compactMessages(msgs []llm.Message, fixedTokens, target, keepRecent, minTail, keepImages int) ([]llm.Message, compactionStats) {
-	// Sizes are measured on the request view, which leaves out images outside
-	// the window; it is kept in step with each prune below.
 	sent := withToolImageWindow(msgs, keepImages)
 
 	stats := compactionStats{
@@ -217,8 +215,9 @@ func compactMessages(msgs []llm.Message, fixedTokens, target, keepRecent, minTai
 	// Copy-on-write: the caller's slice and each message's Content may be
 	// aliased by recorded calls, emitted events and retained requests, so
 	// mutate only clones (Content is cloned per pruned message below).
-	msgs = slices.Clone(msgs)
-	sent = slices.Clone(sent)
+	// Compacting the request view drops images outside the window, so a pruned
+	// result cannot hand its window slot to an older one the model saw withdrawn.
+	msgs = slices.Clone(sent)
 
 	counted := stats.beforeTokens
 	frontier := frontierStart(msgs)
@@ -253,7 +252,7 @@ func compactMessages(msgs []llm.Message, fixedTokens, target, keepRecent, minTai
 			continue
 		}
 
-		size := tokens.Part(sent[ref.msg].Content[ref.part])
+		size := tokens.Part(part)
 		if size <= pruneAboveTokens {
 			continue
 		}
@@ -271,10 +270,6 @@ func compactMessages(msgs []llm.Message, fixedTokens, target, keepRecent, minTai
 		content := slices.Clone(msgs[ref.msg].Content)
 		content[ref.part] = replacement
 		msgs[ref.msg].Content = content
-
-		sentContent := slices.Clone(sent[ref.msg].Content)
-		sentContent[ref.part] = replacement
-		sent[ref.msg].Content = sentContent
 
 		counted -= size - tokens.Part(replacement)
 		stats.prunedResults++
@@ -313,7 +308,7 @@ func compactMessages(msgs []llm.Message, fixedTokens, target, keepRecent, minTai
 		}
 
 		for i := cut; i < next; i++ {
-			droppedTokens += tokens.Message(sent[i])
+			droppedTokens += tokens.Message(msgs[i])
 			droppedMessages++
 		}
 
@@ -339,9 +334,7 @@ func compactMessages(msgs []llm.Message, fixedTokens, target, keepRecent, minTai
 		}
 	}
 
-	// A prune can bring an older result's images into the window, so measure
-	// the result rather than trust the running count.
-	stats.afterTokens = fixedTokens + tokens.History(withToolImageWindow(msgs, keepImages))
+	stats.afterTokens = fixedTokens + tokens.History(msgs)
 
 	return msgs, stats
 }

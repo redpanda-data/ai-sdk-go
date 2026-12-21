@@ -252,3 +252,50 @@ func TestCompactionCountsOnlySentImages(t *testing.T) {
 	_, stats := compactMessages(msgs, 0, 1_000_000, 0, 0, 2)
 	assert.Equal(t, sent, stats.beforeTokens)
 }
+
+func TestCompactionNeverResendsWithdrawnImages(t *testing.T) {
+	t.Parallel()
+
+	small := &llm.ToolResponsePart{ID: "a", Name: "page", Result: json.RawMessage(`{}`), Images: []llm.ImageData{testPNG(t, 10, 10)}}
+	msgs := make([]llm.Message, 0, 8)
+	msgs = append(msgs, llm.NewMessage(llm.RoleUser, llm.NewTextPart("go")))
+
+	for _, part := range []*llm.ToolResponsePart{small, bigResult("b", 5_000), bigResult("c", 5_000)} {
+		if part != small {
+			part.Images = []llm.ImageData{testPNG(t, 10, 10)}
+		}
+
+		msgs = append(msgs,
+			llm.NewMessage(llm.RoleAssistant, llm.NewToolRequestPart(part.ID, part.Name, json.RawMessage(`{}`))),
+			llm.NewMessage(llm.RoleUser, part))
+	}
+
+	msgs = append(msgs, llm.NewMessage(llm.RoleAssistant, llm.NewTextPart("read them")))
+
+	imageIDs := func(history []llm.Message) []string {
+		var ids []string
+
+		for _, msg := range withToolImageWindow(history, 2) {
+			for _, resp := range msg.ToolResponses() {
+				if len(resp.Images) > 0 {
+					ids = append(ids, resp.ID)
+				}
+			}
+		}
+
+		return ids
+	}
+
+	require.Equal(t, []string{"b", "c"}, imageIDs(msgs))
+
+	compacted, stats := compactMessages(msgs, 0, 500, 0, 0, 2)
+	require.Equal(t, 2, stats.prunedResults)
+
+	assert.Empty(t, imageIDs(compacted), "a pruned result must not hand its window slot to an older one")
+	assert.Equal(t, tokens.History(withToolImageWindow(compacted, 2)), stats.afterTokens)
+
+	first := compacted[2].ToolResponses()
+	require.Len(t, first, 1)
+	assert.Equal(t, 1, first[0].ImagesOmitted)
+	assert.Len(t, small.Images, 1, "the input history is not modified")
+}
