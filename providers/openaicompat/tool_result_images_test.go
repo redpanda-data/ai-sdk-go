@@ -102,3 +102,39 @@ func TestToolResultImagesWithoutVision(t *testing.T) {
 		assert.Equal(t, name == "text-only", compatModel.requestMapper.noImageInput, name)
 	}
 }
+
+func TestToolResultImagesFollowSplitReplies(t *testing.T) {
+	t.Parallel()
+
+	png := llm.ImageData{MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)}
+	first := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"page":1}`), false)
+	first.Images = []llm.ImageData{png}
+	second := llm.NewToolResponsePart("call_2", "read_page", json.RawMessage(`{"page":2}`), false)
+	second.Images = []llm.ImageData{png}
+
+	messages, err := NewRequestMapper(&Config{}).mapMessages([]llm.Message{
+		{Role: llm.RoleAssistant, Content: []llm.Part{
+			llm.NewToolRequestPart("call_1", "read_page", json.RawMessage(`{}`)),
+			llm.NewToolRequestPart("call_2", "read_page", json.RawMessage(`{}`)),
+		}},
+		{Role: llm.RoleUser, Content: []llm.Part{first}},
+		{Role: llm.RoleUser, Content: []llm.Part{second}},
+		{Role: llm.RoleUser, Content: []llm.Part{llm.NewTextPart("thanks")}},
+	})
+	require.NoError(t, err)
+
+	body, err := json.Marshal(messages[1:])
+	require.NoError(t, err)
+
+	assert.JSONEq(t, `[
+		{"role": "tool", "tool_call_id": "call_1", "content": "{\"page\":1}"},
+		{"role": "tool", "tool_call_id": "call_2", "content": "{\"page\":2}"},
+		{"role": "user", "content": [
+			{"type": "text", "text": "Images from the result of tool call call_1 (read_page):"},
+			{"type": "image_url", "image_url": {"url": "`+toolimage.DataURL(png)+`"}},
+			{"type": "text", "text": "Images from the result of tool call call_2 (read_page):"},
+			{"type": "image_url", "image_url": {"url": "`+toolimage.DataURL(png)+`"}}
+		]},
+		{"role": "user", "content": "thanks"}
+	]`, string(body))
+}

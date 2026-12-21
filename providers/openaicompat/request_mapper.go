@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/openai/openai-go/v3"
@@ -147,7 +148,9 @@ func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]openai.ChatCompl
 		images = toolimage.Select(messages)
 	}
 
-	for _, msg := range messages {
+	var imageSources []*llm.ToolResponsePart
+
+	for i, msg := range messages {
 		// Group parts by type for this message
 		var (
 			textParts     []*llm.TextPart
@@ -196,11 +199,19 @@ func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]openai.ChatCompl
 					apiMessages = append(apiMessages, apiMsg)
 				}
 
-				// Tool messages carry text only, so images follow every tool
-				// message of the turn in one user message.
-				if imageMsg, ok := mapToolImagesMessage(toolResponses, images); ok {
+				// Tool messages carry text only, and a user message between them
+				// would split the turn, so images follow the run's last one.
+				imageSources = append(imageSources, toolResponses...)
+
+				if i+1 < len(messages) && carriesToolResponses(messages[i+1]) {
+					continue
+				}
+
+				if imageMsg, ok := mapToolImagesMessage(imageSources, images); ok {
 					apiMessages = append(apiMessages, imageMsg)
 				}
+
+				imageSources = nil
 			} else if len(textParts) > 0 {
 				apiMsg := rm.mapUserMessage(textParts)
 				apiMessages = append(apiMessages, apiMsg)
@@ -387,6 +398,13 @@ func mapToolMessage(part *llm.ToolResponsePart, images toolimage.Selection) (ope
 			ToolCallID: part.ID,
 		},
 	}, nil
+}
+
+func carriesToolResponses(msg llm.Message) bool {
+	return msg.Role == llm.RoleUser && slices.ContainsFunc(msg.Content, func(part llm.Part) bool {
+		_, ok := part.(*llm.ToolResponsePart)
+		return ok
+	})
 }
 
 // mapToolImagesMessage builds a user message holding the images of parts,
