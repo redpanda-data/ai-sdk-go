@@ -281,13 +281,18 @@ func (r *registry) Execute(ctx context.Context, req *llm.ToolRequestPart) (*llm.
 	}
 
 	var (
-		result json.RawMessage
-		images []llm.ImageData
-		err    error
+		result  json.RawMessage
+		images  []llm.ImageData
+		omitted int
+		err     error
 	)
-	if it, ok := registered.tool.(ImageTool); ok {
+
+	switch it := registered.tool.(type) {
+	case omittedImagesTool:
+		result, images, omitted, err = it.executeImages(executeCtx, req.Arguments)
+	case ImageTool:
 		result, images, err = it.ExecuteWithImages(executeCtx, req.Arguments)
-	} else {
+	default:
 		result, err = registered.tool.Execute(executeCtx, req.Arguments)
 	}
 
@@ -320,10 +325,11 @@ func (r *registry) Execute(ctx context.Context, req *llm.ToolRequestPart) (*llm.
 
 	// Success
 	return &llm.ToolResponsePart{
-		ID:     req.ID,
-		Name:   req.Name,
-		Result: processedResult,
-		Images: images,
+		ID:            req.ID,
+		Name:          req.Name,
+		Result:        processedResult,
+		Images:        images,
+		ImagesOmitted: omitted,
 	}, nil
 }
 

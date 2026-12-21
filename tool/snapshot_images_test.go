@@ -83,3 +83,35 @@ func TestWrappedToolsKeepImages(t *testing.T) {
 		})
 	}
 }
+
+type omittingRegistry struct{ tool.Registry }
+
+func (r *omittingRegistry) Execute(ctx context.Context, req *llm.ToolRequestPart) (*llm.ToolResponsePart, error) {
+	resp, err := r.Registry.Execute(ctx, req)
+	if resp != nil {
+		resp.ImagesOmitted = 2
+	}
+
+	return resp, err
+}
+
+func TestWrappedToolsKeepImagesOmitted(t *testing.T) {
+	t.Parallel()
+
+	source := tool.NewRegistry(tool.RegistryConfig{})
+	require.NoError(t, source.Register(&imageProbe{name: "picture"}))
+
+	live, err := tool.Snapshot(t.Context(), &omittingRegistry{Registry: source})
+	require.NoError(t, err)
+
+	got, err := live.Get(t.Context(), "picture")
+	require.NoError(t, err)
+
+	reregistered := tool.NewRegistry(tool.RegistryConfig{})
+	require.NoError(t, reregistered.Register(got))
+
+	resp, err := reregistered.Execute(t.Context(), &llm.ToolRequestPart{ID: "call", Name: "picture"})
+	require.NoError(t, err)
+	assert.Len(t, resp.Images, 1)
+	assert.Equal(t, 2, resp.ImagesOmitted)
+}

@@ -195,9 +195,17 @@ func (r *registeredTool) toolDefinition() llm.ToolDefinition {
 	return r.tool.Definition()
 }
 
+// omittedImagesTool wraps a source whose responses can carry ImagesOmitted,
+// which ImageTool has no slot for.
+type omittedImagesTool interface {
+	executeImages(ctx context.Context, args json.RawMessage) (json.RawMessage, []llm.ImageData, int, error)
+}
+
 var (
-	_ ImageTool = (*snapshotTool)(nil)
-	_ ImageTool = (*liveTool)(nil)
+	_ ImageTool         = (*snapshotTool)(nil)
+	_ ImageTool         = (*liveTool)(nil)
+	_ omittedImagesTool = (*snapshotTool)(nil)
+	_ omittedImagesTool = (*liveTool)(nil)
 )
 
 type snapshotTool struct {
@@ -211,13 +219,24 @@ func (t *snapshotTool) Definition() llm.ToolDefinition {
 }
 
 func (t *snapshotTool) ExecuteWithImages(ctx context.Context, args json.RawMessage) (json.RawMessage, []llm.ImageData, error) {
-	if inner, ok := t.Tool.(ImageTool); ok {
-		return inner.ExecuteWithImages(ctx, args)
+	result, images, _, err := t.executeImages(ctx, args)
+
+	return result, images, err
+}
+
+func (t *snapshotTool) executeImages(ctx context.Context, args json.RawMessage) (json.RawMessage, []llm.ImageData, int, error) {
+	switch inner := t.Tool.(type) {
+	case omittedImagesTool:
+		return inner.executeImages(ctx, args)
+	case ImageTool:
+		result, images, err := inner.ExecuteWithImages(ctx, args)
+
+		return result, images, 0, err
+	default:
+		result, err := t.Execute(ctx, args)
+
+		return result, nil, 0, err
 	}
-
-	result, err := t.Execute(ctx, args)
-
-	return result, nil, err
 }
 
 // liveTool executes a definition listed by a source without Snapshot through
@@ -238,17 +257,23 @@ func (t *liveTool) Execute(ctx context.Context, args json.RawMessage) (json.RawM
 }
 
 func (t *liveTool) ExecuteWithImages(ctx context.Context, args json.RawMessage) (json.RawMessage, []llm.ImageData, error) {
+	result, images, _, err := t.executeImages(ctx, args)
+
+	return result, images, err
+}
+
+func (t *liveTool) executeImages(ctx context.Context, args json.RawMessage) (json.RawMessage, []llm.ImageData, int, error) {
 	resp, err := t.source.Execute(ctx, &llm.ToolRequestPart{Name: t.definition.Name, Arguments: args})
 
 	switch {
 	case err != nil:
-		return nil, nil, err
+		return nil, nil, 0, err
 	case resp == nil:
-		return nil, nil, nil
+		return nil, nil, 0, nil
 	case resp.IsError:
-		return nil, nil, &ResultError{Result: resp.Result}
+		return nil, nil, 0, &ResultError{Result: resp.Result}
 	default:
-		return resp.Result, resp.Images, nil
+		return resp.Result, resp.Images, resp.ImagesOmitted, nil
 	}
 }
 
