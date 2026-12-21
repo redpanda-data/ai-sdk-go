@@ -80,9 +80,13 @@ type ToolResponsePart struct {
 	// When true, Result typically contains an error payload.
 	IsError bool `json:"is_error,omitempty"`
 
-	// Images are pictures the tool returned beside Result. Providers that
-	// accept images in a tool result send them with it; others drop them.
+	// Images are pictures the tool returned beside Result. A provider that
+	// cannot send them replaces them with a text note in the tool result.
 	Images []ImageData `json:"images,omitempty"`
+
+	// ImagesOmitted counts images this result once carried that are no longer
+	// sent, such as images pruned from history or not kept by a session store.
+	ImagesOmitted int `json:"images_omitted,omitempty"`
 }
 
 // ImageData is one encoded image, such as a PNG or JPEG.
@@ -363,6 +367,7 @@ func ClonePart(p Part) Part {
 
 		out := *v
 		out.Result = cloneRawMessage(v.Result)
+		out.Images = slices.Clone(v.Images)
 
 		return &out
 
