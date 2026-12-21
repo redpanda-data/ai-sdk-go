@@ -195,6 +195,11 @@ func (r *registeredTool) toolDefinition() llm.ToolDefinition {
 	return r.tool.Definition()
 }
 
+var (
+	_ ImageTool = (*snapshotTool)(nil)
+	_ ImageTool = (*liveTool)(nil)
+)
+
 type snapshotTool struct {
 	Tool
 
@@ -203,6 +208,16 @@ type snapshotTool struct {
 
 func (t *snapshotTool) Definition() llm.ToolDefinition {
 	return cloneDefinition(t.definition)
+}
+
+func (t *snapshotTool) ExecuteWithImages(ctx context.Context, args json.RawMessage) (json.RawMessage, []llm.ImageData, error) {
+	if inner, ok := t.Tool.(ImageTool); ok {
+		return inner.ExecuteWithImages(ctx, args)
+	}
+
+	result, err := t.Execute(ctx, args)
+
+	return result, nil, err
 }
 
 // liveTool executes a definition listed by a source without Snapshot through
@@ -217,17 +232,23 @@ func (t *liveTool) Definition() llm.ToolDefinition {
 }
 
 func (t *liveTool) Execute(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+	result, _, err := t.ExecuteWithImages(ctx, args)
+
+	return result, err
+}
+
+func (t *liveTool) ExecuteWithImages(ctx context.Context, args json.RawMessage) (json.RawMessage, []llm.ImageData, error) {
 	resp, err := t.source.Execute(ctx, &llm.ToolRequestPart{Name: t.definition.Name, Arguments: args})
 
 	switch {
 	case err != nil:
-		return nil, err
+		return nil, nil, err
 	case resp == nil:
-		return nil, nil
+		return nil, nil, nil
 	case resp.IsError:
-		return nil, &ResultError{Result: resp.Result}
+		return nil, nil, &ResultError{Result: resp.Result}
 	default:
-		return resp.Result, nil
+		return resp.Result, resp.Images, nil
 	}
 }
 
