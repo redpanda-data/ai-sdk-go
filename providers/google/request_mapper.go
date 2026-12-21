@@ -260,7 +260,9 @@ func (rm *RequestMapper) mapParts(parts []llm.Part, images toolimage.Selection) 
 			sendable := images.Images(p)
 
 			if notes := images.Notes(p); len(notes) > 0 {
-				if response == nil {
+				if _, taken := response[imageNotesKey]; taken {
+					response = map[string]any{"result": response}
+				} else if response == nil {
 					response = map[string]any{}
 				}
 

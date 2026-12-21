@@ -120,3 +120,18 @@ func TestToolResultGIFNotShown(t *testing.T) {
 	assert.Equal(t, []*genai.FunctionResponsePart{{InlineData: &genai.FunctionResponseBlob{MIMEType: "image/webp", Data: testWebP}}},
 		parts[0].FunctionResponse.Parts)
 }
+
+func TestToolResultImageNotesKeepToolField(t *testing.T) {
+	t.Parallel()
+
+	resp := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"image_notes":"the tool's own","page":1}`), false)
+	resp.ImagesOmitted = 1
+
+	parts := toolTurnParts(t, newGeminiMapper(t, ModelGemini3FlashPreview), resp)
+
+	require.Len(t, parts, 1)
+	assert.Equal(t, map[string]any{
+		"result":      map[string]any{"image_notes": "the tool's own", "page": float64(1)},
+		"image_notes": []string{"[1 image(s) this tool result says are attached are no longer available]"},
+	}, parts[0].FunctionResponse.Response)
+}
