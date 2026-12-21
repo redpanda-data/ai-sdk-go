@@ -80,13 +80,23 @@ type ToolResponsePart struct {
 	// When true, Result typically contains an error payload.
 	IsError bool `json:"is_error,omitempty"`
 
-	// Images are pictures the tool returned beside Result. A provider that
-	// cannot send them replaces them with a text note in the tool result.
-	Images []ImageData `json:"images,omitempty"`
+	// Images are pictures the tool returned beside Result, or a note where a
+	// provider cannot send them. JSON carries only their count, in images_omitted.
+	Images []ImageData `json:"-"`
 
 	// ImagesOmitted counts images this result once carried that are no longer
 	// sent, such as images pruned from history or not kept by a session store.
 	ImagesOmitted int `json:"images_omitted,omitempty"`
+}
+
+// MarshalJSON encodes p with its images counted in images_omitted.
+func (p ToolResponsePart) MarshalJSON() ([]byte, error) {
+	type plain ToolResponsePart
+
+	out := plain(p)
+	out.ImagesOmitted += len(p.Images)
+
+	return json.Marshal(out)
 }
 
 // ImageData is one encoded image, such as a PNG or JPEG.
@@ -220,7 +230,6 @@ func MarshalPart(p Part) ([]byte, error) {
 			return []byte("null"), nil
 		}
 
-		// Image bytes are not stored; their count is, so a reloaded message says so.
 		return json.Marshal(struct {
 			Type          string          `json:"type"`
 			ID            string          `json:"id"`
@@ -369,7 +378,7 @@ func ClonePart(p Part) Part {
 
 		out := *v
 		out.Result = cloneRawMessage(v.Result)
-		out.Images = slices.Clone(v.Images)
+		out.Images = cloneImages(v.Images)
 
 		return &out
 
@@ -394,6 +403,19 @@ func ClonePart(p Part) Part {
 		// in practice.
 		return p
 	}
+}
+
+func cloneImages(in []ImageData) []ImageData {
+	if in == nil {
+		return nil
+	}
+
+	out := make([]ImageData, len(in))
+	for i, img := range in {
+		out[i] = ImageData{MIMEType: img.MIMEType, Data: slices.Clone(img.Data)}
+	}
+
+	return out
 }
 
 func cloneRawMessage(in json.RawMessage) json.RawMessage {
