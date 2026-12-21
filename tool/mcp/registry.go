@@ -346,34 +346,35 @@ func (t *registryTool) Definition() llm.ToolDefinition {
 	return def
 }
 
+// Execute replaces the result's image blocks with text notes; use
+// ExecuteWithImages to keep them.
 func (t *registryTool) Execute(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
-	return t.execute(ctx, args, nil)
+	payload, _, err := t.execute(ctx, args, false)
+
+	return payload, err
 }
 
 // ExecuteWithImages returns the result's image blocks as images, leaving a
 // text note in their place in the JSON result.
 func (t *registryTool) ExecuteWithImages(ctx context.Context, args json.RawMessage) (json.RawMessage, []llm.ImageData, error) {
-	var images []llm.ImageData
-	payload, err := t.execute(ctx, args, &images)
-
-	return payload, images, err
+	return t.execute(ctx, args, true)
 }
 
-func (t *registryTool) execute(ctx context.Context, args json.RawMessage, images *[]llm.ImageData) (json.RawMessage, error) {
+func (t *registryTool) execute(ctx context.Context, args json.RawMessage, keepImages bool) (json.RawMessage, []llm.ImageData, error) {
 	ctx, end, err := t.registry.begin(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer end()
 
 	if _, err := t.registry.credentials(ctx, t.partition); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	var arguments map[string]any
 	if len(args) != 0 {
 		if err := json.Unmarshal(args, &arguments); err != nil {
-			return nil, fmt.Errorf("mcp: tool arguments must be a JSON object: %w", err)
+			return nil, nil, fmt.Errorf("mcp: tool arguments must be a JSON object: %w", err)
 		}
 	}
 
@@ -385,7 +386,7 @@ func (t *registryTool) execute(ctx context.Context, args json.RawMessage, images
 
 	entry, release, err := t.registry.acquire(ctx, t.partition)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer release()
 
@@ -395,21 +396,25 @@ func (t *registryTool) execute(ctx context.Context, args json.RawMessage, images
 	if err != nil {
 		t.registry.retireClosed(entry, err)
 
-		return nil, fmt.Errorf("mcp: call tool: %w", err)
+		return nil, nil, fmt.Errorf("mcp: call tool: %w", err)
 	}
 
-	if images != nil {
-		*images = extractImages(result)
+	// An error result reaches the model without images.
+	var images []llm.ImageData
+	if keepImages && !result.IsError {
+		images = extractImages(result)
+	} else {
+		dropImages(result)
 	}
 
 	payload, err := json.Marshal(result)
 	if err != nil {
-		return nil, fmt.Errorf("mcp: encode tool result: %w", err)
+		return nil, nil, fmt.Errorf("mcp: encode tool result: %w", err)
 	}
 
 	if result.IsError {
-		return payload, &tool.ResultError{Result: payload}
+		return payload, nil, &tool.ResultError{Result: payload}
 	}
 
-	return payload, nil
+	return payload, images, nil
 }

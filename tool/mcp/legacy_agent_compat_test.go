@@ -404,14 +404,14 @@ func TestLegacyClientAgentResultsStayContentArrays(t *testing.T) {
 				func(context.Context, *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
 					return &sdkmcp.CallToolResult{
 						Meta:              sdkmcp.Meta{"trace": "t-1"},
-						Content:           []sdkmcp.Content{&sdkmcp.TextContent{Text: "first"}, &sdkmcp.ImageContent{Data: []byte("\x89PNG"), MIMEType: "image/png"}},
+						Content:           []sdkmcp.Content{&sdkmcp.TextContent{Text: "first"}, &sdkmcp.ImageContent{Data: []byte(pngMagic), MIMEType: "image/png"}},
 						StructuredContent: map[string]any{"answer": 42},
 					}, nil
 				})
 			alice.AddTool(&sdkmcp.Tool{Name: "denied", Description: "Tool error.", InputSchema: object},
 				func(context.Context, *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
 					return &sdkmcp.CallToolResult{
-						Content:           []sdkmcp.Content{&sdkmcp.TextContent{Text: "denied: read-only"}},
+						Content:           []sdkmcp.Content{&sdkmcp.TextContent{Text: "denied: read-only"}, &sdkmcp.ImageContent{Data: []byte(pngMagic), MIMEType: "image/png"}},
 						StructuredContent: map[string]any{"code": 403},
 						IsError:           true,
 					}, nil
@@ -471,7 +471,8 @@ func TestLegacyClientAgentResultsStayContentArrays(t *testing.T) {
 			denied := registryAgentResults(state, "old__denied")
 			require.Len(t, denied, 1)
 			assert.True(t, denied[0].IsError, "MCP isError must reach the model as a tool error")
-			assert.JSONEq(t, `[{"type":"text","text":"denied: read-only"}]`, string(denied[0].Result))
+			assert.JSONEq(t, `[{"type":"text","text":"denied: read-only"},{"type":"text","text":"[image 1 (image/png) was not attached to this tool result]"}]`, string(denied[0].Result))
+			assert.Empty(t, denied[0].Images)
 
 			looseResults := registryAgentResults(state, "old__loose")
 			require.Len(t, looseResults, 1)

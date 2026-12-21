@@ -77,19 +77,27 @@ func (c *clientImpl) ListTools(context.Context) ([]llm.ToolDefinition, error) {
 //	tools, _ := client.ListTools(ctx)
 //	result, _ := client.ExecuteTool(ctx, tools[0].Name, argsJSON)
 func (c *clientImpl) ExecuteTool(ctx context.Context, toolName string, args json.RawMessage) (json.RawMessage, error) {
-	return c.executeTool(ctx, toolName, args, nil)
+	payload, _, err := c.executeTool(ctx, toolName, args, false)
+
+	return payload, err
 }
 
-func (c *clientImpl) executeTool(ctx context.Context, toolName string, args json.RawMessage, images *[]llm.ImageData) (json.RawMessage, error) {
+// ExecuteToolWithImages is ExecuteTool, with the result's image blocks
+// returned as images and a text note left in their place.
+func (c *clientImpl) ExecuteToolWithImages(ctx context.Context, toolName string, args json.RawMessage) (json.RawMessage, []llm.ImageData, error) {
+	return c.executeTool(ctx, toolName, args, true)
+}
+
+func (c *clientImpl) executeTool(ctx context.Context, toolName string, args json.RawMessage, keepImages bool) (json.RawMessage, []llm.ImageData, error) {
 	end, err := c.beginOp()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer end()
 
 	session, bgCtx, err := c.waitForSession(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	// Resolve the server-side tool name. Prefer the stored mapping (required
@@ -109,7 +117,7 @@ func (c *clientImpl) executeTool(ctx context.Context, toolName string, args json
 	case c.readOnly:
 		// The fallback below would forward any name to the server, including
 		// the write tools that WithReadOnly dropped at sync.
-		return nil, fmt.Errorf("tool %q is not a synced read-only tool: %w", toolName, tool.ErrToolNotFound)
+		return nil, nil, fmt.Errorf("tool %q is not a synced read-only tool: %w", toolName, tool.ErrToolNotFound)
 	default:
 		// Defensive fallback for callers that hand-construct a namespaced
 		// name instead of taking it from ListTools(). Mangled names cannot
@@ -122,7 +130,7 @@ func (c *clientImpl) executeTool(ctx context.Context, toolName string, args json
 	if len(args) > 0 {
 		err := json.Unmarshal(args, &argsMap)
 		if err != nil {
-			return nil, fmt.Errorf("tool %q arguments must be a JSON object: %w", toolName, err)
+			return nil, nil, fmt.Errorf("tool %q arguments must be a JSON object: %w", toolName, err)
 		}
 	}
 
@@ -146,16 +154,20 @@ func (c *clientImpl) executeTool(ctx context.Context, toolName string, args json
 		Arguments: argsMap,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("tool %q execution failed: %w", toolName, err)
+		return nil, nil, fmt.Errorf("tool %q execution failed: %w", toolName, err)
 	}
 
-	if images != nil {
-		*images = extractImages(result)
+	// An error result reaches the model without images.
+	var images []llm.ImageData
+	if keepImages && !result.IsError {
+		images = extractImages(result)
+	} else {
+		dropImages(result)
 	}
 
 	content, err := json.Marshal(result.Content)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if result.IsError {
@@ -163,10 +175,10 @@ func (c *clientImpl) executeTool(ctx context.Context, toolName string, args json
 			"tool", toolName,
 			"serverID", c.serverID)
 
-		return content, &tool.ResultError{Result: content}
+		return content, nil, &tool.ResultError{Result: content}
 	}
 
-	return content, nil
+	return content, images, nil
 }
 
 // SyncTools fetches tools from the MCP server and reconciles with local state
@@ -525,8 +537,5 @@ func (w *toolWrapper) ExecuteWithImages(ctx context.Context, args json.RawMessag
 	toolName := w.definition.Name
 	w.mu.RUnlock()
 
-	var images []llm.ImageData
-	payload, err := w.client.executeTool(ctx, toolName, args, &images)
-
-	return payload, images, err
+	return w.client.ExecuteToolWithImages(ctx, toolName, args)
 }

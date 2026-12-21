@@ -112,7 +112,14 @@ type Client interface {
 	// If the client has lost its session, ExecuteTool and SyncTools wait up to
 	// the session wait (WithSessionWait, 5 seconds by default) for a reconnect,
 	// then return an error wrapping ErrNoSession.
+	//
+	// Image blocks in the result are replaced by text notes and their bytes
+	// dropped; use ExecuteToolWithImages to keep them.
 	ExecuteTool(ctx context.Context, toolName string, args json.RawMessage) (json.RawMessage, error)
+
+	// ExecuteToolWithImages is ExecuteTool, returning the result's supported
+	// images beside the JSON result, which keeps a text note in each one's place.
+	ExecuteToolWithImages(ctx context.Context, toolName string, args json.RawMessage) (json.RawMessage, []llm.ImageData, error)
 }
 
 // Ensure clientImpl implements Client at compile time.

@@ -16,31 +16,91 @@ package mcp
 
 import (
 	"fmt"
+	"mime"
+	"net/http"
+	"strings"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
+// supportedImageTypes are the image types every provider accepts.
+var supportedImageTypes = map[string]bool{
+	"image/png":  true,
+	"image/jpeg": true,
+	"image/gif":  true,
+	"image/webp": true,
+}
+
 // extractImages moves result's image blocks out of its content, leaving a
 // text note in each one's place so the JSON result stays small and the model
-// still knows an image was attached.
+// still knows an image was attached. An image whose type is not supported, or
+// whose bytes are not that type, is replaced by a note and not returned.
 func extractImages(result *sdkmcp.CallToolResult) []llm.ImageData {
+	return takeImages(result, true)
+}
+
+// dropImages replaces result's image blocks with text notes, for callers that
+// cannot carry images beside the JSON result.
+func dropImages(result *sdkmcp.CallToolResult) {
+	takeImages(result, false)
+}
+
+func takeImages(result *sdkmcp.CallToolResult, keep bool) []llm.ImageData {
 	if result == nil {
 		return nil
 	}
 
-	var images []llm.ImageData
+	var (
+		images []llm.ImageData
+		seen   int
+	)
 
-	for i, c := range result.Content {
-		img, ok := c.(*sdkmcp.ImageContent)
+	for i, content := range result.Content {
+		img, ok := content.(*sdkmcp.ImageContent)
 		if !ok {
 			continue
 		}
 
-		images = append(images, llm.ImageData{MIMEType: img.MIMEType, Data: img.Data})
-		result.Content[i] = &sdkmcp.TextContent{Text: fmt.Sprintf("[image %d (%s) is attached to this tool result]", len(images), img.MIMEType)}
+		seen++
+
+		mimeType, supported := supportedImageType(img.MIMEType, img.Data)
+
+		var note string
+
+		switch {
+		case !supported:
+			note = fmt.Sprintf("[image %d (%s) was not attached: unsupported image type]", seen, img.MIMEType)
+		case !keep:
+			note = fmt.Sprintf("[image %d (%s) was not attached to this tool result]", seen, mimeType)
+		default:
+			images = append(images, llm.ImageData{MIMEType: mimeType, Data: img.Data})
+			note = fmt.Sprintf("[image %d (%s) is attached to this tool result]", seen, mimeType)
+		}
+
+		result.Content[i] = &sdkmcp.TextContent{Text: note}
 	}
 
 	return images
+}
+
+// supportedImageType returns the normalized declared type when it is
+// supported and the bytes sniff as that type.
+func supportedImageType(declared string, data []byte) (string, bool) {
+	mediaType, _, err := mime.ParseMediaType(declared)
+	if err != nil {
+		return "", false
+	}
+
+	mediaType = strings.ToLower(mediaType)
+	if mediaType == "image/jpg" {
+		mediaType = "image/jpeg"
+	}
+
+	if !supportedImageTypes[mediaType] || http.DetectContentType(data) != mediaType {
+		return "", false
+	}
+
+	return mediaType, true
 }
