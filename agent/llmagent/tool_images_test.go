@@ -299,3 +299,20 @@ func TestCompactionNeverResendsWithdrawnImages(t *testing.T) {
 	assert.Equal(t, 1, first[0].ImagesOmitted)
 	assert.Len(t, small.Images, 1, "the input history is not modified")
 }
+
+func TestCapToolResultShedsManyImages(t *testing.T) {
+	t.Parallel()
+
+	part := &llm.ToolResponsePart{ID: "c1", Name: "page", Result: json.RawMessage(`{}`)}
+	for range 50 {
+		part.Images = append(part.Images, testPNG(t, 1000, 750))
+	}
+
+	capCount := tokens.Text("page") + tokens.Text("{}") + 10*tokens.Image(testPNG(t, 1000, 750))
+	capped := capToolResult(part, capCount)
+
+	assert.Len(t, capped.Images, 10)
+	assert.Equal(t, 40, capped.ImagesOmitted)
+	assert.Equal(t, capCount, tokens.Part(capped))
+	assert.Len(t, part.Images, 50, "the input is not modified")
+}

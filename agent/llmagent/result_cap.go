@@ -60,13 +60,28 @@ func capToolResult(part *llm.ToolResponsePart, capTokens int) *llm.ToolResponseP
 	}
 
 	if len(part.Images) > 0 {
-		shed := *part
-		for len(shed.Images) > 0 && tokens.Part(&shed) > capTokens {
-			shed.Images = shed.Images[:len(shed.Images)-1]
-			shed.ImagesOmitted++
+		textOnly := *part
+		textOnly.Images = nil
+
+		imageTokens := make([]int, len(part.Images))
+		total := tokens.Part(&textOnly)
+
+		for i, img := range part.Images {
+			imageTokens[i] = tokens.Image(img)
+			total += imageTokens[i]
 		}
 
-		if tokens.Part(&shed) <= capTokens {
+		kept := len(part.Images)
+		for kept > 0 && total > capTokens {
+			kept--
+			total -= imageTokens[kept]
+		}
+
+		if total <= capTokens {
+			shed := *part
+			shed.Images = part.Images[:kept:kept]
+			shed.ImagesOmitted += len(part.Images) - kept
+
 			return &shed
 		}
 	}
