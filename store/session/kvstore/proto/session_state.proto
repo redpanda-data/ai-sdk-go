@@ -112,6 +112,9 @@ message ToolResponse {
 
   // Error information if the tool execution failed
   string error = 4;
+
+  // Number of images the result carried that are not stored
+  int32 images_omitted = 5;
 }
 
 // ReasoningTrace represents reasoning thoughts/traces from the model.

@@ -17,6 +17,7 @@ package kvstore
 import (
 	"errors"
 	"fmt"
+	"math"
 
 	"google.golang.org/protobuf/types/known/structpb"
 
@@ -220,6 +221,8 @@ func toProtoPart(p llm.Part) (*llmpb.Part, error) {
 				Name:   v.Name,
 				Result: []byte(v.Result),
 				Error:  errStr,
+				// Image bytes are not stored; the model is told they are gone.
+				ImagesOmitted: int32(min(v.ImagesOmitted+len(v.Images), math.MaxInt32)), //nolint:gosec // clamped to MaxInt32
 			},
 		}
 
@@ -300,9 +303,10 @@ func fromProtoPart(pb *llmpb.Part) (llm.Part, error) {
 		}
 
 		out := &llm.ToolResponsePart{
-			ID:     data.ToolResponse.Id,
-			Name:   data.ToolResponse.Name,
-			Result: data.ToolResponse.Result,
+			ID:            data.ToolResponse.Id,
+			Name:          data.ToolResponse.Name,
+			Result:        data.ToolResponse.Result,
+			ImagesOmitted: int(data.ToolResponse.ImagesOmitted),
 		}
 
 		// Older payloads stored error text in Error and result in Result; rehydrate as IsError.
