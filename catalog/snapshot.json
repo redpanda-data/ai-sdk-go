@@ -162,6 +162,14 @@
       "released": "2026-10-17",
       "open_weights": true
     },
+    "deepseek/deepseek-v4.1-flash-1214": {
+      "display_name": "DeepSeek V4.1 Flash 1214",
+      "publisher": "deepseek",
+      "description": "DeepSeek's December 14 update to V4.1 Flash, with stronger agent capabilities for long-horizon tasks.",
+      "series": "deepseek-flash",
+      "released": "2026-12-14",
+      "open_weights": true
+    },
     "google/gemini-2.5-flash": {
       "display_name": "Gemini 2.5 Flash",
       "publisher": "google",
@@ -11768,6 +11776,181 @@
             {
               "key": "pricing_checked",
               "value": "2026-11-04"
+            },
+            {
+              "key": "priority_tier_status",
+              "value": "blocked_missing_effective_tier"
+            }
+          ],
+          "derived": {
+            "price_tier": "low",
+            "replacement": "deepseek/deepseek-v4.1-flash-1214"
+          }
+        },
+        {
+          "id": "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+          "model": "deepseek/deepseek-v4.1-flash-1214",
+          "display_name": "DeepSeek V4.1 Flash 1214",
+          "resolution_policy": "exact",
+          "wire_apis": [
+            {
+              "protocol": "anthropic_messages",
+              "transport": "direct"
+            },
+            {
+              "protocol": "openai_chat_completions",
+              "transport": "direct"
+            },
+            {
+              "protocol": "openai_responses",
+              "transport": "direct"
+            }
+          ],
+          "wire_api_support": [
+            {
+              "protocol": "anthropic_messages",
+              "transport": "direct",
+              "capabilities": {
+                "audio": false,
+                "json_mode": false,
+                "multi_turn": true,
+                "reasoning": true,
+                "streaming": true,
+                "structured_output": true,
+                "system_prompts": true,
+                "tool_search": false,
+                "tools": true,
+                "vision": true
+              },
+              "reasoning": {
+                "efforts": [
+                  "none",
+                  "low",
+                  "high",
+                  "max"
+                ]
+              }
+            },
+            {
+              "protocol": "openai_chat_completions",
+              "transport": "direct",
+              "capabilities": {
+                "audio": false,
+                "json_mode": true,
+                "multi_turn": true,
+                "reasoning": true,
+                "streaming": true,
+                "structured_output": true,
+                "system_prompts": true,
+                "tool_search": false,
+                "tools": true,
+                "vision": true
+              },
+              "reasoning": {
+                "efforts": [
+                  "none",
+                  "low",
+                  "high",
+                  "max"
+                ]
+              }
+            },
+            {
+              "protocol": "openai_responses",
+              "transport": "direct",
+              "capabilities": {
+                "audio": false,
+                "json_mode": true,
+                "multi_turn": true,
+                "reasoning": true,
+                "streaming": true,
+                "structured_output": true,
+                "system_prompts": true,
+                "tool_search": false,
+                "tools": true,
+                "vision": true
+              },
+              "reasoning": {
+                "efforts": [
+                  "none",
+                  "low",
+                  "high",
+                  "max"
+                ]
+              }
+            }
+          ],
+          "capabilities": {
+            "audio": false,
+            "json_mode": true,
+            "multi_turn": true,
+            "reasoning": true,
+            "streaming": true,
+            "structured_output": true,
+            "system_prompts": true,
+            "tool_search": false,
+            "tools": true,
+            "vision": true
+          },
+          "constraints": {
+            "max_input_tokens": 1048576,
+            "max_output_tokens": 393216,
+            "temperature_range": [
+              0,
+              2
+            ]
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "reasoning": {
+            "efforts": [
+              "none",
+              "low",
+              "high",
+              "max"
+            ]
+          },
+          "pricing": {
+            "default": {
+              "base": {
+                "input_microcents_per_million": 15000000,
+                "output_microcents_per_million": 60000000,
+                "cached_input_microcents_per_million": 300000,
+                "cache_creation_5m_microcents_per_million": -1,
+                "cache_creation_1h_microcents_per_million": -1,
+                "cache_creation_unknown_ttl_microcents_per_million": -1
+              }
+            },
+            "overrides": [
+              {
+                "service_tier": "priority",
+                "rate_card": {
+                  "base": {
+                    "input_microcents_per_million": 18750000,
+                    "output_microcents_per_million": 75000000,
+                    "cached_input_microcents_per_million": 375000,
+                    "cache_creation_5m_microcents_per_million": -1,
+                    "cache_creation_1h_microcents_per_million": -1,
+                    "cache_creation_unknown_ttl_microcents_per_million": -1
+                  }
+                }
+              }
+            ]
+          },
+          "lifecycle": {
+            "stage": "ga"
+          },
+          "attributes": [
+            {
+              "key": "pricing_checked",
+              "value": "2026-12-21"
             },
             {
               "key": "priority_tier_status",

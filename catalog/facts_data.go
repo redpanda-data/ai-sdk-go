@@ -82,6 +82,7 @@ const (
 	ModelMiniMaxM3            ModelID = "minimax/minimax-m3"
 	ModelDeepSeekV41Flash     ModelID = "deepseek/deepseek-v4.1-flash"
 	ModelDeepSeekV41Flash1017 ModelID = "deepseek/deepseek-v4.1-flash-1017"
+	ModelDeepSeekV41Flash1214 ModelID = "deepseek/deepseek-v4.1-flash-1214"
 	ModelKimiK3               ModelID = "moonshotai/kimi-k3"
 	ModelKimiK31Pro           ModelID = "moonshotai/kimi-k3.1-pro"
 
@@ -176,6 +177,12 @@ var defaultRegistry = Registry{
 		// https://api-docs.deepseek.com/news/news261017 (read 2026-11-04).
 		Released: MustDate("2026-10-17"), OpenWeights: true,
 		Description: "DeepSeek's October 17 update to its open-weight multimodal coding model.",
+	},
+	ModelDeepSeekV41Flash1214: {
+		Publisher: PublisherDeepSeek, DisplayName: "DeepSeek V4.1 Flash 1214", Series: "deepseek-flash",
+		// https://api-docs.deepseek.com/news/news261214 (read 2026-12-21; live across web, app and API).
+		Released: MustDate("2026-12-14"), OpenWeights: true,
+		Description: "DeepSeek's December 14 update to V4.1 Flash, with stronger agent capabilities for long-horizon tasks.",
 	},
 	ModelKimiK3: {
 		Publisher: PublisherMoonshotAI, DisplayName: "Kimi K3", Series: "kimi",
