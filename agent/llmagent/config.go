@@ -122,6 +122,7 @@ type config struct {
 	toolConcurrency      int
 	compaction           *CompactionConfig
 	toolResultLimit      int
+	toolImageHistory     int
 	toolLoading          ToolLoadingConfig
 }
 
@@ -244,6 +245,16 @@ func WithCompaction(cfg CompactionConfig) Option {
 func WithToolResultLimit(tokens int) Option {
 	return func(c *config) {
 		c.toolResultLimit = tokens
+	}
+}
+
+// WithToolImageHistory sets how many of the newest image-carrying tool results
+// keep their images in each model request; older results are sent without
+// them and tell the model so. The session history keeps every image. Default
+// 2; a negative value sends every image.
+func WithToolImageHistory(results int) Option {
+	return func(c *config) {
+		c.toolImageHistory = results
 	}
 }
 

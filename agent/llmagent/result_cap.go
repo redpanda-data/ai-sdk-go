@@ -50,18 +50,33 @@ func (a *LLMAgent) effectiveResultCap(countedRequest, numCalls int) int {
 	return max(capTokens, minimumResultCapTokens)
 }
 
-// capToolResult replaces a result over the cap with a truncation marker.
-// The part's identity and error flag survive; zero cap means uncapped.
+// capToolResult brings a result over the cap under it: images are shed from
+// the end first, and a text result still over the cap becomes a truncation
+// marker. The part's identity and error flag survive, and every shed image is
+// counted in ImagesOmitted; zero cap means uncapped.
 func capToolResult(part *llm.ToolResponsePart, capTokens int) *llm.ToolResponsePart {
 	if capTokens <= 0 || tokens.Part(part) <= capTokens {
 		return part
 	}
 
+	if len(part.Images) > 0 {
+		shed := *part
+		for len(shed.Images) > 0 && tokens.Part(&shed) > capTokens {
+			shed.Images = shed.Images[:len(shed.Images)-1]
+			shed.ImagesOmitted++
+		}
+
+		if tokens.Part(&shed) <= capTokens {
+			return &shed
+		}
+	}
+
 	replacement := &llm.ToolResponsePart{
-		ID:      part.ID,
-		Name:    part.Name,
-		Result:  marshalMarker(part, markerTruncated),
-		IsError: part.IsError,
+		ID:            part.ID,
+		Name:          part.Name,
+		Result:        marshalMarker(part, markerTruncated),
+		IsError:       part.IsError,
+		ImagesOmitted: part.ImagesOmitted + len(part.Images),
 	}
 	if tokens.Part(replacement) <= capTokens {
 		return replacement

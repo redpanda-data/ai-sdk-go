@@ -68,11 +68,12 @@ type LLMAgent struct {
 //	}
 func New(name string, systemPrompt string, model llm.Model, opts ...Option) (*LLMAgent, error) {
 	cfg := &config{
-		name:            name,
-		systemPrompt:    systemPrompt,
-		model:           model,
-		maxTurns:        25, // default
-		toolConcurrency: 3,  // default
+		name:             name,
+		systemPrompt:     systemPrompt,
+		model:            model,
+		maxTurns:         25, // default
+		toolConcurrency:  3,  // default
+		toolImageHistory: defaultToolImageHistory,
 	}
 
 	// Apply options
@@ -297,14 +298,14 @@ func (a *LLMAgent) executeSingleTurn(
 
 	if a.config.compaction != nil {
 		started := time.Now()
-		before := measureContext(sysTokens, toolDefTokens, sess.Messages)
+		before := measureContext(sysTokens, toolDefTokens, a.sentHistory(sess.Messages))
 
 		stats, fitErr := a.ensureFits(sess, fixedTokens)
 		if stats.changed() {
 			reqMessages = append([]llm.Message{reqMessages[0]}, sess.Messages...)
 
 			report := compactionReport(started, agent.CompactionPhaseProactive, stats,
-				before, measureContext(sysTokens, toolDefTokens, sess.Messages), a.deriveContextBudget())
+				before, measureContext(sysTokens, toolDefTokens, a.sentHistory(sess.Messages)), a.deriveContextBudget())
 
 			if !yield(agent.CompactionEvent{
 				Envelope: makeEnvelope(),
@@ -325,7 +326,7 @@ func (a *LLMAgent) executeSingleTurn(
 		// nothing was emitted. Force a strictly smaller request - hard
 		// floors, at least 25% below the failed size - and retry once.
 		started := time.Now()
-		before := measureContext(sysTokens, toolDefTokens, sess.Messages)
+		before := measureContext(sysTokens, toolDefTokens, a.sentHistory(sess.Messages))
 
 		stats, reduced := a.reduceAfterOverflow(sess, fixedTokens)
 		if !reduced {
@@ -333,7 +334,7 @@ func (a *LLMAgent) executeSingleTurn(
 		}
 
 		report := compactionReport(started, agent.CompactionPhaseReactive, stats,
-			before, measureContext(sysTokens, toolDefTokens, sess.Messages), a.deriveContextBudget())
+			before, measureContext(sysTokens, toolDefTokens, a.sentHistory(sess.Messages)), a.deriveContextBudget())
 
 		if !yield(agent.CompactionEvent{
 			Envelope: makeEnvelope(),
@@ -471,7 +472,7 @@ func (a *LLMAgent) executeSingleTurn(
 		fixedTokens = sysTokens + tools.loader.Tokens(sentReq.Tools, sess, native)
 	}
 
-	countedRequest := fixedTokens + tokens.History(sess.Messages)
+	countedRequest := fixedTokens + a.historyTokens(sess.Messages)
 	resultCap := a.effectiveResultCap(countedRequest, len(toolReqs))
 
 	toolParts := a.executeTools(ctx, inv, tools, toolReqs, tools.loader.Visible(sentReq.Tools, sess, native), resultCap, a.schemaRoom(fixedTokens), makeEnvelope, yield)
@@ -515,7 +516,7 @@ func (a *LLMAgent) generateAttempt(
 	}
 
 	req := &llm.Request{
-		Messages:   cloneMessages(messages),
+		Messages:   cloneMessages(a.sentHistory(messages)),
 		Tools:      cloneToolDefinitions(toolDefs),
 		ToolSearch: native,
 	}

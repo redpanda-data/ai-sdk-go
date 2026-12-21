@@ -19,7 +19,12 @@
 package tokens
 
 import (
+	"bytes"
 	"encoding/json"
+	"image"
+	_ "image/gif"  // registers GIF for image.DecodeConfig
+	_ "image/jpeg" // registers JPEG for image.DecodeConfig
+	_ "image/png"  // registers PNG for image.DecodeConfig
 
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
@@ -31,6 +36,12 @@ const (
 
 	// PerMessageOverhead covers per-message framing (role, delimiters).
 	PerMessageOverhead = 5
+
+	// UndecodableImage is charged for an image whose dimensions cannot be read.
+	UndecodableImage = 1600
+
+	pixelsPerImageToken = 750
+	maxImageEdge        = 1568
 )
 
 // Text estimates tokens for a string, rounding up.
@@ -90,7 +101,12 @@ func Part(part llm.Part) int {
 			return 0
 		}
 
-		return Text(p.Name) + Text(string(p.Result))
+		total := Text(p.Name) + Text(string(p.Result))
+		for _, img := range p.Images {
+			total += Image(img)
+		}
+
+		return total
 
 	default:
 		raw, err := json.Marshal(part)
@@ -103,6 +119,23 @@ func Part(part llm.Part) int {
 }
 
 // Message estimates tokens for one message including framing overhead.
+// Image estimates an image the way Anthropic bills one: scaled to fit a
+// 1568-pixel long edge, then one token per 750 pixels.
+func Image(img llm.ImageData) int {
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(img.Data))
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+		return UndecodableImage
+	}
+
+	width, height := float64(cfg.Width), float64(cfg.Height)
+	if longEdge := max(width, height); longEdge > maxImageEdge {
+		scale := maxImageEdge / longEdge
+		width, height = width*scale, height*scale
+	}
+
+	return max(1, int(width*height/pixelsPerImageToken))
+}
+
 func Message(msg llm.Message) int {
 	total := PerMessageOverhead
 	for _, part := range msg.Content {
