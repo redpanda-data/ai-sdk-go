@@ -220,13 +220,15 @@ func MarshalPart(p Part) ([]byte, error) {
 			return []byte("null"), nil
 		}
 
+		// Image bytes are not stored; their count is, so a reloaded message says so.
 		return json.Marshal(struct {
-			Type    string          `json:"type"`
-			ID      string          `json:"id"`
-			Name    string          `json:"name"`
-			Result  json.RawMessage `json:"result,omitempty"`
-			IsError bool            `json:"is_error,omitempty"`
-		}{partTypeToolResponse, v.ID, v.Name, v.Result, v.IsError})
+			Type          string          `json:"type"`
+			ID            string          `json:"id"`
+			Name          string          `json:"name"`
+			Result        json.RawMessage `json:"result,omitempty"`
+			IsError       bool            `json:"is_error,omitempty"`
+			ImagesOmitted int             `json:"images_omitted,omitempty"`
+		}{partTypeToolResponse, v.ID, v.Name, v.Result, v.IsError, v.ImagesOmitted + len(v.Images)})
 
 	case *ReasoningPart:
 		if v == nil {
