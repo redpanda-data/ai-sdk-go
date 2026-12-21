@@ -194,12 +194,15 @@ func (p *Provider) NewModel(modelName string, opts ...Option) (llm.Model, error)
 		capabilities.Reasoning = true
 	}
 
+	requestMapper := NewRequestMapper(cfg)
+	requestMapper.noImageInput = !capabilities.Vision
+
 	return &Model{
 		provider:       p,
 		config:         cfg,
 		capabilities:   capabilities,
 		client:         p.client,
-		requestMapper:  NewRequestMapper(cfg),
+		requestMapper:  requestMapper,
 		responseMapper: NewResponseMapper(cfg.Constraints),
 	}, nil
 }

@@ -28,6 +28,7 @@ import (
 	"github.com/openai/openai-go/v3/shared/constant"
 
 	"github.com/redpanda-data/ai-sdk-go/internal/jsonschema"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
@@ -37,6 +38,9 @@ type RequestMapper struct {
 	schemaMapper          *SchemaMapper
 	encryptedReasoning    bool
 	optionalToolArguments bool
+
+	// noImageInput is set for models whose capabilities lack Vision.
+	noImageInput bool
 }
 
 // NewRequestMapper creates a new RequestMapper with the given configuration.
@@ -246,19 +250,41 @@ func (*RequestMapper) mapToolRequestMessage(part *llm.ToolRequestPart) (response
 }
 
 // mapToolResponseMessage converts a tool response part to a function call output input item.
-func (*RequestMapper) mapToolResponseMessage(part *llm.ToolResponsePart) (responses.ResponseInputItemUnionParam, error) {
+func (rm *RequestMapper) mapToolResponseMessage(part *llm.ToolResponsePart) (responses.ResponseInputItemUnionParam, error) {
 	if part == nil {
 		return responses.ResponseInputItemUnionParam{}, errors.New("nil ToolResponsePart")
 	}
 
-	output := string(part.Result)
+	sendImages := !rm.noImageInput && len(part.Images) > 0
+	notes := toolimage.Notes(part, sendImages)
+
+	var output responses.ResponseInputItemFunctionCallOutputOutputUnionParam
+
+	if sendImages {
+		items := responses.ResponseFunctionCallOutputItemListParam{
+			{OfInputText: &responses.ResponseInputTextContentParam{Text: string(part.Result)}},
+		}
+		for _, note := range notes {
+			items = append(items, responses.ResponseFunctionCallOutputItemUnionParam{
+				OfInputText: &responses.ResponseInputTextContentParam{Text: note},
+			})
+		}
+
+		for _, img := range part.Images {
+			items = append(items, responses.ResponseFunctionCallOutputItemUnionParam{
+				OfInputImage: &responses.ResponseInputImageContentParam{ImageURL: param.NewOpt(toolimage.DataURL(img))},
+			})
+		}
+
+		output.OfResponseFunctionCallOutputItemArray = items
+	} else {
+		output.OfString = param.NewOpt(strings.Join(append([]string{string(part.Result)}, notes...), "\n"))
+	}
 
 	functionOutput := &responses.ResponseInputItemFunctionCallOutputParam{
 		CallID: part.ID,
-		Output: responses.ResponseInputItemFunctionCallOutputOutputUnionParam{
-			OfString: param.NewOpt(output),
-		},
-		Type: constant.FunctionCallOutput(""),
+		Output: output,
+		Type:   constant.FunctionCallOutput(""),
 	}
 
 	return responses.ResponseInputItemUnionParam{

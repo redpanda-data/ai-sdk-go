@@ -1,0 +1,115 @@
+// Copyright 2026 Redpanda Data, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package google
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/genai"
+
+	"github.com/redpanda-data/ai-sdk-go/llm"
+)
+
+func newGeminiMapper(t *testing.T, modelName string) *RequestMapper {
+	t.Helper()
+
+	provider, err := NewProvider(t.Context(), "test-key")
+	require.NoError(t, err)
+
+	model, err := provider.NewModel(modelName)
+	require.NoError(t, err)
+
+	geminiModel, ok := model.(*Model)
+	require.True(t, ok)
+
+	return geminiModel.requestMapper
+}
+
+func toolTurnParts(t *testing.T, mapper *RequestMapper, responses ...llm.Part) []*genai.Part {
+	t.Helper()
+
+	contents, _, err := mapper.mapMessages([]llm.Message{{Role: llm.RoleUser, Content: responses}})
+	require.NoError(t, err)
+	require.Len(t, contents, 1)
+
+	return contents[0].Parts
+}
+
+func TestToolResultImagesNative(t *testing.T) {
+	t.Parallel()
+
+	resp := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"page":1}`), false)
+	resp.Images = []llm.ImageData{{MIMEType: "image/png", Data: []byte("png-bytes")}}
+	plain := llm.NewToolResponsePart("call_2", "lookup", json.RawMessage(`{"ok":true}`), false)
+
+	parts := toolTurnParts(t, newGeminiMapper(t, ModelGemini3FlashPreview), resp, plain)
+
+	require.Len(t, parts, 2)
+	require.NotNil(t, parts[0].FunctionResponse)
+	assert.Equal(t, map[string]any{"page": float64(1)}, parts[0].FunctionResponse.Response)
+	assert.Equal(t, []*genai.FunctionResponsePart{{InlineData: &genai.FunctionResponseBlob{MIMEType: "image/png", Data: []byte("png-bytes")}}},
+		parts[0].FunctionResponse.Parts)
+	assert.Empty(t, parts[1].FunctionResponse.Parts)
+}
+
+func TestToolResultImagesInlineForGemini2(t *testing.T) {
+	t.Parallel()
+
+	first := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"page":1}`), false)
+	first.Images = []llm.ImageData{{MIMEType: "image/png", Data: []byte("png-bytes")}}
+	second := llm.NewToolResponsePart("call_2", "read_page", json.RawMessage(`{"page":2}`), false)
+	second.Images = []llm.ImageData{{MIMEType: "image/jpeg", Data: []byte("jpeg-bytes")}}
+
+	parts := toolTurnParts(t, newGeminiMapper(t, ModelGemini25Flash), first, second)
+
+	require.Len(t, parts, 6)
+	assert.Empty(t, parts[0].FunctionResponse.Parts)
+	assert.Empty(t, parts[1].FunctionResponse.Parts)
+	assert.Equal(t, "Images from the result of tool call call_1 (read_page):", parts[2].Text)
+	assert.Equal(t, &genai.Blob{MIMEType: "image/png", Data: []byte("png-bytes")}, parts[3].InlineData)
+	assert.Equal(t, "Images from the result of tool call call_2 (read_page):", parts[4].Text)
+	assert.Equal(t, &genai.Blob{MIMEType: "image/jpeg", Data: []byte("jpeg-bytes")}, parts[5].InlineData)
+}
+
+func TestToolResultImagesOmitted(t *testing.T) {
+	t.Parallel()
+
+	resp := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`null`), false)
+	resp.ImagesOmitted = 2
+
+	parts := toolTurnParts(t, newGeminiMapper(t, ModelGemini3FlashPreview), resp)
+
+	require.Len(t, parts, 1)
+	assert.Equal(t, map[string]any{"image_notes": []string{"[2 image(s) from this tool result are no longer available]"}},
+		parts[0].FunctionResponse.Response)
+}
+
+func TestToolResultGIFNotShown(t *testing.T) {
+	t.Parallel()
+
+	resp := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"page":1}`), false)
+	resp.Images = []llm.ImageData{{MIMEType: "image/gif", Data: []byte("gif")}, {MIMEType: "image/webp", Data: []byte("webp")}}
+
+	parts := toolTurnParts(t, newGeminiMapper(t, ModelGemini3FlashPreview), resp)
+
+	require.Len(t, parts, 1)
+	assert.Equal(t, []string{"[1 image(s) from this tool result could not be shown to this model]"},
+		parts[0].FunctionResponse.Response["image_notes"])
+	assert.Equal(t, []*genai.FunctionResponsePart{{InlineData: &genai.FunctionResponseBlob{MIMEType: "image/webp", Data: []byte("webp")}}},
+		parts[0].FunctionResponse.Parts)
+}

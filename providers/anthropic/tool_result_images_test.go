@@ -42,3 +42,22 @@ func TestToolResultImages(t *testing.T) {
 	assert.Contains(t, string(body), `"media_type":"image/png"`)
 	assert.Contains(t, string(body), `"data":"cG5nLWJ5dGVz"`)
 }
+
+func TestToolResultImagesOmitted(t *testing.T) {
+	t.Parallel()
+
+	resp := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"text":"page"}`), false)
+	resp.ImagesOmitted = 2
+
+	apiReq := mapCachedRequest(t, []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Part{llm.NewTextPart("read it")}},
+		{Role: llm.RoleAssistant, Content: []llm.Part{llm.NewToolRequestPart("call_1", "read_page", json.RawMessage(`{}`))}},
+		{Role: llm.RoleUser, Content: []llm.Part{resp}},
+	})
+
+	result := apiReq.Messages[len(apiReq.Messages)-1].Content[0].OfToolResult
+	require.NotNil(t, result)
+	require.Len(t, result.Content, 2)
+	assert.JSONEq(t, `{"text":"page"}`, result.Content[0].OfText.Text)
+	assert.Equal(t, "[2 image(s) from this tool result are no longer available]", result.Content[1].OfText.Text)
+}

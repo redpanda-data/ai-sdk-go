@@ -247,11 +247,14 @@ func (p *Provider) NewModelFromOffering(modelName string, offering catalog.Offer
 	responseMapper := NewResponseMapper(offering.ID)
 	responseMapper.reportOffering = offering.Provider() != ProviderName
 
+	requestMapper := NewRequestMapper(cfg)
+	requestMapper.inlineToolImages = strings.HasPrefix(offering.ID, "gemini-1") || strings.HasPrefix(offering.ID, "gemini-2")
+
 	return &Model{
 		config:         cfg,
 		offering:       offering,
 		client:         p.client,
-		requestMapper:  NewRequestMapper(cfg),
+		requestMapper:  requestMapper,
 		responseMapper: responseMapper,
 	}, nil
 }

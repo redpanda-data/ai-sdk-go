@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
@@ -27,6 +28,7 @@ import (
 
 	"github.com/redpanda-data/ai-sdk-go/catalog"
 	"github.com/redpanda-data/ai-sdk-go/internal/jsonschema"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
 	"github.com/redpanda-data/ai-sdk-go/internal/toolname"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
@@ -34,6 +36,9 @@ import (
 // RequestMapper handles conversion from llm.Request to Bedrock Converse API format.
 type RequestMapper struct {
 	config *Config
+
+	// noImageInput is set for models that cannot take images in a tool result.
+	noImageInput bool
 }
 
 // NewRequestMapper creates a new RequestMapper with the given configuration.
@@ -479,7 +484,48 @@ func (rm *RequestMapper) mapToolResultBlock(resp *llm.ToolResponsePart) types.To
 		&types.ToolResultContentBlockMemberText{Value: string(resp.Result)},
 	}
 
+	sendImages := !rm.noImageInput
+	for _, note := range toolimage.Notes(resp, sendImages) {
+		block.Content = append(block.Content, &types.ToolResultContentBlockMemberText{Value: note})
+	}
+
+	if !sendImages {
+		return block
+	}
+
+	notShown := 0
+
+	for _, img := range resp.Images {
+		format, ok := bedrockImageFormats[img.MIMEType]
+		if !ok {
+			notShown++
+			continue
+		}
+
+		block.Content = append(block.Content, &types.ToolResultContentBlockMemberImage{Value: types.ImageBlock{
+			Format: format,
+			Source: &types.ImageSourceMemberBytes{Value: img.Data},
+		}})
+	}
+
+	if notShown > 0 {
+		block.Content = append(block.Content, &types.ToolResultContentBlockMemberText{Value: toolimage.NotShownNote(notShown)})
+	}
+
 	return block
+}
+
+// acceptsToolResultImages reports whether Converse takes images in this model's
+// tool results; the SDK documents it for Amazon Nova and Anthropic Claude only.
+func acceptsToolResultImages(apiModelID string) bool {
+	return strings.Contains(apiModelID, "anthropic.claude") || strings.Contains(apiModelID, "amazon.nova")
+}
+
+var bedrockImageFormats = map[string]types.ImageFormat{
+	"image/png":  types.ImageFormatPng,
+	"image/jpeg": types.ImageFormatJpeg,
+	"image/gif":  types.ImageFormatGif,
+	"image/webp": types.ImageFormatWebp,
 }
 
 // mapToolConfig converts tool definitions and choice to Bedrock ToolConfiguration.

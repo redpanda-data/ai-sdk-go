@@ -18,9 +18,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"google.golang.org/genai"
 
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
@@ -33,6 +35,10 @@ const (
 type RequestMapper struct {
 	config       *Config
 	schemaMapper *SchemaMapper
+
+	// inlineToolImages is set for Gemini 1.x and 2.x, which reject images
+	// inside a function response; their images follow it as inline parts.
+	inlineToolImages bool
 }
 
 // NewRequestMapper creates a new RequestMapper with the given configuration.
@@ -215,6 +221,8 @@ func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]*genai.Content, 
 func (rm *RequestMapper) mapParts(parts []llm.Part) ([]*genai.Part, error) {
 	geminiParts := make([]*genai.Part, 0, len(parts))
 
+	var trailing []*genai.Part
+
 	for _, part := range parts {
 		switch p := part.(type) {
 		case *llm.TextPart:
@@ -248,7 +256,45 @@ func (rm *RequestMapper) mapParts(parts []llm.Part) ([]*genai.Part, error) {
 				}
 			}
 
-			geminiParts = append(geminiParts, genai.NewPartFromFunctionResponse(p.ID, response))
+			sendable := slices.DeleteFunc(slices.Clone(p.Images), func(img llm.ImageData) bool {
+				return !geminiImageTypes[img.MIMEType]
+			})
+
+			notes := toolimage.Notes(p, true)
+			if notShown := len(p.Images) - len(sendable); notShown > 0 {
+				notes = append(notes, toolimage.NotShownNote(notShown))
+			}
+
+			if len(notes) > 0 {
+				if response == nil {
+					response = map[string]any{}
+				}
+
+				response[imageNotesKey] = notes
+			}
+
+			if len(sendable) == 0 {
+				geminiParts = append(geminiParts, genai.NewPartFromFunctionResponse(p.ID, response))
+				continue
+			}
+
+			if rm.inlineToolImages {
+				geminiParts = append(geminiParts, genai.NewPartFromFunctionResponse(p.ID, response))
+
+				trailing = append(trailing, genai.NewPartFromText(toolimage.CallLabel(p)))
+				for _, img := range sendable {
+					trailing = append(trailing, genai.NewPartFromBytes(img.Data, img.MIMEType))
+				}
+
+				continue
+			}
+
+			images := make([]*genai.FunctionResponsePart, 0, len(sendable))
+			for _, img := range sendable {
+				images = append(images, genai.NewFunctionResponsePartFromBytes(img.Data, img.MIMEType))
+			}
+
+			geminiParts = append(geminiParts, genai.NewPartFromFunctionResponseWithParts(p.ID, response, images))
 
 		case *llm.ToolSearchPart:
 			continue
@@ -265,7 +311,17 @@ func (rm *RequestMapper) mapParts(parts []llm.Part) ([]*genai.Part, error) {
 		}
 	}
 
-	return geminiParts, nil
+	return append(geminiParts, trailing...), nil
+}
+
+// imageNotesKey holds a function response's image notes beside its result.
+const imageNotesKey = "image_notes"
+
+// geminiImageTypes are the tool image types Gemini accepts; it takes no GIF.
+var geminiImageTypes = map[string]bool{
+	"image/png":  true,
+	"image/jpeg": true,
+	"image/webp": true,
 }
 
 // mapToolDefinitions converts our tool definitions to Gemini format.

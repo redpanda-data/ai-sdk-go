@@ -25,6 +25,7 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/shared/constant"
 
 	"github.com/redpanda-data/ai-sdk-go/internal/jsonschema"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
@@ -492,6 +493,12 @@ func (rm *RequestMapper) mapToolResultBlock(part *llm.ToolResponsePart) (anthrop
 			Type: constant.Text(""),
 			Text: string(part.Result),
 		}},
+	}
+
+	for _, note := range toolimage.Notes(part, true) {
+		content = append(content, anthropic.BetaToolResultBlockParamContentUnion{
+			OfText: &anthropic.BetaTextBlockParam{Type: constant.Text(""), Text: note},
+		})
 	}
 
 	for _, img := range part.Images {

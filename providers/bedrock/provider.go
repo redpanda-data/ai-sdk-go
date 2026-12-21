@@ -299,12 +299,15 @@ func (p *Provider) NewModel(modelName string, opts ...Option) (llm.Model, error)
 
 	responseMapper := NewResponseMapper(modelDef, WithResponseMapperRegion(p.region))
 
+	requestMapper := NewRequestMapper(cfg)
+	requestMapper.noImageInput = !modelDef.Capabilities.Vision || !acceptsToolResultImages(apiModelID)
+
 	return &Model{
 		provider:       p,
 		config:         cfg,
 		definition:     modelDef,
 		client:         p.client,
-		requestMapper:  NewRequestMapper(cfg),
+		requestMapper:  requestMapper,
 		responseMapper: responseMapper,
 	}, nil
 }
