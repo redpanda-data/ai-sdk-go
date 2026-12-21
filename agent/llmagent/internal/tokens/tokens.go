@@ -118,7 +118,6 @@ func Part(part llm.Part) int {
 	}
 }
 
-// Message estimates tokens for one message including framing overhead.
 // Image estimates an image the way Anthropic bills one: scaled to fit a
 // 1568-pixel long edge, then one token per 750 pixels.
 func Image(img llm.ImageData) int {
@@ -136,6 +135,7 @@ func Image(img llm.ImageData) int {
 	return max(1, int(width*height/pixelsPerImageToken))
 }
 
+// Message estimates tokens for one message including framing overhead.
 func Message(msg llm.Message) int {
 	total := PerMessageOverhead
 	for _, part := range msg.Content {

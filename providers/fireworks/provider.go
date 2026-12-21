@@ -148,7 +148,8 @@ func (p *Provider) newModelFromOffering(modelID string, offering catalog.Offerin
 
 	selected := offering
 	selected.Capabilities = support.Capabilities
-	// llm.Part cannot represent images; native catalog support remains intact.
+	// llm.Part carries images only in tool results; with Vision off the OpenAI
+	// wire paths send those as notes. Native catalog support remains intact.
 	selected.Capabilities.Vision = false
 	selected.Reasoning = support.Reasoning
 
