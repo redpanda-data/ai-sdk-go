@@ -124,7 +124,8 @@ func TestSelectKeepsNewestWithinRequestLimits(t *testing.T) {
 	first, second := resultWith("first", big(), big(), big(), big()), resultWith("second", big(), big(), big(), big())
 	sel = Select([]llm.Message{{Role: llm.RoleUser, Content: []llm.Part{first, second}}})
 	kept := len(sel.Images(first)) + len(sel.Images(second))
-	assert.Len(t, sel.Images(second), 4)
+	assert.Len(t, sel.Images(second), 3)
+	assert.Empty(t, sel.Images(first))
 	assert.Equal(t, maxRequestImageBytes/(maxImageBytes/2), kept)
 }
 
@@ -153,8 +154,8 @@ func TestCollect(t *testing.T) {
 		}},
 		"too large to check":           {want: 1, images: []llm.ImageData{{MIMEType: "image/png", Data: toolimagetest.PNG(6000, 5000)}}},
 		"more than a request's images": {want: maxImagesPerRequest, images: repeat(300, pngImage())},
-		"more than a request's bytes":  {want: 3, images: repeat(10, padded)},
-		"bytes left for a small one":   {want: 4, images: append(repeat(10, padded), pngImage())},
+		"more than a request's bytes":  {want: 1, images: repeat(10, padded)},
+		"bytes left for a small one":   {want: 2, images: append(repeat(10, padded), pngImage())},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

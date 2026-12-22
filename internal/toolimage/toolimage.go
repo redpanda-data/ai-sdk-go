@@ -46,8 +46,9 @@ const (
 	maxImagesPerRequest = 20
 	maxImageBytes       = 3_750_000
 	maxImageEdge        = 8000
-	// 12 MB raw is 16 MB of base64, leaving Gemini's 20 MB request room for text.
-	maxRequestImageBytes = 12_000_000
+	// 6 MB raw is 8 MB of base64, leaving room for text behind gateways that
+	// cap a request body at 10 MB. Providers allow more.
+	maxRequestImageBytes = 6_000_000
 
 	// maxDecodePixels and decodeSlots bound the memory Collect decodes into: a
 	// small file can declare a very large image.
