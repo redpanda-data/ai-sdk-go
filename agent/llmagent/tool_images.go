@@ -18,6 +18,7 @@ import (
 	"slices"
 
 	"github.com/redpanda-data/ai-sdk-go/agent/llmagent/internal/tokens"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
@@ -84,14 +85,35 @@ func withoutImages(part *llm.ToolResponsePart) *llm.ToolResponsePart {
 	return &out
 }
 
-// collectImages applies the off switch to a fresh result, before its size is
-// capped: images that are never sent must not cost the text its room.
+// collectImages drops the images of a fresh result that no request will carry:
+// all of them when images are off, else those over a provider limit. It runs
+// before the size cap, so they never cost the text or other images their room.
 func (a *LLMAgent) collectImages(part *llm.ToolResponsePart) *llm.ToolResponsePart {
-	if a.config.toolImageHistory != 0 || len(part.Images) == 0 {
+	if len(part.Images) == 0 {
 		return part
 	}
 
-	return withoutImages(part)
+	if a.config.toolImageHistory == 0 {
+		return withoutImages(part)
+	}
+
+	var kept []llm.ImageData
+
+	for _, img := range part.Images {
+		if toolimage.Sendable(img) {
+			kept = append(kept, img)
+		}
+	}
+
+	if len(kept) == len(part.Images) {
+		return part
+	}
+
+	out := *part
+	out.ImagesOmitted += len(part.Images) - len(kept)
+	out.Images = kept
+
+	return &out
 }
 
 func countToolImages(msgs []llm.Message) int {

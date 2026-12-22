@@ -115,6 +115,13 @@ func Select(msgs []llm.Message, accepted ...string) Selection {
 	return sel
 }
 
+// Sendable reports whether at least one provider can be sent img.
+func Sendable(img llm.ImageData) bool {
+	_, ok := sendable(img, nil)
+
+	return ok
+}
+
 // sendable returns img's normalized type when it is accepted and within the
 // per-image limits.
 func sendable(img llm.ImageData, accepted []string) (string, bool) {
@@ -141,7 +148,7 @@ func (s Selection) Images(part *llm.ToolResponsePart) []llm.ImageData {
 }
 
 // Notes returns the notes for part's images the request does not carry and
-// for those it once carried.
+// for those it no longer carries.
 func (s Selection) Notes(part *llm.ToolResponsePart) []string {
 	var notes []string
 
@@ -162,10 +169,10 @@ func NotShownNote(count int) string {
 	return fmt.Sprintf("[%d image(s) this tool result says are attached could not be shown to this model]", count)
 }
 
-// OmittedNote tells the model a tool result once carried images that are no
-// longer available.
+// OmittedNote tells the model a tool result came with images that were dropped
+// since, or were never kept.
 func OmittedNote(count int) string {
-	return fmt.Sprintf("[%d image(s) this tool result says are attached are no longer available]", count)
+	return fmt.Sprintf("[%d image(s) this tool result says are attached are not available]", count)
 }
 
 // CallLabel introduces images sent apart from the tool output they came from.

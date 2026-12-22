@@ -32,6 +32,7 @@ import (
 
 	"github.com/redpanda-data/ai-sdk-go/agent"
 	"github.com/redpanda-data/ai-sdk-go/agent/llmagent"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage/toolimagetest"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 	"github.com/redpanda-data/ai-sdk-go/llm/fakellm"
 	"github.com/redpanda-data/ai-sdk-go/store/session"
@@ -404,7 +405,7 @@ func TestLegacyClientAgentResultsStayContentArrays(t *testing.T) {
 				func(context.Context, *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
 					return &sdkmcp.CallToolResult{
 						Meta:              sdkmcp.Meta{"trace": "t-1"},
-						Content:           []sdkmcp.Content{&sdkmcp.TextContent{Text: "first"}, &sdkmcp.ImageContent{Data: []byte(pngMagic), MIMEType: "image/png"}},
+						Content:           []sdkmcp.Content{&sdkmcp.TextContent{Text: "first"}, &sdkmcp.ImageContent{Data: toolimagetest.PNG(1, 1), MIMEType: "image/png"}},
 						StructuredContent: map[string]any{"answer": 42},
 					}, nil
 				})

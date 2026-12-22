@@ -90,7 +90,7 @@ func TestToolResultImageNotes(t *testing.T) {
 
 	require.Len(t, content, 4)
 	assert.Equal(t, "[1 image(s) this tool result says are attached could not be shown to this model]", textOf(t, content[1]))
-	assert.Equal(t, "[3 image(s) this tool result says are attached are no longer available]", textOf(t, content[2]))
+	assert.Equal(t, "[3 image(s) this tool result says are attached are not available]", textOf(t, content[2]))
 	assert.IsType(t, &types.ToolResultContentBlockMemberImage{}, content[3])
 
 	textOnly := newMapper(t)
@@ -100,7 +100,7 @@ func TestToolResultImageNotes(t *testing.T) {
 
 	require.Len(t, content, 3)
 	assert.Equal(t, "[2 image(s) this tool result says are attached could not be shown to this model]", textOf(t, content[1]))
-	assert.Equal(t, "[3 image(s) this tool result says are attached are no longer available]", textOf(t, content[2]))
+	assert.Equal(t, "[3 image(s) this tool result says are attached are not available]", textOf(t, content[2]))
 }
 
 func TestToolResultImagesPerRequestLimit(t *testing.T) {

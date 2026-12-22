@@ -68,5 +68,5 @@ func TestToolResultImagesOmitted(t *testing.T) {
 	require.NotNil(t, result)
 	require.Len(t, result.Content, 2)
 	assert.JSONEq(t, `{"text":"page"}`, result.Content[0].OfText.Text)
-	assert.Equal(t, "[2 image(s) this tool result says are attached are no longer available]", result.Content[1].OfText.Text)
+	assert.Equal(t, "[2 image(s) this tool result says are attached are not available]", result.Content[1].OfText.Text)
 }

@@ -102,7 +102,7 @@ func TestToolResultImagesOmitted(t *testing.T) {
 	parts := toolTurnParts(t, newGeminiMapper(t, ModelGemini3FlashPreview), resp)
 
 	require.Len(t, parts, 1)
-	assert.Equal(t, map[string]any{"image_notes": []string{"[2 image(s) this tool result says are attached are no longer available]"}},
+	assert.Equal(t, map[string]any{"image_notes": []string{"[2 image(s) this tool result says are attached are not available]"}},
 		parts[0].FunctionResponse.Response)
 }
 
@@ -132,6 +132,6 @@ func TestToolResultImageNotesKeepToolField(t *testing.T) {
 	require.Len(t, parts, 1)
 	assert.Equal(t, map[string]any{
 		"result":      map[string]any{"image_notes": "the tool's own", "page": float64(1)},
-		"image_notes": []string{"[1 image(s) this tool result says are attached are no longer available]"},
+		"image_notes": []string{"[1 image(s) this tool result says are attached are not available]"},
 	}, parts[0].FunctionResponse.Response)
 }

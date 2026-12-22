@@ -62,7 +62,7 @@ func TestToolResultImages(t *testing.T) {
 	third.Images = []llm.ImageData{jpeg, {MIMEType: "image/jpeg", Data: []byte("not a jpeg")}}
 
 	assert.JSONEq(t, `[
-		{"role": "tool", "tool_call_id": "call_1", "content": "{\"page\":1}\n[1 image(s) this tool result says are attached are no longer available]"},
+		{"role": "tool", "tool_call_id": "call_1", "content": "{\"page\":1}\n[1 image(s) this tool result says are attached are not available]"},
 		{"role": "tool", "tool_call_id": "call_2", "content": "{\"ok\":true}"},
 		{"role": "tool", "tool_call_id": "call_3", "content": "{\"page\":2}\n[1 image(s) this tool result says are attached could not be shown to this model]"},
 		{"role": "user", "content": [

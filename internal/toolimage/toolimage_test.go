@@ -85,7 +85,7 @@ func TestSelectRejectsBadImages(t *testing.T) {
 	assert.Equal(t, "image/jpeg", sel.Images(part)[0].MIMEType)
 	assert.Equal(t, []string{
 		"[5 image(s) this tool result says are attached could not be shown to this model]",
-		"[2 image(s) this tool result says are attached are no longer available]",
+		"[2 image(s) this tool result says are attached are not available]",
 	}, sel.Notes(part))
 }
 

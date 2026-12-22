@@ -25,6 +25,9 @@ import (
 	_ "image/gif"  // registers GIF for image.DecodeConfig
 	_ "image/jpeg" // registers JPEG for image.DecodeConfig
 	_ "image/png"  // registers PNG for image.DecodeConfig
+	"math"
+
+	_ "golang.org/x/image/webp" // registers WebP for image.DecodeConfig
 
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
@@ -40,8 +43,9 @@ const (
 	// UndecodableImage is charged for an image whose dimensions cannot be read.
 	UndecodableImage = 1600
 
-	pixelsPerImageToken = 750
-	maxImageEdge        = 1568
+	imagePatchEdge = 28
+	maxImageEdge   = 2576
+	maxImageTokens = 4784
 )
 
 // Text estimates tokens for a string, rounding up.
@@ -118,21 +122,19 @@ func Part(part llm.Part) int {
 	}
 }
 
-// Image estimates an image the way Anthropic bills one: scaled to fit a
-// 1568-pixel long edge, then one token per 750 pixels.
+// Image estimates an image the way Anthropic bills its high-resolution models
+// (Claude 4.7 and later), the most of any tier: one token per 28-pixel patch,
+// after scaling to a 2576-pixel long edge, and 4784 at most.
 func Image(img llm.ImageData) int {
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(img.Data))
 	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
 		return UndecodableImage
 	}
 
-	width, height := float64(cfg.Width), float64(cfg.Height)
-	if longEdge := max(width, height); longEdge > maxImageEdge {
-		scale := maxImageEdge / longEdge
-		width, height = width*scale, height*scale
-	}
+	scale := min(1, maxImageEdge/float64(max(cfg.Width, cfg.Height)))
+	patches := func(edge int) int { return int(math.Ceil(float64(edge) * scale / imagePatchEdge)) }
 
-	return max(1, int(width*height/pixelsPerImageToken))
+	return min(maxImageTokens, patches(cfg.Width)*patches(cfg.Height))
 }
 
 // Message estimates tokens for one message including framing overhead.

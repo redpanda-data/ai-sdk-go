@@ -57,7 +57,7 @@ func TestToolResultImages(t *testing.T) {
 		"output": [
 			{"type": "input_text", "text": "{\"text\":\"page\"}"},
 			{"type": "input_text", "text": "[1 image(s) this tool result says are attached could not be shown to this model]"},
-			{"type": "input_text", "text": "[1 image(s) this tool result says are attached are no longer available]"},
+			{"type": "input_text", "text": "[1 image(s) this tool result says are attached are not available]"},
 			{"type": "input_image", "image_url": "`+toolimage.DataURL(png)+`"}
 		]
 	}`, functionCallOutputJSON(t, NewRequestMapper(&Config{}), resp))

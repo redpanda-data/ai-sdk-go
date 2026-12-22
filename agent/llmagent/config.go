@@ -252,7 +252,8 @@ func WithToolResultLimit(tokens int) Option {
 // keep their images in each model request; older results are sent without
 // them and tell the model so. Results the model has not read yet always keep
 // theirs. The session in memory keeps every image until compaction, which
-// drops those outside the window; a session store may not save image bytes.
+// drops those outside the window, so without WithCompaction a long session
+// keeps growing. A session store may not save image bytes.
 // Default 2; a negative value sends every image.
 //
 // Zero turns tool images off: they are dropped as each tool returns, and

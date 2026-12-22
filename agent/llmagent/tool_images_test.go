@@ -28,6 +28,7 @@ import (
 
 	"github.com/redpanda-data/ai-sdk-go/agent"
 	"github.com/redpanda-data/ai-sdk-go/agent/llmagent/internal/tokens"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage/toolimagetest"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 	"github.com/redpanda-data/ai-sdk-go/llm/fakellm"
 	"github.com/redpanda-data/ai-sdk-go/store/session"
@@ -100,7 +101,7 @@ func (*pictureTool) Execute(context.Context, json.RawMessage) (json.RawMessage, 
 func (p *pictureTool) ExecuteWithImages(context.Context, json.RawMessage) (json.RawMessage, []llm.ImageData, error) {
 	p.calls++
 
-	return json.RawMessage(`{"page":` + strings.Repeat("1", p.calls) + `}`), []llm.ImageData{{MIMEType: "image/png", Data: []byte("png")}}, nil
+	return json.RawMessage(`{"page":` + strings.Repeat("1", p.calls) + `}`), []llm.ImageData{{MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)}}, nil
 }
 
 func TestWithToolImageWindowKeepsUnreadResults(t *testing.T) {
@@ -174,12 +175,14 @@ func TestToolImageHistoryPrunesRequests(t *testing.T) {
 func TestImageTokens(t *testing.T) {
 	t.Parallel()
 
-	assert.Equal(t, 1000*750/750, tokens.Image(testPNG(t, 1000, 750)))
-	assert.Equal(t, 1568*784/750, tokens.Image(testPNG(t, 2000, 1000)), "scaled to a 1568-pixel long edge")
+	assert.Equal(t, 36*27, tokens.Image(testPNG(t, 1000, 750)))
+	assert.Equal(t, 92*36, tokens.Image(testPNG(t, 5152, 2000)), "scaled to a 2576-pixel long edge")
+	assert.Equal(t, 4784, tokens.Image(testPNG(t, 2576, 2576)), "capped")
+	assert.Equal(t, 1, tokens.Image(llm.ImageData{MIMEType: "image/webp", Data: toolimagetest.WebP()}))
 	assert.Equal(t, tokens.UndecodableImage, tokens.Image(llm.ImageData{MIMEType: "image/webp", Data: []byte("RIFF")}))
 
 	part := &llm.ToolResponsePart{Name: "page", Result: json.RawMessage(`{}`), Images: []llm.ImageData{testPNG(t, 1000, 750), testPNG(t, 1000, 750)}}
-	assert.Equal(t, tokens.Text("page")+tokens.Text("{}")+2000, tokens.Part(part))
+	assert.Equal(t, tokens.Text("page")+tokens.Text("{}")+2*36*27, tokens.Part(part))
 }
 
 func TestCapToolResultShedsImagesFirst(t *testing.T) {
@@ -247,7 +250,7 @@ func TestCompactionCountsOnlySentImages(t *testing.T) {
 
 	all := tokens.History(msgs)
 	sent := tokens.History(withToolImageWindow(msgs, 2))
-	assert.Equal(t, 1000, all-sent, "one image outside the window")
+	assert.Equal(t, tokens.Image(testPNG(t, 1000, 750)), all-sent, "one image outside the window")
 
 	_, stats := compactMessages(msgs, 0, 1_000_000, 0, 0, 2)
 	assert.Equal(t, sent, stats.beforeTokens)
@@ -374,6 +377,23 @@ func TestToolImageHistoryZeroLeavesTheCapToText(t *testing.T) {
 	assert.Equal(t, 1, capped.ImagesOmitted)
 	assert.Len(t, part.Images, 1, "the tool's own part is not modified")
 	assert.Same(t, part, on.collectImages(part))
+}
+
+func TestCollectImagesDropsUnsendableImages(t *testing.T) {
+	t.Parallel()
+
+	good := testPNG(t, 10, 10)
+	part := &llm.ToolResponsePart{ID: "a", Name: "page", ImagesOmitted: 1, Images: []llm.ImageData{
+		testPNG(t, 9000, 1),
+		good,
+		{MIMEType: "image/png", Data: append(testPNG(t, 1, 1).Data, make([]byte, 4_000_000)...)},
+	}}
+
+	got := (&LLMAgent{config: &config{toolImageHistory: 2}}).collectImages(part)
+
+	assert.Equal(t, []llm.ImageData{good}, got.Images)
+	assert.Equal(t, 3, got.ImagesOmitted)
+	assert.Len(t, part.Images, 3, "the tool's own part is not modified")
 }
 
 func TestCompactionReportsDroppedImages(t *testing.T) {
