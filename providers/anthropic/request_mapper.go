@@ -44,6 +44,8 @@ type RequestOptions struct {
 type RequestMapper struct {
 	config       *Config
 	schemaMapper *SchemaMapper
+	// noImageInput is set for models whose capabilities lack Vision.
+	noImageInput bool
 }
 
 // NewRequestMapper creates a new RequestMapper with the given configuration.
@@ -243,7 +245,10 @@ func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]anthropic.BetaMe
 
 	var systemBlocks []anthropic.BetaTextBlockParam
 
-	images := toolimage.Select(messages)
+	var images toolimage.Selection
+	if !rm.noImageInput {
+		images = toolimage.Select(messages)
+	}
 
 	for _, msg := range messages {
 		switch msg.Role {

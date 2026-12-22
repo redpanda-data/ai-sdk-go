@@ -48,7 +48,14 @@ const (
 	maxImageEdge        = 8000
 	// 12 MB raw is 16 MB of base64, leaving Gemini's 20 MB request room for text.
 	maxRequestImageBytes = 12_000_000
+
+	// maxDecodePixels and decodeSlots bound the memory Collect decodes into: a
+	// small file can declare an image of any size.
+	maxDecodePixels = 25_000_000
+	decodeSlots     = 4
 )
+
+var decoding = make(chan struct{}, decodeSlots)
 
 // SupportedTypes are the image types every provider but Gemini accepts.
 var SupportedTypes = []string{"image/png", "image/jpeg", "image/gif", "image/webp"}
@@ -115,11 +122,47 @@ func Select(msgs []llm.Message, accepted ...string) Selection {
 	return sel
 }
 
-// Sendable reports whether at least one provider can be sent img.
-func Sendable(img llm.ImageData) bool {
-	_, ok := sendable(img, nil)
+// Collect returns the images of one fresh result worth keeping: those at least
+// one provider can be sent, up to what one request carries. It decodes each in
+// full, since a provider that rejects a damaged image fails every retry too.
+func Collect(images []llm.ImageData) []llm.ImageData {
+	var kept []llm.ImageData
 
-	return ok
+	total := 0
+
+	for _, img := range images {
+		if len(kept) == maxImagesPerRequest {
+			break
+		}
+
+		if total+len(img.Data) > maxRequestImageBytes {
+			continue
+		}
+
+		if _, ok := sendable(img, nil); !ok || !decodes(img.Data) {
+			continue
+		}
+
+		kept = append(kept, img)
+		total += len(img.Data)
+	}
+
+	return kept
+}
+
+func decodes(data []byte) bool {
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width*cfg.Height > maxDecodePixels {
+		return false
+	}
+
+	decoding <- struct{}{}
+
+	defer func() { <-decoding }()
+
+	_, _, err = image.Decode(bytes.NewReader(data))
+
+	return err == nil
 }
 
 // sendable returns img's normalized type when it is accepted and within the

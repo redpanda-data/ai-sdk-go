@@ -50,8 +50,8 @@ func (*Provider) Catalog() *catalog.Catalog { return Catalog() }
 
 // NewModel creates a registered Meta model. Options reuse the OpenAI Responses
 // transport's temperature, max-token, reasoning-effort, and summary controls.
-// Catalog modalities describe the vendor model; binary input is not yet mapped
-// by the shared transport.
+// Catalog modalities describe the vendor model; the shared transport maps
+// images in tool results and no other binary input.
 func (p *Provider) NewModel(modelName string, opts ...openai.Option) (llm.Model, error) {
 	offering, ok := Catalog().Lookup(modelName)
 	if !ok {

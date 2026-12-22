@@ -24,9 +24,10 @@ import (
 
 // DroppedImagesMetricName counts tool result images removed before the model
 // saw them, or removed from the session by compaction. Its "reason" attribute
-// is "collection" (images turned off, over the result cap, or already omitted
-// by the tool) or "compaction". It does not count images an MCP error result or
-// unsupported type loses, a provider rejects, or a session store does not save.
+// is "collection" (images turned off, damaged, over a provider, request or
+// result limit, or already omitted by the tool) or "compaction". It does not
+// count images an MCP error result or unsupported type loses, a provider
+// rejects, or a session store does not save.
 const DroppedImagesMetricName = "redpanda.tool_images.dropped"
 
 const (

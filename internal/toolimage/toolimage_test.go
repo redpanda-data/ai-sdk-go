@@ -17,6 +17,7 @@ package toolimage
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -125,6 +126,42 @@ func TestSelectKeepsNewestWithinRequestLimits(t *testing.T) {
 	kept := len(sel.Images(first)) + len(sel.Images(second))
 	assert.Len(t, sel.Images(second), 4)
 	assert.Equal(t, maxRequestImageBytes/(maxImageBytes/2), kept)
+}
+
+func TestCollect(t *testing.T) {
+	t.Parallel()
+
+	repeat := func(count int, img llm.ImageData) []llm.ImageData {
+		return slices.Repeat([]llm.ImageData{img}, count)
+	}
+	padded := llm.ImageData{MIMEType: "image/png", Data: append(toolimagetest.PNG(1, 1), make([]byte, 3_000_000)...)}
+	jpeg := toolimagetest.JPEG(64, 64)
+
+	for name, tt := range map[string]struct {
+		images []llm.ImageData
+		want   int
+	}{
+		"every supported type": {want: 4, images: []llm.ImageData{
+			pngImage(),
+			{MIMEType: "image/jpeg", Data: jpeg},
+			{MIMEType: "image/gif", Data: toolimagetest.GIF(1, 1)},
+			{MIMEType: "image/webp", Data: toolimagetest.WebP()},
+		}},
+		"cut off after the header": {images: []llm.ImageData{
+			{MIMEType: "image/png", Data: toolimagetest.PNG(64, 64)[:33]},
+			{MIMEType: "image/jpeg", Data: jpeg[:len(jpeg)-20]},
+		}},
+		"too many pixels to decode":    {images: []llm.ImageData{{MIMEType: "image/png", Data: toolimagetest.PNG(5001, 5000)}}},
+		"more than a request's images": {want: maxImagesPerRequest, images: repeat(300, pngImage())},
+		"more than a request's bytes":  {want: 3, images: repeat(10, padded)},
+		"bytes left for a small one":   {want: 4, images: append(repeat(10, padded), pngImage())},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Len(t, Collect(tt.images), tt.want)
+		})
+	}
 }
 
 func TestZeroSelectionCarriesNothing(t *testing.T) {

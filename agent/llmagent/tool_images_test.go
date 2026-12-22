@@ -387,13 +387,14 @@ func TestCollectImagesDropsUnsendableImages(t *testing.T) {
 		testPNG(t, 9000, 1),
 		good,
 		{MIMEType: "image/png", Data: append(testPNG(t, 1, 1).Data, make([]byte, 4_000_000)...)},
+		{MIMEType: "image/png", Data: testPNG(t, 10, 10).Data[:33]},
 	}}
 
 	got := (&LLMAgent{config: &config{toolImageHistory: 2}}).collectImages(part)
 
 	assert.Equal(t, []llm.ImageData{good}, got.Images)
-	assert.Equal(t, 3, got.ImagesOmitted)
-	assert.Len(t, part.Images, 3, "the tool's own part is not modified")
+	assert.Equal(t, 4, got.ImagesOmitted)
+	assert.Len(t, part.Images, 4, "the tool's own part is not modified")
 }
 
 func TestCompactionReportsDroppedImages(t *testing.T) {
