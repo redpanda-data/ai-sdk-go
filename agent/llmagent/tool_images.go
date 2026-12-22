@@ -28,9 +28,9 @@ const (
 
 // withToolImageWindow returns msgs as they are sent: only the newest keep tool
 // responses that carry images keep them, and older ones count them in
-// ImagesOmitted instead. Unread results (the frontier) always keep theirs. A
-// negative keep keeps every image. msgs is never modified; changed messages
-// and parts are copies.
+// ImagesOmitted instead. Unread results (the frontier) keep theirs unless keep
+// is zero. A negative keep keeps every image. msgs is never modified; changed
+// messages and parts are copies.
 func withToolImageWindow(msgs []llm.Message, keep int) []llm.Message {
 	if keep < 0 {
 		return msgs
@@ -51,7 +51,7 @@ func withToolImageWindow(msgs []llm.Message, keep int) []llm.Message {
 			}
 
 			seen++
-			if seen <= keep || i >= frontier {
+			if seen <= keep || (keep > 0 && i >= frontier) {
 				continue
 			}
 
@@ -82,6 +82,28 @@ func withoutImages(part *llm.ToolResponsePart) *llm.ToolResponsePart {
 	out.Images = nil
 
 	return &out
+}
+
+// collectImages applies the off switch to a fresh result, before its size is
+// capped: images that are never sent must not cost the text its room.
+func (a *LLMAgent) collectImages(part *llm.ToolResponsePart) *llm.ToolResponsePart {
+	if a.config.toolImageHistory != 0 || len(part.Images) == 0 {
+		return part
+	}
+
+	return withoutImages(part)
+}
+
+func countToolImages(msgs []llm.Message) int {
+	count := 0
+
+	for _, msg := range msgs {
+		for _, resp := range msg.ToolResponses() {
+			count += len(resp.Images)
+		}
+	}
+
+	return count
 }
 
 // sentHistory returns msgs as the next model request carries them.

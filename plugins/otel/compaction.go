@@ -49,6 +49,7 @@ func (t *TracingInterceptor) recordCompaction(ctx context.Context, inv *agent.In
 		attribute.String("redpanda.compaction.phase", string(report.Phase)),
 		attribute.Int("redpanda.compaction.pruned_results", report.PrunedResults),
 		attribute.Int("redpanda.compaction.dropped_messages", report.DroppedMessages),
+		attribute.Int("redpanda.compaction.dropped_images", report.DroppedImages),
 	)
 	attrs = append(attrs, contextUsageAttrs("redpanda.compaction.before", report.Before)...)
 	attrs = append(attrs, contextUsageAttrs("redpanda.compaction.after", report.After)...)

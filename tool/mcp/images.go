@@ -38,6 +38,18 @@ func dropImages(result *sdkmcp.CallToolResult) {
 	takeImages(result, false)
 }
 
+func countImages(result *sdkmcp.CallToolResult) int {
+	count := 0
+
+	for _, content := range result.Content {
+		if _, ok := content.(*sdkmcp.ImageContent); ok {
+			count++
+		}
+	}
+
+	return count
+}
+
 func takeImages(result *sdkmcp.CallToolResult, keep bool) []llm.ImageData {
 	if result == nil {
 		return nil

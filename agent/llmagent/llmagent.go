@@ -802,7 +802,8 @@ func (a *LLMAgent) executeTools(
 		case result = <-results:
 		}
 
-		resp := capToolResult(toolResponse(toolReqs[result.idx], result.response, result.err), resultCap)
+		resp := a.collectImages(toolResponse(toolReqs[result.idx], result.response, result.err))
+		resp = capToolResult(resp, resultCap)
 		parts[result.idx] = resp
 
 		tools.loader.Commit(inv.Session(), result.loads)

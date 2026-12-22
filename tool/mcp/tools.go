@@ -159,6 +159,9 @@ func (c *clientImpl) executeTool(ctx context.Context, toolName string, args json
 
 	// An error result reaches the model without images.
 	var images []llm.ImageData
+
+	received := countImages(result)
+
 	if keepImages && !result.IsError {
 		images = extractImages(result)
 	} else {
@@ -173,7 +176,8 @@ func (c *clientImpl) executeTool(ctx context.Context, toolName string, args json
 	if result.IsError {
 		c.logger.Debug("tool execution returned error",
 			"tool", toolName,
-			"serverID", c.serverID)
+			"serverID", c.serverID,
+			"imagesDropped", received)
 
 		return content, nil, &tool.ResultError{Result: content}
 	}

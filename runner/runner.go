@@ -236,6 +236,8 @@ func (r *Runner) Run(
 				continue
 			}
 
+			r.logDroppedImages(ctx, sess.ID, evt)
+
 			// Save session after each assistant message (incremental persistence)
 			// Note: Agent already appended the message to sess.Messages, we just save it
 			if _, ok := evt.(agent.MessageEvent); ok {
@@ -263,6 +265,27 @@ func (r *Runner) Run(
 			if _, ok := evt.(agent.InvocationEndEvent); ok {
 				return
 			}
+		}
+	}
+}
+
+// logDroppedImages logs tool result images the model will not see, or will not
+// see again.
+func (r *Runner) logDroppedImages(ctx context.Context, sessionID string, evt agent.Event) {
+	switch e := evt.(type) {
+	case agent.ToolResponseEvent:
+		if e.Response.ImagesOmitted > 0 {
+			r.config.logger.InfoContext(ctx, "tool result images dropped",
+				"sessionID", sessionID,
+				"tool", e.Response.Name,
+				"toolCallID", e.Response.ID,
+				"images", e.Response.ImagesOmitted)
+		}
+	case agent.CompactionEvent:
+		if e.Report.DroppedImages > 0 {
+			r.config.logger.InfoContext(ctx, "compaction dropped tool result images",
+				"sessionID", sessionID,
+				"images", e.Report.DroppedImages)
 		}
 	}
 }

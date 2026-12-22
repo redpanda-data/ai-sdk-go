@@ -182,6 +182,7 @@ func hasToolResponse(msg llm.Message) bool {
 type compactionStats struct {
 	prunedResults   int
 	droppedMessages int
+	droppedImages   int
 	beforeTokens    int
 	afterTokens     int
 }
@@ -217,6 +218,7 @@ func compactMessages(msgs []llm.Message, fixedTokens, target, keepRecent, minTai
 	// mutate only clones (Content is cloned per pruned message below).
 	// Compacting the request view drops images outside the window, so a pruned
 	// result cannot hand its window slot to an older one the model saw withdrawn.
+	original := msgs
 	msgs = slices.Clone(sent)
 
 	counted := stats.beforeTokens
@@ -334,6 +336,12 @@ func compactMessages(msgs []llm.Message, fixedTokens, target, keepRecent, minTai
 		}
 	}
 
+	// Images leave the history only in a pass that reports itself.
+	if !stats.changed() {
+		return original, stats
+	}
+
+	stats.droppedImages = countToolImages(original) - countToolImages(msgs)
 	stats.afterTokens = fixedTokens + tokens.History(msgs)
 
 	return msgs, stats
@@ -380,6 +388,7 @@ func (a *LLMAgent) ensureFits(sess *session.State, fixedTokens int) (compactionS
 		msgs, hard = compactMessages(msgs, fixedTokens, b.target, 0, 0, keepImages)
 		stats.prunedResults += hard.prunedResults
 		stats.droppedMessages += hard.droppedMessages
+		stats.droppedImages += hard.droppedImages
 		stats.afterTokens = hard.afterTokens
 	}
 
@@ -428,6 +437,7 @@ func compactionReport(started time.Time, phase agent.CompactionPhase, stats comp
 		Phase:           phase,
 		PrunedResults:   stats.prunedResults,
 		DroppedMessages: stats.droppedMessages,
+		DroppedImages:   stats.droppedImages,
 		Before:          before,
 		After:           after,
 	}

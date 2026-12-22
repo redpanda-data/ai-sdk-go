@@ -15,10 +15,13 @@
 package runner_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"iter"
+	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -774,6 +777,35 @@ func TestRun_EmptyAttributesAreIgnored(t *testing.T) {
 
 // collectEvents collects all events from an iterator.
 // Fails immediately on any error - use collectEventsWithErrors for tests that expect errors.
+func TestRun_LogsDroppedImages(t *testing.T) {
+	t.Parallel()
+
+	ag := &mockAgent{
+		name: "test-agent",
+		runFunc: func(context.Context, *agent.InvocationMetadata) iter.Seq2[agent.Event, error] {
+			return func(yield func(agent.Event, error) bool) {
+				_ = yield(agent.ToolResponseEvent{Response: llm.ToolResponsePart{ID: "c1", Name: "page"}}, nil) &&
+					yield(agent.ToolResponseEvent{Response: llm.ToolResponsePart{ID: "c2", Name: "page", ImagesOmitted: 2}}, nil) &&
+					yield(agent.CompactionEvent{Report: agent.CompactionReport{PrunedResults: 1}}, nil) &&
+					yield(agent.CompactionEvent{Report: agent.CompactionReport{DroppedImages: 3}}, nil) &&
+					yield(agent.InvocationEndEvent{FinishReason: agent.FinishReasonStop}, nil)
+			}
+		},
+	}
+
+	var logs bytes.Buffer
+
+	r, err := runner.New(ag, session.NewInMemoryStore(), runner.WithLogger(slog.New(slog.NewTextHandler(&logs, nil))))
+	require.NoError(t, err)
+
+	collectEvents(t, r.Run(t.Context(), "s1", llm.NewMessage(llm.RoleUser, llm.NewTextPart("hi"))))
+
+	lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
+	require.Len(t, lines, 2)
+	assert.Contains(t, lines[0], `msg="tool result images dropped" sessionID=s1 tool=page toolCallID=c2 images=2`)
+	assert.Contains(t, lines[1], `msg="compaction dropped tool result images" sessionID=s1 images=3`)
+}
+
 func collectEvents(t *testing.T, iter func(func(agent.Event, error) bool)) []agent.Event {
 	t.Helper()
 

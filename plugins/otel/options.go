@@ -14,10 +14,14 @@
 
 package otel
 
-import "go.opentelemetry.io/otel/trace"
+import (
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
+)
 
 const (
-	// DefaultTracerName is the default instrumentation name for the tracer.
+	// DefaultTracerName is the default instrumentation name for the tracer
+	// and the name of the meter.
 	DefaultTracerName = "github.com/redpanda-data/ai-sdk-go/plugins/otel"
 )
 
@@ -25,6 +29,7 @@ const (
 type config struct {
 	tracerProvider trace.TracerProvider
 	tracerName     string
+	meterProvider  metric.MeterProvider
 
 	// Content recording options (opt-in due to PII concerns)
 	// When enabled, content is recorded as span attributes (gen_ai.input.messages/output.messages)
@@ -68,6 +73,14 @@ func WithTracerProvider(tp trace.TracerProvider) Option {
 func WithTracerName(name string) Option {
 	return func(c *config) {
 		c.tracerName = name
+	}
+}
+
+// WithMeterProvider sets a custom MeterProvider for [DroppedImagesMetricName].
+// If not set, the global MeterProvider from otel.GetMeterProvider() is used.
+func WithMeterProvider(mp metric.MeterProvider) Option {
+	return func(c *config) {
+		c.meterProvider = mp
 	}
 }
 

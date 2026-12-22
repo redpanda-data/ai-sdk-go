@@ -316,3 +316,96 @@ func TestCapToolResultShedsManyImages(t *testing.T) {
 	assert.Equal(t, capCount, tokens.Part(capped))
 	assert.Len(t, part.Images, 50, "the input is not modified")
 }
+
+func TestToolImageHistoryZeroSendsNoImages(t *testing.T) {
+	t.Parallel()
+
+	registry := tool.NewRegistry(tool.RegistryConfig{})
+	require.NoError(t, registry.Register(&pictureTool{}))
+
+	model := fakellm.NewFakeModel()
+	model.When(fakellm.CallNumber(2)).ThenRespondText("done")
+	model.When(fakellm.Any()).ThenRespondWithToolCall("page", map[string]any{})
+
+	ag, err := New("pictures", "Read pages.", model, WithTools(registry), WithToolImageHistory(0))
+	require.NoError(t, err)
+
+	stored := imageResult("old", 1)
+	sess := &session.State{ID: "pictures", Messages: []llm.Message{
+		llm.NewMessage(llm.RoleUser, llm.NewTextPart("read a page")),
+		llm.NewMessage(llm.RoleAssistant, llm.NewToolRequestPart("old", "page", json.RawMessage(`{}`))),
+		llm.NewMessage(llm.RoleUser, stored),
+	}}
+
+	var events []*llm.ToolResponsePart
+
+	for evt, err := range ag.Run(t.Context(), agent.NewInvocationMetadata(sess, agent.Info{})) {
+		require.NoError(t, err)
+
+		if resp, ok := evt.(agent.ToolResponseEvent); ok {
+			events = append(events, &resp.Response)
+		}
+	}
+
+	require.Len(t, events, 1)
+	assert.Empty(t, events[0].Images)
+	assert.Equal(t, 1, events[0].ImagesOmitted)
+
+	calls := model.Calls()
+	require.Len(t, calls, 2)
+
+	for i, call := range calls {
+		assert.Zero(t, countToolImages(call.Request.Messages), "request %d, whose newest result is unread", i+1)
+	}
+
+	assert.Equal(t, 1, countToolImages(sess.Messages), "only the image stored before the switch")
+}
+
+func TestToolImageHistoryZeroLeavesTheCapToText(t *testing.T) {
+	t.Parallel()
+
+	part := &llm.ToolResponsePart{ID: "a", Name: "page", Result: json.RawMessage(`{"text":"short"}`), Images: []llm.ImageData{testPNG(t, 1000, 750)}}
+	off := &LLMAgent{config: &config{toolImageHistory: 0}}
+	on := &LLMAgent{config: &config{toolImageHistory: 2}}
+
+	capped := capToolResult(off.collectImages(part), tokens.Part(withoutImages(part)))
+
+	assert.Equal(t, part.Result, capped.Result)
+	assert.Equal(t, 1, capped.ImagesOmitted)
+	assert.Len(t, part.Images, 1, "the tool's own part is not modified")
+	assert.Same(t, part, on.collectImages(part))
+}
+
+func TestCompactionReportsDroppedImages(t *testing.T) {
+	t.Parallel()
+
+	history := func(newest *llm.ToolResponsePart) []llm.Message {
+		msgs := make([]llm.Message, 0, 8)
+		msgs = append(msgs, llm.NewMessage(llm.RoleUser, llm.NewTextPart("go")))
+
+		for _, part := range []*llm.ToolResponsePart{imageResult("a", 2), imageResult("b", 1), newest} {
+			msgs = append(msgs,
+				llm.NewMessage(llm.RoleAssistant, llm.NewToolRequestPart(part.ID, part.Name, json.RawMessage(`{}`))),
+				llm.NewMessage(llm.RoleUser, part))
+		}
+
+		return append(msgs, llm.NewMessage(llm.RoleAssistant, llm.NewTextPart("read them")))
+	}
+
+	large := bigResult("c", 5_000)
+	large.Images = []llm.ImageData{testPNG(t, 10, 10)}
+
+	msgs := history(large)
+	compacted, stats := compactMessages(msgs, 0, 1_000, 0, 0, 2)
+
+	require.True(t, stats.changed())
+	assert.Equal(t, countToolImages(msgs)-countToolImages(compacted), stats.droppedImages)
+	assert.GreaterOrEqual(t, stats.droppedImages, 3, "the aged-out result's two and the pruned result's one")
+
+	msgs = history(imageResult("c", 1))
+	same, stats := compactMessages(msgs, 1_000_000, 1_000, 100, 100, 2)
+
+	require.False(t, stats.changed())
+	assert.Zero(t, stats.droppedImages)
+	assert.Equal(t, 4, countToolImages(same), "a pass that reports nothing removes nothing")
+}
