@@ -87,7 +87,8 @@ func withoutImages(part *llm.ToolResponsePart) *llm.ToolResponsePart {
 
 // collectImages drops the images of a fresh result that no request will carry:
 // all of them when images are off, else those that are damaged or over a
-// provider or request limit. It runs before the size cap, so they never cost the text or other images their room.
+// provider or request limit. It runs before the size cap, so they never cost
+// the text or other images their room.
 func (a *LLMAgent) collectImages(part *llm.ToolResponsePart) *llm.ToolResponsePart {
 	if len(part.Images) == 0 {
 		return part

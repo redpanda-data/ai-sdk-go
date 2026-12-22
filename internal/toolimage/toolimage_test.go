@@ -151,7 +151,7 @@ func TestCollect(t *testing.T) {
 			{MIMEType: "image/png", Data: toolimagetest.PNG(64, 64)[:33]},
 			{MIMEType: "image/jpeg", Data: jpeg[:len(jpeg)-20]},
 		}},
-		"too many pixels to decode":    {images: []llm.ImageData{{MIMEType: "image/png", Data: toolimagetest.PNG(5001, 5000)}}},
+		"too large to check":           {want: 1, images: []llm.ImageData{{MIMEType: "image/png", Data: toolimagetest.PNG(6000, 5000)}}},
 		"more than a request's images": {want: maxImagesPerRequest, images: repeat(300, pngImage())},
 		"more than a request's bytes":  {want: 3, images: repeat(10, padded)},
 		"bytes left for a small one":   {want: 4, images: append(repeat(10, padded), pngImage())},

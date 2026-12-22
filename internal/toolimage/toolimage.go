@@ -50,7 +50,7 @@ const (
 	maxRequestImageBytes = 12_000_000
 
 	// maxDecodePixels and decodeSlots bound the memory Collect decodes into: a
-	// small file can declare an image of any size.
+	// small file can declare a very large image.
 	maxDecodePixels = 25_000_000
 	decodeSlots     = 4
 )
@@ -123,8 +123,9 @@ func Select(msgs []llm.Message, accepted ...string) Selection {
 }
 
 // Collect returns the images of one fresh result worth keeping: those at least
-// one provider can be sent, up to what one request carries. It decodes each in
-// full, since a provider that rejects a damaged image fails every retry too.
+// one provider can be sent, up to what one request carries. It decodes each up
+// to maxDecodePixels in full, since a provider that rejects a damaged image
+// fails every retry too; a larger one is kept on its header alone.
 func Collect(images []llm.ImageData) []llm.ImageData {
 	var kept []llm.ImageData
 
@@ -139,7 +140,7 @@ func Collect(images []llm.ImageData) []llm.ImageData {
 			continue
 		}
 
-		if _, ok := sendable(img, nil); !ok || !decodes(img.Data) {
+		if _, ok := sendable(img, nil); !ok || damaged(img.Data) {
 			continue
 		}
 
@@ -150,9 +151,15 @@ func Collect(images []llm.ImageData) []llm.ImageData {
 	return kept
 }
 
-func decodes(data []byte) bool {
+// damaged reports whether data fails to decode. An image over maxDecodePixels
+// with a readable header passes unchecked.
+func damaged(data []byte) bool {
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || cfg.Width*cfg.Height > maxDecodePixels {
+	if err != nil {
+		return true
+	}
+
+	if cfg.Width*cfg.Height > maxDecodePixels {
 		return false
 	}
 
@@ -162,7 +169,7 @@ func decodes(data []byte) bool {
 
 	_, _, err = image.Decode(bytes.NewReader(data))
 
-	return err == nil
+	return err != nil
 }
 
 // sendable returns img's normalized type when it is accepted and within the
