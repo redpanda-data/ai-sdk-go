@@ -282,6 +282,12 @@ func (r *Runner) logDroppedAttachments(ctx context.Context, sessionID string, ev
 				"toolCallID", e.Response.ID,
 				"attachments", dropped)
 		}
+	case agent.StatusEvent:
+		if e.EvictedAttachments > 0 {
+			r.config.logger.InfoContext(ctx, "request limits evicted tool result attachments",
+				"sessionID", sessionID,
+				"attachments", e.EvictedAttachments)
+		}
 	case agent.CompactionEvent:
 		if e.Report.DroppedAttachments > 0 {
 			r.config.logger.InfoContext(ctx, "compaction dropped tool result attachments",

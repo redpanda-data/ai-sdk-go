@@ -223,68 +223,13 @@ func compactMessages(msgs []llm.Message, fixedTokens, target, keepRecent, minTai
 	counted := stats.beforeTokens
 	frontier := frontierStart(msgs)
 
-	// Collect read tool results oldest-first before the unread frontier.
-	type resultRef struct{ msg, part int }
-
-	var read []resultRef
-
-	for i := range frontier {
-		for j, part := range msgs[i].Content {
-			if _, ok := part.(*llm.ToolResponsePart); ok {
-				read = append(read, resultRef{msg: i, part: j})
-			}
-		}
-	}
+	read := readResults(msgs[:frontier])
 
 	// Stage 1: Evict already-read binary attachments oldest-first before
 	// pruning text payloads or dropping conversation turns.
-	for _, ref := range read {
-		if counted <= target {
-			break
-		}
-
-		part, ok := msgs[ref.msg].Content[ref.part].(*llm.ToolResponsePart)
-		if !ok || toolimage.CountLive(part.Attachments) == 0 {
-			continue
-		}
-
-		attachments := slices.Clone(part.Attachments)
-		evicted := 0
-
-		for k, att := range attachments {
-			if counted <= target {
-				break
-			}
-
-			if !att.HasData() {
-				continue
-			}
-
-			before := toolimage.NoteTokens(attachments) + tokens.Attachment(att)
-			attachments[k] = att.WithoutData(llm.OmissionCompacted)
-
-			saved := before - toolimage.NoteTokens(attachments)
-			if saved <= 0 {
-				attachments[k] = att
-				continue
-			}
-
-			counted -= saved
-			evicted++
-		}
-
-		if evicted == 0 {
-			continue
-		}
-
-		clone := *part
-		clone.Attachments = attachments
-
-		content := slices.Clone(msgs[ref.msg].Content)
-		content[ref.part] = &clone
-		msgs[ref.msg].Content = content
-		stats.droppedAttachments += evicted
-	}
+	evicted, saved := evictReadAttachments(msgs, read, counted-target)
+	stats.droppedAttachments += evicted
+	counted -= saved
 
 	// Stage 2: Prune large already-read text results, protecting the newest keepRecent.
 	prunable := read
@@ -371,7 +316,7 @@ func compactMessages(msgs []llm.Message, fixedTokens, target, keepRecent, minTai
 	// prefix it removes is smaller than the preamble itself, dropping would
 	// grow the history - keep the prefix instead.
 	if cut > 0 && msgs[cut].Role == llm.RoleAssistant && droppedTokens <= preambleTokens {
-		cut, droppedTokens, droppedMessages = 0, 0, 0
+		cut, droppedMessages = 0, 0
 	}
 
 	stats.droppedMessages += droppedMessages
@@ -394,6 +339,77 @@ func compactMessages(msgs []llm.Message, fixedTokens, target, keepRecent, minTai
 	stats.afterTokens = fixedTokens + tokens.History(msgs)
 
 	return msgs, stats
+}
+
+// resultRef locates a tool response by message and content index.
+type resultRef struct{ msg, part int }
+
+// readResults lists the tool responses of msgs, oldest first.
+func readResults(msgs []llm.Message) []resultRef {
+	var read []resultRef
+
+	for i, msg := range msgs {
+		for j, part := range msg.Content {
+			if _, ok := part.(*llm.ToolResponsePart); ok {
+				read = append(read, resultRef{msg: i, part: j})
+			}
+		}
+	}
+
+	return read
+}
+
+// evictReadAttachments drops attachment bytes of the read results, oldest
+// first, until excess tokens are saved. It replaces elements of msgs but never
+// modifies their parts, and returns how many attachments and tokens it removed.
+func evictReadAttachments(msgs []llm.Message, read []resultRef, excess int) (int, int) {
+	evicted, saved := 0, 0
+
+	for _, ref := range read {
+		part, ok := msgs[ref.msg].Content[ref.part].(*llm.ToolResponsePart)
+		if !ok || toolimage.CountLive(part.Attachments) == 0 {
+			continue
+		}
+
+		attachments := slices.Clone(part.Attachments)
+		changed := false
+
+		for k, att := range attachments {
+			if saved >= excess {
+				break
+			}
+
+			if !att.HasData() {
+				continue
+			}
+
+			before := toolimage.NoteTokens(attachments) + tokens.Attachment(att)
+			attachments[k] = att.WithoutData(llm.OmissionCompacted)
+
+			gain := before - toolimage.NoteTokens(attachments)
+			if gain <= 0 {
+				attachments[k] = att
+				continue
+			}
+
+			saved += gain
+			evicted++
+			changed = true
+		}
+
+		if !changed {
+			continue
+		}
+
+		clone := *part
+		clone.Attachments = attachments
+
+		content := slices.Clone(msgs[ref.msg].Content)
+		content[ref.part] = &clone
+		msgs[ref.msg].Content = content
+	}
+
+	return evicted, saved
 }
 
 // frontierNeedsIssuer reports whether the frontier carries any tool response.

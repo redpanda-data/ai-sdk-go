@@ -125,23 +125,28 @@ func hasToolAttachments(msgs []llm.Message) bool {
 	return false
 }
 
-// sentHistory returns msgs as the next model request carries them, applying
-// attachment disablement, vision capability, and per-request selection limits
-// without mutating msgs. While attachments fit, previously sent history stays
-// untouched so prompt-prefix caching and reasoning replay remain stable.
+// sentHistory returns msgs as the next model request carries them, without
+// mutating msgs: attachments that are disabled, unsupported by the model or
+// over the request limits are omitted. While attachments fit, previously sent
+// history stays untouched so prompt-prefix caching and reasoning replay remain
+// stable.
 func (a *LLMAgent) sentHistory(msgs []llm.Message) []llm.Message {
+	return a.omitAttachments(msgs, false)
+}
+
+// storedHistory returns msgs as the session keeps them. It releases the bytes
+// of attachments that are disabled or over the request limits, but keeps those
+// only this model cannot take, since another model may continue the session.
+func (a *LLMAgent) storedHistory(msgs []llm.Message) []llm.Message {
+	return a.omitAttachments(msgs, true)
+}
+
+func (a *LLMAgent) omitAttachments(msgs []llm.Message, stored bool) []llm.Message {
 	if !hasToolAttachments(msgs) {
 		return msgs
 	}
 
-	accepted, reason := a.attachmentTypes()
-
-	var sel toolimage.Selection
-	if reason == "" {
-		sel = toolimage.SelectWithLimit(msgs, a.config.toolAttachments.MaxPerRequest, accepted...)
-		reason = llm.OmissionLimitExceeded
-	}
-
+	omission := a.attachmentOmissions(msgs, stored)
 	out := msgs
 	copied := false
 
@@ -150,14 +155,15 @@ func (a *LLMAgent) sentHistory(msgs []llm.Message) []llm.Message {
 
 		for j, p := range msg.Content {
 			part, ok := p.(*llm.ToolResponsePart)
-			if !ok || part == nil || len(part.Attachments) == 0 {
+			if !ok || part == nil {
 				continue
 			}
 
 			var updated []llm.Attachment
 
 			for k, att := range part.Attachments {
-				if (att.Omitted != "" && len(att.Data) == 0) || sel.IsKept(part, k) {
+				reason := omission(part, k)
+				if reason == "" {
 					continue
 				}
 
@@ -197,6 +203,45 @@ func (a *LLMAgent) sentHistory(msgs []llm.Message) []llm.Message {
 	return out
 }
 
+// attachmentOmissions returns a function giving the reason to omit an
+// attachment of msgs, or "" to leave it as it is.
+func (a *LLMAgent) attachmentOmissions(msgs []llm.Message, stored bool) func(*llm.ToolResponsePart, int) llm.OmissionReason {
+	accepted, unavailable := a.attachmentTypes()
+
+	var sel toolimage.Selection
+	if unavailable == "" {
+		sel = toolimage.SelectBatched(msgs, frontierStart(msgs), a.config.toolAttachments.MaxPerRequest, accepted...)
+	}
+
+	// An omission from the request alone would repeat every turn, and with it
+	// the loss of reasoning bound to the edited request, so models that check
+	// the prefix store it too.
+	keepUnsupported := stored && !a.checksThinkingPrefix()
+
+	return func(part *llm.ToolResponsePart, index int) llm.OmissionReason {
+		att := part.Attachments[index]
+
+		switch {
+		case att.Omitted != "" && len(att.Data) == 0:
+			return ""
+		case !att.HasData():
+			return llm.OmissionEmpty
+		case unavailable == llm.OmissionDisabled:
+			return unavailable
+		case sel.IsKept(part, index):
+			return ""
+		case sel.IsOverLimit(part, index):
+			return llm.OmissionLimitExceeded
+		case keepUnsupported:
+			return ""
+		case unavailable != "":
+			return unavailable
+		default:
+			return llm.OmissionUnsupportedType
+		}
+	}
+}
+
 func (a *LLMAgent) checksThinkingPrefix() bool {
 	checker, ok := a.config.model.(llm.ThinkingPrefixChecker)
 	return ok && checker.ChecksThinkingPrefix()
@@ -216,24 +261,64 @@ func (a *LLMAgent) afterHistoryEdit(before, after []llm.Message) []llm.Message {
 	return after
 }
 
-// resumeHistory handles the one-time loss of bytes on session reload before
-// any new reasoning is generated against the restored conversation.
+// resumeHistory prepares a loaded session. Reasoning that followed an image is
+// bound to its bytes, so when a session store did not keep them that reasoning
+// is discarded, once: marking the images OmissionNotRestored keeps the
+// reasoning generated since then on later resumes.
 func (a *LLMAgent) resumeHistory(msgs []llm.Message) []llm.Message {
-	msgs = a.sentHistory(msgs)
-	if a.checksThinkingPrefix() {
-		for i, msg := range msgs {
-			for _, resp := range msg.ToolResponses() {
-				for _, att := range resp.Attachments {
-					if att.Omitted == llm.OmissionNotPersisted {
-						return discardReasoning(msgs, i+1)
-					}
-				}
-			}
-		}
+	msgs = a.storedHistory(msgs)
+	if !a.checksThinkingPrefix() {
+		return msgs
 	}
 
-	return msgs
+	first := -1
+	out := msgs
+
+	for i, msg := range msgs {
+		var content []llm.Part
+
+		for j, p := range msg.Content {
+			part, ok := p.(*llm.ToolResponsePart)
+			if !ok || part == nil || !slices.ContainsFunc(part.Attachments, notPersisted) {
+				continue
+			}
+
+			clone := *part
+			clone.Attachments = slices.Clone(part.Attachments)
+
+			for k := range clone.Attachments {
+				if notPersisted(clone.Attachments[k]) {
+					clone.Attachments[k].Omitted = llm.OmissionNotRestored
+				}
+			}
+
+			if content == nil {
+				content = slices.Clone(msg.Content)
+			}
+
+			content[j] = &clone
+		}
+
+		if content == nil {
+			continue
+		}
+
+		if first < 0 {
+			first = i
+			out = slices.Clone(msgs)
+		}
+
+		out[i].Content = content
+	}
+
+	if first < 0 {
+		return msgs
+	}
+
+	return discardReasoning(out, first+1)
 }
+
+func notPersisted(att llm.Attachment) bool { return att.Omitted == llm.OmissionNotPersisted }
 
 func discardReasoning(msgs []llm.Message, start int) []llm.Message {
 	isReasoning := func(p llm.Part) bool {

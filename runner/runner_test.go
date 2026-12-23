@@ -795,6 +795,8 @@ func TestRun_LogsDroppedAttachments(t *testing.T) {
 					}}, nil) &&
 					yield(agent.CompactionEvent{Report: agent.CompactionReport{PrunedResults: 1}}, nil) &&
 					yield(agent.CompactionEvent{Report: agent.CompactionReport{DroppedAttachments: 3}}, nil) &&
+					yield(agent.StatusEvent{Stage: agent.StatusStageTurnCompleted}, nil) &&
+					yield(agent.StatusEvent{Stage: agent.StatusStageTurnCompleted, EvictedAttachments: 4}, nil) &&
 					yield(agent.InvocationEndEvent{FinishReason: agent.FinishReasonStop}, nil)
 			}
 		},
@@ -808,7 +810,8 @@ func TestRun_LogsDroppedAttachments(t *testing.T) {
 	collectEvents(t, r.Run(t.Context(), "s1", llm.NewMessage(llm.RoleUser, llm.NewTextPart("hi"))))
 
 	lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
-	require.Len(t, lines, 2)
+	require.Len(t, lines, 3)
+	assert.Contains(t, lines[2], `msg="request limits evicted tool result attachments" sessionID=s1 attachments=4`)
 	assert.Contains(t, lines[0], `msg="tool result attachments dropped" sessionID=s1 tool=page toolCallID=c2 attachments=2`)
 	assert.Contains(t, lines[1], `msg="compaction dropped tool result attachments" sessionID=s1 attachments=3`)
 }

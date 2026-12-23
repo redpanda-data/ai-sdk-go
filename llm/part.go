@@ -102,6 +102,10 @@ const (
 	OmissionCompacted        OmissionReason = "compacted"
 	OmissionResponseTooLarge OmissionReason = "response_too_large"
 	OmissionNotPersisted     OmissionReason = "not_persisted"
+
+	// OmissionNotRestored is OmissionNotPersisted once an agent has resumed the
+	// session and discarded the reasoning that depended on the lost bytes.
+	OmissionNotRestored OmissionReason = "not_restored"
 )
 
 // Attachment is one binary attachment (such as an image) returned beside a

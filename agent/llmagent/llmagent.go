@@ -479,14 +479,18 @@ func (a *LLMAgent) executeSingleTurn(
 
 	// Build single message with all tool response parts
 	toolMsg := llm.NewMessage(llm.RoleUser, toolParts...)
+	sess.Messages = append(sess.Messages, toolMsg)
+	received := countToolAttachments(sess.Messages)
 	// Release evicted bytes even when compaction is off or this is the last turn.
-	sess.Messages = a.sentHistory(append(sess.Messages, toolMsg))
+	sess.Messages = a.storedHistory(sess.Messages)
 
 	// Emit turn completed
 	if !yield(agent.StatusEvent{
 		Envelope: makeEnvelope(),
 		Stage:    agent.StatusStageTurnCompleted,
 		Details:  fmt.Sprintf("turn %d completed", inv.Turn()),
+
+		EvictedAttachments: received - countToolAttachments(sess.Messages),
 	}, nil) {
 		// Consumer stopped listening
 		return agent.FinishReasonInterrupted, nil

@@ -514,6 +514,16 @@ func TestLegacyClientAgentResultsStayContentArrays(t *testing.T) {
 			require.NoError(t, err)
 			assert.Contains(t, string(rawRich), `"type":"image"`)
 			assert.Contains(t, string(rawRich), `"mimeType":"image/png"`)
+
+			// Direct callers get the attachments through ResultExecutor.
+			executor, ok := fx.client.(ResultExecutor)
+			require.True(t, ok)
+
+			result, err := executor.ExecuteToolResult(ctx, "old__rich", nil)
+			require.NoError(t, err)
+			assert.JSONEq(t, string(rich[0].Result), string(result.Output))
+			require.Len(t, result.Attachments, 1)
+			assert.Equal(t, toolimagetest.PNG(1, 1), result.Attachments[0].Data)
 		})
 	}
 }

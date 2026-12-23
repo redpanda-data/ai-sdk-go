@@ -115,8 +115,19 @@ type Client interface {
 	ExecuteTool(ctx context.Context, toolName string, args json.RawMessage) (json.RawMessage, error)
 }
 
-// Ensure clientImpl implements Client at compile time.
-var _ Client = (*clientImpl)(nil)
+// ResultExecutor is an optional interface of a [Client], implemented by those
+// [NewClient] returns. A Client that wraps another should forward it, or its
+// callers cannot get attachments.
+type ResultExecutor interface {
+	// ExecuteToolResult is ExecuteTool, with supported images returned as
+	// attachments. Every binary block in the JSON output becomes a text note.
+	ExecuteToolResult(ctx context.Context, toolName string, args json.RawMessage) (tool.Result, error)
+}
+
+var (
+	_ Client         = (*clientImpl)(nil)
+	_ ResultExecutor = (*clientImpl)(nil)
+)
 
 // clientImpl is the internal implementation of the Client interface.
 //

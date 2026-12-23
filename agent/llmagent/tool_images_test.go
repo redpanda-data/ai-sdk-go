@@ -170,8 +170,14 @@ func TestToolAttachmentsMaxPerRequestLimitsRequests(t *testing.T) {
 	require.NoError(t, err)
 
 	sess := &session.State{ID: "pictures", Messages: []llm.Message{llm.NewMessage(llm.RoleUser, llm.NewTextPart("read three pages"))}}
-	for _, err := range ag.Run(t.Context(), agent.NewInvocationMetadata(sess, agent.Info{})) {
+	evicted := 0
+
+	for evt, err := range ag.Run(t.Context(), agent.NewInvocationMetadata(sess, agent.Info{})) {
 		require.NoError(t, err)
+
+		if status, ok := evt.(agent.StatusEvent); ok {
+			evicted += status.EvictedAttachments
+		}
 	}
 
 	calls := model.Calls()
@@ -186,11 +192,101 @@ func TestToolAttachmentsMaxPerRequestLimitsRequests(t *testing.T) {
 		}
 	}
 
-	assert.Equal(t, []int{0, 1, 1}, sentLive)
-	assert.Equal(t, []int{1, 0, 0}, sentOmitted)
+	// The third image does not fit, so the older ones shrink to half the limit.
+	assert.Equal(t, []int{0, 0, 1}, sentLive)
+	assert.Equal(t, []int{1, 1, 0}, sentOmitted)
 
 	// The same budget bounds retained bytes even with compaction off.
-	assert.Equal(t, 2, countToolAttachments(sess.Messages))
+	assert.Equal(t, 1, countToolAttachments(sess.Messages))
+	assert.Equal(t, 2, evicted, "evictions are reported")
+}
+
+func TestToolAttachmentLimitKeepsPromptPrefixOnMostTurns(t *testing.T) {
+	t.Parallel()
+
+	registry := tool.NewRegistry(tool.RegistryConfig{})
+	require.NoError(t, registry.Register(&pictureTool{}))
+
+	model := fakellm.NewFakeModel(fakellm.WithCapabilities(visionCaps()))
+	model.When(fakellm.CallNumber(31)).ThenRespondText("done")
+	model.When(fakellm.Any()).ThenRespondWithToolCall("page", map[string]any{})
+
+	ag, err := New("pictures", "Read pages.", model,
+		WithTools(registry),
+		WithToolAttachments(ToolAttachmentsConfig{MaxPerRequest: 10}),
+		WithMaxTurns(40),
+	)
+	require.NoError(t, err)
+
+	sess := &session.State{ID: "pictures", Messages: []llm.Message{llm.NewMessage(llm.RoleUser, llm.NewTextPart("read thirty pages"))}}
+	for _, err := range ag.Run(t.Context(), agent.NewInvocationMetadata(sess, agent.Info{})) {
+		require.NoError(t, err)
+	}
+
+	calls := model.Calls()
+	require.Len(t, calls, 31)
+
+	var rewrites []int
+
+	for i := 1; i < len(calls); i++ {
+		prev, curr := calls[i-1].Request.Messages, calls[i].Request.Messages
+		assert.LessOrEqual(t, countToolAttachments(curr), 10)
+
+		if !assert.ObjectsAreEqual(prev, curr[:len(prev)]) {
+			rewrites = append(rewrites, i)
+		}
+	}
+
+	// Results 11, 17, 23 and 29 overflow ten images and leave five.
+	assert.Equal(t, []int{11, 17, 23, 29}, rewrites)
+}
+
+func TestToolAttachmentLimitKeepsUnreadImages(t *testing.T) {
+	t.Parallel()
+
+	a := newVisionAgent(t)
+	a.config.toolAttachments.MaxPerRequest = 4
+
+	msgs := []llm.Message{
+		llm.NewMessage(llm.RoleUser, llm.NewTextPart("compare")),
+		llm.NewMessage(llm.RoleAssistant, llm.NewToolRequestPart("a", "page", json.RawMessage(`{}`))),
+		llm.NewMessage(llm.RoleUser, attachmentResult(t, "a", 2)),
+		llm.NewMessage(llm.RoleAssistant, llm.NewToolRequestPart("b", "page", json.RawMessage(`{}`))),
+		llm.NewMessage(llm.RoleUser, attachmentResult(t, "b", 4)),
+	}
+
+	stored := a.storedHistory(msgs)
+
+	assert.Zero(t, countToolAttachments(stored[2:3]))
+	assert.Equal(t, 4, countToolAttachments(stored[4:]), "the batch must not take images the model has not seen")
+	assert.Equal(t, 6, countToolAttachments(msgs), "the input is not modified")
+	assert.Equal(t, stored, a.storedHistory(stored), "a second pass changes nothing")
+}
+
+func TestTextOnlyModelKeepsStoredImages(t *testing.T) {
+	t.Parallel()
+
+	model := fakellm.NewFakeModel()
+	model.When(fakellm.Any()).ThenRespondText("ok")
+
+	ag, err := New("text-only", "Answer.", model)
+	require.NoError(t, err)
+
+	sess := &session.State{ID: "shared", Messages: []llm.Message{
+		llm.NewMessage(llm.RoleUser, llm.NewTextPart("read")),
+		llm.NewMessage(llm.RoleAssistant, llm.NewToolRequestPart("a", "page", json.RawMessage(`{}`))),
+		llm.NewMessage(llm.RoleUser, attachmentResult(t, "a", 1)),
+		llm.NewMessage(llm.RoleAssistant, llm.NewTextPart("done")),
+		llm.NewMessage(llm.RoleUser, llm.NewTextPart("summarize")),
+	}}
+	for _, err := range ag.Run(t.Context(), agent.NewInvocationMetadata(sess, agent.Info{})) {
+		require.NoError(t, err)
+	}
+
+	calls := model.Calls()
+	require.Len(t, calls, 1)
+	assert.Zero(t, countToolAttachments(calls[0].Request.Messages))
+	assert.Equal(t, 1, countToolAttachments(sess.Messages), "a vision model can still continue the session")
 }
 
 func TestNonVisionModelDropsAttachmentsAndDoesNotOvercountTokens(t *testing.T) {

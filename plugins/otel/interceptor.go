@@ -153,6 +153,8 @@ func (t *TracingInterceptor) ObserveEvent(ctx context.Context, inv *agent.Invoca
 	case agent.CompactionEvent:
 		t.recordCompaction(ctx, inv, e)
 		t.countDroppedAttachments(ctx, e.Report.DroppedAttachments, droppedByCompaction)
+	case agent.StatusEvent:
+		t.countDroppedAttachments(ctx, e.EvictedAttachments, droppedByLimit)
 	case agent.ToolResponseEvent:
 		t.countDroppedAttachments(ctx, toolimage.CountOmitted(e.Response.Attachments), droppedAtCollection)
 	}

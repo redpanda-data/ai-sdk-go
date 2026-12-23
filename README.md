@@ -192,7 +192,8 @@ func (t screenshotTool) Execute(ctx context.Context, args json.RawMessage) (json
 
 The agent keeps recent images while they fit the request limits. Use
 `llmagent.WithToolAttachments(llmagent.ToolAttachmentsConfig{MaxPerRequest: 4})` to
-lower the limit or set `Disabled: true` to turn images off. An unavailable image
+lower the limit or set `Disabled: true` to turn images off. When images no longer fit,
+the oldest are dropped down to half the limit, so the prompt cache survives most turns. An unavailable image
 can carry a reason in `Attachment.Omitted`. JSON and the persistent session store
 omit image bytes, so save a separate copy for use after a session reload.
 

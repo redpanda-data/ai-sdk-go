@@ -263,8 +263,10 @@ type ToolAttachmentsConfig struct {
 
 	// MaxPerRequest caps how many attachments a single model request carries
 	// (newest results first). Zero uses the SDK limit of 20 images. The 6 MB
-	// total byte limit also applies. The agent releases older payloads that
-	// no longer fit, even when compaction is disabled.
+	// total byte limit also applies. When attachments no longer fit, the agent
+	// releases already-read ones, oldest first, down to half of both limits,
+	// even when compaction is disabled. Evicting in batches keeps the prompt
+	// cache usable between evictions.
 	MaxPerRequest int
 }
 

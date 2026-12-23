@@ -90,6 +90,11 @@ func (c *clientImpl) ExecuteTool(ctx context.Context, toolName string, args json
 	return res.Output, err
 }
 
+// ExecuteToolResult implements [ResultExecutor].
+func (c *clientImpl) ExecuteToolResult(ctx context.Context, toolName string, args json.RawMessage) (tool.Result, error) {
+	return c.executeTool(ctx, toolName, args, attachmentsExtract)
+}
+
 func (c *clientImpl) executeTool(ctx context.Context, toolName string, args json.RawMessage, mode attachmentMode) (tool.Result, error) {
 	end, err := c.beginOp()
 	if err != nil {
@@ -547,5 +552,5 @@ func (w *toolWrapper) ExecuteResult(ctx context.Context, args json.RawMessage) (
 	toolName := w.definition.Name
 	w.mu.RUnlock()
 
-	return w.client.executeTool(ctx, toolName, args, attachmentsExtract)
+	return w.client.ExecuteToolResult(ctx, toolName, args)
 }

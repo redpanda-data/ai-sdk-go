@@ -23,15 +23,17 @@ import (
 )
 
 // DroppedAttachmentsMetricName counts tool result attachments removed before
-// the model saw them, or removed from the session by compaction. Its "reason"
+// the model saw them, or removed from the session later. Its "reason"
 // attribute is "collection" (attachments turned off, non-vision model,
 // damaged, over a provider, request or result limit, or already omitted by the
-// tool) or "compaction". It does not count attachments an MCP error result or
+// tool), "limit" (older attachments evicted to fit newer ones in a request) or
+// "compaction". It does not count attachments an MCP error result or
 // unsupported type loses, a provider rejects, or a session store does not save.
 const DroppedAttachmentsMetricName = "redpanda.tool_attachments.dropped"
 
 const (
 	droppedAtCollection = "collection"
+	droppedByLimit      = "limit"
 	droppedByCompaction = "compaction"
 )
 

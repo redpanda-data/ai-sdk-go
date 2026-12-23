@@ -241,6 +241,17 @@ func TestSignedReasoningOnSessionReloadAndCompaction(t *testing.T) {
 	require.Len(t, resumed[3].Content, 1)
 	require.IsType(t, &llm.TextPart{}, resumed[3].Content[0])
 
+	// Reasoning generated against the restored history survives later reloads.
+	b, err = json.Marshal(append(resumed,
+		llm.NewMessage(llm.RoleUser, llm.NewTextPart("and now?")),
+		llm.NewMessage(llm.RoleAssistant, &llm.ReasoningPart{Signature: "after reload"}, llm.NewTextPart("same"))))
+	require.NoError(t, err)
+
+	var again []llm.Message
+	require.NoError(t, json.Unmarshal(b, &again))
+	require.Equal(t, again, a.resumeHistory(again))
+	require.Len(t, again[5].Content, 2)
+
 	sess := &session.State{Messages: msgs}
 	stats, reduced := a.reduceAfterOverflow(sess, 0)
 	require.True(t, reduced)

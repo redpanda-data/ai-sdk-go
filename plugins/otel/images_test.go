@@ -45,6 +45,7 @@ func TestTracingInterceptor_CountsDroppedAttachments(t *testing.T) {
 			},
 		}},
 		agent.CompactionEvent{Report: agent.CompactionReport{DroppedAttachments: 3}},
+		agent.StatusEvent{Stage: agent.StatusStageTurnCompleted, EvictedAttachments: 4},
 	} {
 		interceptor.ObserveEvent(t.Context(), inv, event)
 	}
@@ -67,5 +68,5 @@ func TestTracingInterceptor_CountsDroppedAttachments(t *testing.T) {
 		counts[reason.AsString()] = point.Value
 	}
 
-	assert.Equal(t, map[string]int64{"collection": 2, "compaction": 3}, counts)
+	assert.Equal(t, map[string]int64{"collection": 2, "compaction": 3, "limit": 4}, counts)
 }

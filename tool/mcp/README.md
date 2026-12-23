@@ -140,6 +140,8 @@ For images and binary embedded resources, choose the execution path that matches
 - Calling `Execute` on a tool from `Registry.Get` returns JSON with notes and no image bytes.
   Use `tool.ResultTool.ExecuteResult` to retrieve both the JSON and the attachments in one call.
 - The legacy `Client.ExecuteTool` returns the original MCP content array, including base64 data.
+  Clients from `NewClient` also implement `mcp.ResultExecutor`, whose `ExecuteToolResult` returns
+  the JSON with notes and the images as attachments. A type that wraps a `Client` must forward it.
 
 JSON events and the persistent session store retain attachment metadata and omit the bytes.
 An application that needs screenshots across reloads must keep its own copy.

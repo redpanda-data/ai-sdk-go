@@ -172,26 +172,54 @@ type selectedAttachment struct {
 // value carries none, for models that take no images.
 type Selection struct {
 	kept map[*llm.ToolResponsePart][]selectedAttachment
+	// overLimit holds the images left out only for lack of room.
+	overLimit map[*llm.ToolResponsePart][]int
 }
 
 // Select picks the image attachments of msgs' tool results one request carries,
 // newest message first, types normalized; accepted narrows SupportedTypes when
 // given.
 func Select(msgs []llm.Message, accepted ...string) Selection {
-	return SelectWithLimit(msgs, 0, accepted...)
+	return selectWithin(msgs, accepted, func(int) (int, int) { return MaxImagesPerRequest, MaxRequestImageBytes })
 }
 
-// SelectWithLimit is like [Select], additionally capping the number of selected
-// images to maxImages when positive (always bounded by [MaxImagesPerRequest]).
-func SelectWithLimit(msgs []llm.Message, maxImages int, accepted ...string) Selection {
+// SelectBatched is [Select] for a history that is sent again on every turn,
+// with at most maxImages images when positive. Once the images no longer fit,
+// those of messages before unread shrink to half the limits. Dropping only
+// what does not fit would rewrite old messages on every turn, and each rewrite
+// costs the prompt cache; the freed room makes that rare. Images from unread
+// on may use the full limits.
+func SelectBatched(msgs []llm.Message, unread, maxImages int, accepted ...string) Selection {
 	limit := effectiveMaxImages(maxImages)
 
-	sel := Selection{kept: map[*llm.ToolResponsePart][]selectedAttachment{}}
+	sel := selectWithin(msgs, accepted, func(int) (int, int) { return limit, MaxRequestImageBytes })
+	if len(sel.overLimit) == 0 {
+		return sel
+	}
+
+	return selectWithin(msgs, accepted, func(msg int) (int, int) {
+		if msg >= unread {
+			return limit, MaxRequestImageBytes
+		}
+
+		return (limit + 1) / 2, MaxRequestImageBytes / 2
+	})
+}
+
+// selectWithin selects newest message first. limits returns the image count
+// and total bytes that the selection may reach with an image of message msg.
+func selectWithin(msgs []llm.Message, accepted []string, limits func(msg int) (int, int)) Selection {
+	sel := Selection{
+		kept:      map[*llm.ToolResponsePart][]selectedAttachment{},
+		overLimit: map[*llm.ToolResponsePart][]int{},
+	}
 	visited := map[*llm.ToolResponsePart]bool{}
 	count, total := 0, 0
 
-	for i := len(msgs) - 1; i >= 0 && count < limit; i-- {
-		for j := len(msgs[i].Content) - 1; j >= 0 && count < limit; j-- {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		maxCount, maxBytes := limits(i)
+
+		for j := len(msgs[i].Content) - 1; j >= 0; j-- {
 			part, ok := msgs[i].Content[j].(*llm.ToolResponsePart)
 			if !ok || part == nil || visited[part] {
 				continue
@@ -200,22 +228,18 @@ func SelectWithLimit(msgs []llm.Message, maxImages int, accepted ...string) Sele
 			visited[part] = true
 
 			for idx, att := range part.Attachments {
-				if count == limit {
-					break
-				}
-
-				if !att.HasData() {
-					continue
-				}
-
 				mimeType, ok := sendable(att, accepted)
-				if !ok || total+len(att.Data) > MaxRequestImageBytes {
+				if !ok {
 					continue
 				}
 
-				keptAtt := att
-				keptAtt.MIMEType = mimeType
-				sel.kept[part] = append(sel.kept[part], selectedAttachment{index: idx, att: keptAtt})
+				if count >= maxCount || total+len(att.Data) > maxBytes {
+					sel.overLimit[part] = append(sel.overLimit[part], idx)
+					continue
+				}
+
+				att.MIMEType = mimeType
+				sel.kept[part] = append(sel.kept[part], selectedAttachment{index: idx, att: att})
 				count++
 				total += len(att.Data)
 			}
@@ -348,6 +372,12 @@ func (s Selection) IsKept(part *llm.ToolResponsePart, index int) bool {
 	}
 
 	return false
+}
+
+// IsOverLimit reports whether part's attachment at index could be sent but did
+// not fit the request limits.
+func (s Selection) IsOverLimit(part *llm.ToolResponsePart, index int) bool {
+	return slices.Contains(s.overLimit[part], index)
 }
 
 // Notes identifies images by their position among the images actually sent.
@@ -538,7 +568,7 @@ func OmittedNote(att llm.Attachment, ordinal int) string {
 		why = "was removed during compaction"
 	case llm.OmissionEmpty:
 		why = "was empty"
-	case llm.OmissionNotPersisted:
+	case llm.OmissionNotPersisted, llm.OmissionNotRestored:
 		why = "was not persisted"
 	default:
 		why = "is not available"
