@@ -189,8 +189,8 @@ func TestToolAttachmentsMaxPerRequestLimitsRequests(t *testing.T) {
 	assert.Equal(t, []int{0, 1, 1}, sentLive)
 	assert.Equal(t, []int{1, 0, 0}, sentOmitted)
 
-	// Session keeps every collected attachment until compaction.
-	assert.Equal(t, 3, countToolAttachments(sess.Messages))
+	// The same budget bounds retained bytes even with compaction off.
+	assert.Equal(t, 2, countToolAttachments(sess.Messages))
 }
 
 func TestNonVisionModelDropsAttachmentsAndDoesNotOvercountTokens(t *testing.T) {
@@ -248,8 +248,8 @@ func TestNonVisionModelDropsAttachmentsAndDoesNotOvercountTokens(t *testing.T) {
 	resps := lastToolMsg.ToolResponses()
 	require.Len(t, resps, 1)
 	require.Len(t, resps[0].Attachments, 1)
-	assert.True(t, resps[0].Attachments[0].Omitted)
-	assert.Equal(t, toolimage.ReasonNoVision, resps[0].Attachments[0].OmittedReason)
+	assert.NotEmpty(t, resps[0].Attachments[0].Omitted)
+	assert.Equal(t, llm.OmissionNoVision, resps[0].Attachments[0].Omitted)
 	assert.Empty(t, resps[0].Attachments[0].Data)
 
 	// No request ever carried live image bytes.
@@ -266,7 +266,7 @@ func TestAttachmentTokens(t *testing.T) {
 	assert.Equal(t, 4784, tokens.Attachment(testPNG(t, "c.png", 2576, 2576)), "capped")
 	assert.Equal(t, 1, tokens.Attachment(llm.Attachment{MIMEType: "image/webp", Data: toolimagetest.WebP()}))
 	assert.Equal(t, tokens.UndecodableImage, tokens.Attachment(llm.Attachment{MIMEType: "image/webp", Data: []byte("RIFF")}))
-	assert.Zero(t, tokens.Attachment(llm.Attachment{Name: "omitted.png", MIMEType: "image/png", Omitted: true}))
+	assert.Zero(t, tokens.Attachment(llm.Attachment{Name: "omitted.png", MIMEType: "image/png", Omitted: llm.OmissionNotPersisted}))
 
 	part := &llm.ToolResponsePart{
 		Name:   "page",
@@ -276,7 +276,7 @@ func TestAttachmentTokens(t *testing.T) {
 			testPNG(t, "b.png", 1000, 750),
 		},
 	}
-	assert.Equal(t, tokens.Text("page")+tokens.Text("{}")+2*36*27, tokens.Part(part))
+	assert.Greater(t, tokens.Part(part), tokens.Text("page")+tokens.Text("{}")+2*36*27, "include image labels")
 }
 
 func TestCapToolResultShedsAttachmentsFirstAndPreservesIdentity(t *testing.T) {
@@ -290,7 +290,7 @@ func TestCapToolResultShedsAttachmentsFirstAndPreservesIdentity(t *testing.T) {
 			testPNG(t, "first.png", 1000, 750),
 			testPNG(t, "second.png", 1000, 750),
 			testPNG(t, "third.png", 1000, 750),
-			{Name: "prior.png", MIMEType: "image/png", Omitted: true, OmittedReason: toolimage.ReasonCompacted},
+			{Name: "prior.png", MIMEType: "image/png", Omitted: llm.OmissionCompacted},
 		},
 	}
 
@@ -301,11 +301,11 @@ func TestCapToolResultShedsAttachmentsFirstAndPreservesIdentity(t *testing.T) {
 	require.Len(t, capped.Attachments, 4)
 	assert.True(t, capped.Attachments[0].HasData())
 	assert.True(t, capped.Attachments[1].HasData())
-	assert.True(t, capped.Attachments[2].Omitted)
+	assert.NotEmpty(t, capped.Attachments[2].Omitted)
 	assert.Equal(t, "third.png", capped.Attachments[2].Name)
-	assert.Equal(t, toolimage.ReasonTruncated, capped.Attachments[2].OmittedReason)
-	assert.True(t, capped.Attachments[3].Omitted)
-	assert.Equal(t, toolimage.ReasonCompacted, capped.Attachments[3].OmittedReason)
+	assert.Equal(t, llm.OmissionTruncated, capped.Attachments[2].Omitted)
+	assert.NotEmpty(t, capped.Attachments[3].Omitted)
+	assert.Equal(t, llm.OmissionCompacted, capped.Attachments[3].Omitted)
 	assert.Equal(t, 3, toolimage.CountLive(part.Attachments), "the input is not modified")
 
 	large := bigResult("c2", 5_000)
@@ -317,7 +317,7 @@ func TestCapToolResultShedsAttachmentsFirstAndPreservesIdentity(t *testing.T) {
 	assert.Equal(t, "shot.png", truncated.Attachments[0].Name)
 
 	tight := capToolResult(large, 1)
-	assert.Equal(t, 1, toolimage.CountOmitted(tight.Attachments), "the minimal marker keeps attachment metadata")
+	assert.Empty(t, tight.Attachments, "no room for notes alongside the minimal marker")
 }
 
 func TestCompactionEvictsAttachmentsBeforePruningText(t *testing.T) {
@@ -359,9 +359,9 @@ func TestCompactionEvictsAttachmentsBeforePruningText(t *testing.T) {
 
 	assert.JSONEq(t, `{"step":"before"}`, string(gotFirst.Result))
 	require.Len(t, gotFirst.Attachments, 1)
-	assert.True(t, gotFirst.Attachments[0].Omitted)
+	assert.NotEmpty(t, gotFirst.Attachments[0].Omitted)
 	assert.Equal(t, "before.png", gotFirst.Attachments[0].Name)
-	assert.Equal(t, toolimage.ReasonCompacted, gotFirst.Attachments[0].OmittedReason)
+	assert.Equal(t, llm.OmissionCompacted, gotFirst.Attachments[0].Omitted)
 
 	assert.JSONEq(t, `{"step":"after"}`, string(gotSecond.Result))
 	require.Len(t, gotSecond.Attachments, 1)
@@ -437,7 +437,7 @@ func TestCompactionNeverResendsWithdrawnAttachments(t *testing.T) {
 	// MaxPerRequest: 2), "a" must remain omitted and never be resurrected.
 	firstResp := sess.Messages[2].ToolResponses()[0]
 	require.Len(t, firstResp.Attachments, 1)
-	assert.True(t, firstResp.Attachments[0].Omitted)
+	assert.NotEmpty(t, firstResp.Attachments[0].Omitted)
 	assert.True(t, small.Attachments[0].HasData(), "input part is not modified")
 }
 
@@ -452,9 +452,9 @@ func TestCapToolResultShedsManyAttachments(t *testing.T) {
 	capCount := tokens.Text("page") + tokens.Text("{}") + 10*tokens.Attachment(testPNG(t, "img.png", 1000, 750))
 	capped := capToolResult(part, capCount)
 
-	assert.Equal(t, 10, toolimage.CountLive(capped.Attachments))
-	assert.Equal(t, 40, toolimage.CountOmitted(capped.Attachments))
-	assert.Equal(t, capCount, tokens.Part(capped))
+	assert.Equal(t, 9, toolimage.CountLive(capped.Attachments))
+	assert.Equal(t, 41, toolimage.CountOmitted(capped.Attachments))
+	assert.LessOrEqual(t, tokens.Part(capped), capCount)
 	assert.Equal(t, 50, toolimage.CountLive(part.Attachments), "the input is not modified")
 }
 
@@ -494,7 +494,7 @@ func TestToolAttachmentsDisabledSendsNoAttachments(t *testing.T) {
 	require.Len(t, events, 1)
 	assert.Equal(t, 0, toolimage.CountLive(events[0].Attachments))
 	assert.Equal(t, 1, toolimage.CountOmitted(events[0].Attachments))
-	assert.Equal(t, toolimage.ReasonDisabled, events[0].Attachments[0].OmittedReason)
+	assert.Equal(t, llm.OmissionDisabled, events[0].Attachments[0].Omitted)
 
 	calls := model.Calls()
 	require.Len(t, calls, 2)
@@ -503,7 +503,7 @@ func TestToolAttachmentsDisabledSendsNoAttachments(t *testing.T) {
 		assert.Zero(t, countToolAttachments(call.Request.Messages), "request %d must carry no live attachments", i+1)
 	}
 
-	assert.Equal(t, 1, countToolAttachments(sess.Messages), "only the attachment stored before the switch")
+	assert.Zero(t, countToolAttachments(sess.Messages))
 }
 
 func TestToolAttachmentsDisabledLeavesTheCapToText(t *testing.T) {
@@ -518,7 +518,7 @@ func TestToolAttachmentsDisabledLeavesTheCapToText(t *testing.T) {
 	off := &LLMAgent{config: &config{toolAttachments: ToolAttachmentsConfig{Disabled: true}}}
 	on := &LLMAgent{config: &config{}}
 
-	capped := capToolResult(off.collectAttachments(part), tokens.Part(withoutAttachments(part, toolimage.ReasonDisabled)))
+	capped := capToolResult(off.collectAttachments(part), tokens.Part(withoutAttachments(part, llm.OmissionDisabled)))
 
 	assert.Equal(t, part.Result, capped.Result)
 	assert.Equal(t, 1, toolimage.CountOmitted(capped.Attachments))
@@ -538,18 +538,18 @@ func TestCollectAttachmentsDropsUnsendableAndPreservesPositions(t *testing.T) {
 			good,
 			{Name: "huge.png", MIMEType: "image/png", Data: append(testPNG(t, "", 1, 1).Data, make([]byte, 4_000_000)...)},
 			{Name: "corrupt.png", MIMEType: "image/png", Data: testPNG(t, "", 10, 10).Data[:33]},
-			{Name: "prior.png", MIMEType: "image/png", Omitted: true, OmittedReason: toolimage.ReasonCompacted},
+			{Name: "prior.png", MIMEType: "image/png", Omitted: llm.OmissionCompacted},
 		},
 	}
 
 	got := (&LLMAgent{config: &config{}}).collectAttachments(part)
 
 	require.Len(t, got.Attachments, 5)
-	assert.Equal(t, toolimage.ReasonTooLarge, got.Attachments[0].OmittedReason)
+	assert.Equal(t, llm.OmissionTooLarge, got.Attachments[0].Omitted)
 	assert.Equal(t, good, got.Attachments[1])
-	assert.Equal(t, toolimage.ReasonTooLarge, got.Attachments[2].OmittedReason)
-	assert.Equal(t, toolimage.ReasonDamaged, got.Attachments[3].OmittedReason)
-	assert.Equal(t, toolimage.ReasonCompacted, got.Attachments[4].OmittedReason)
+	assert.Equal(t, llm.OmissionTooLarge, got.Attachments[2].Omitted)
+	assert.Equal(t, llm.OmissionDamaged, got.Attachments[3].Omitted)
+	assert.Equal(t, llm.OmissionCompacted, got.Attachments[4].Omitted)
 	assert.Equal(t, 1, toolimage.CountLive(got.Attachments))
 	assert.Equal(t, 4, toolimage.CountOmitted(got.Attachments))
 	assert.Equal(t, 4, toolimage.CountLive(part.Attachments), "the tool's own part is not modified")

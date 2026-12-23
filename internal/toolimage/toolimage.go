@@ -27,7 +27,6 @@ package toolimage
 
 import (
 	"bytes"
-	"cmp"
 	"encoding/base64"
 	"fmt"
 	"image"
@@ -70,21 +69,6 @@ const (
 	maxImageTokens    = 4784
 
 	maxNoteValueLength = 64
-)
-
-// Standard omission reasons stored in [llm.Attachment.OmittedReason].
-const (
-	ReasonEmpty            = "empty"
-	ReasonUnsupportedType  = "unsupported_type"
-	ReasonTooLarge         = "too_large"
-	ReasonDamaged          = "damaged"
-	ReasonLimitExceeded    = "limit_exceeded"
-	ReasonDisabled         = "disabled"
-	ReasonNoVision         = "model_no_vision"
-	ReasonTruncated        = "truncated"
-	ReasonCompacted        = "compacted"
-	ReasonResponseTooLarge = "response_too_large"
-	ReasonNotPersisted     = "not_persisted"
 )
 
 var decoding = make(chan struct{}, decodeSlots)
@@ -138,27 +122,16 @@ func EstimateAttachmentTokens(att llm.Attachment) int {
 	return EstimateImageTokens(att.Data)
 }
 
-// Omit returns a copy of att without bytes and marked omitted. An already
-// omitted attachment keeps its existing reason when present.
-func Omit(att llm.Attachment, reason string) llm.Attachment {
-	out := att
-	out.Data = nil
-	out.Omitted = true
-	out.OmittedReason = cmp.Or(att.OmittedReason, reason)
-
-	return out
-}
-
 // OmitAll returns a copy of attachments with every live attachment marked
 // omitted with reason.
-func OmitAll(attachments []llm.Attachment, reason string) []llm.Attachment {
+func OmitAll(attachments []llm.Attachment, reason llm.OmissionReason) []llm.Attachment {
 	if len(attachments) == 0 {
 		return attachments
 	}
 
 	out := make([]llm.Attachment, len(attachments))
 	for i, att := range attachments {
-		out[i] = Omit(att, reason)
+		out[i] = att.WithoutData(reason)
 	}
 
 	return out
@@ -182,7 +155,7 @@ func CountOmitted(attachments []llm.Attachment) int {
 	n := 0
 
 	for _, att := range attachments {
-		if att.Omitted {
+		if att.Omitted != "" {
 			n++
 		}
 	}
@@ -252,71 +225,58 @@ func SelectWithLimit(msgs []llm.Message, maxImages int, accepted ...string) Sele
 	return sel
 }
 
-// Collect validates the attachments of one fresh tool result and returns a
-// same-length slice where accepted images keep their bytes (with normalized
-// MIME types) and rejected attachments are marked omitted with their reason.
-// Images up to maxDecodePixels are decoded in full so damaged payloads are
-// dropped once at collection instead of failing retries.
-func Collect(attachments []llm.Attachment, maxImages int) []llm.Attachment {
-	if len(attachments) == 0 {
-		return attachments
-	}
-
+// Collect validates a fresh tool result before admitting images to the request.
+func Collect(attachments []llm.Attachment, maxImages int, accepted ...string) []llm.Attachment {
 	limit := effectiveMaxImages(maxImages)
-	out := make([]llm.Attachment, len(attachments))
+	out := slices.Clone(attachments)
 	kept, total := 0, 0
 
-	for i, att := range attachments {
-		if att.Omitted {
-			out[i] = Omit(att, "")
-			continue
-		}
-
-		if len(att.Data) == 0 {
-			out[i] = Omit(att, ReasonEmpty)
-			continue
-		}
-
-		if len(att.Data) > maxImageBytes {
-			out[i] = Omit(att, ReasonTooLarge)
-			continue
-		}
-
-		mimeType, ok := SupportedType(att.MIMEType, att.Data)
-		if !ok {
-			out[i] = Omit(att, ReasonUnsupportedType)
-			continue
-		}
-
-		cfg, _, err := image.DecodeConfig(bytes.NewReader(att.Data))
-		if err != nil {
-			out[i] = Omit(att, ReasonDamaged)
-			continue
-		}
-
-		if cfg.Width > maxImageEdge || cfg.Height > maxImageEdge {
-			out[i] = Omit(att, ReasonTooLarge)
-			continue
-		}
-
-		if damaged(att.Data, cfg) {
-			out[i] = Omit(att, ReasonDamaged)
-			continue
-		}
-
+	for i, att := range out {
 		if kept >= limit || total+len(att.Data) > MaxRequestImageBytes {
-			out[i] = Omit(att, ReasonLimitExceeded)
+			out[i] = att.WithoutData(llm.OmissionLimitExceeded)
 			continue
 		}
 
-		normalized := att
-		normalized.MIMEType = mimeType
-		out[i] = normalized
-		kept++
-		total += len(att.Data)
+		out[i] = validate(att, accepted)
+		if out[i].HasData() {
+			kept++
+			total += len(att.Data)
+		}
 	}
 
 	return out
+}
+
+func validate(att llm.Attachment, accepted []string) llm.Attachment {
+	if !att.HasData() {
+		return att.WithoutData(llm.OmissionEmpty)
+	}
+
+	if len(att.Data) > maxImageBytes {
+		return att.WithoutData(llm.OmissionTooLarge)
+	}
+
+	mimeType, ok := SupportedType(att.MIMEType, att.Data)
+	if !ok || (len(accepted) > 0 && !slices.Contains(accepted, mimeType)) {
+		return att.WithoutData(llm.OmissionUnsupportedType)
+	}
+
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(att.Data))
+	if err != nil {
+		return att.WithoutData(llm.OmissionDamaged)
+	}
+
+	if cfg.Width > maxImageEdge || cfg.Height > maxImageEdge {
+		return att.WithoutData(llm.OmissionTooLarge)
+	}
+
+	if damaged(att.Data, cfg) {
+		return att.WithoutData(llm.OmissionDamaged)
+	}
+
+	att.MIMEType = mimeType
+
+	return att
 }
 
 func effectiveMaxImages(maxImages int) int {
@@ -390,28 +350,149 @@ func (s Selection) IsKept(part *llm.ToolResponsePart, index int) bool {
 	return false
 }
 
-// Notes returns per-attachment notes for part's attachments that are omitted
-// or could not be shown by this request, preserving each attachment's name or
-// ordinal position.
+// Notes identifies images by their position among the images actually sent.
+// Bound the text even for direct model callers with many rejected attachments.
 func (s Selection) Notes(part *llm.ToolResponsePart) []string {
-	if part == nil || len(part.Attachments) == 0 {
+	if part == nil {
 		return nil
 	}
 
-	var notes []string
+	return notes(part.Attachments, func(i int) bool { return s.IsKept(part, i) })
+}
 
-	for i, att := range part.Attachments {
-		if att.Omitted {
-			notes = append(notes, OmittedNote(att, i+1))
+const maxOmissionNotes = 6
+
+func imageLabel(att llm.Attachment, shown int) string {
+	name := SanitizeNoteValue(att.Name)
+	if name == "" {
+		return ""
+	}
+
+	return fmt.Sprintf("[image %d: %q]", shown, name)
+}
+
+func notes(attachments []llm.Attachment, kept func(int) bool) []string {
+	var out []string
+	shown, omitted := 0, 0
+
+	for i, att := range attachments {
+		if kept(i) {
+			shown++
+			if label := imageLabel(att, shown); label != "" {
+				out = append(out, label)
+			}
+
 			continue
 		}
 
-		if !s.IsKept(part, i) {
-			notes = append(notes, NotShownNote(att, i+1))
+		omitted++
+		if omitted > maxOmissionNotes {
+			continue
+		}
+
+		if att.Omitted != "" {
+			out = append(out, OmittedNote(att, i+1))
+		} else {
+			out = append(out, NotShownNote(att, i+1))
 		}
 	}
 
-	return notes
+	if omitted > maxOmissionNotes {
+		out = append(out, fmt.Sprintf("[%d more attachments omitted]", omitted-maxOmissionNotes))
+	}
+
+	return out
+}
+
+// EstimateTokens includes the same labels and omission notes as the wire
+// mappers. Use the agent's conservative three bytes per text token.
+func EstimateTokens(attachments []llm.Attachment) int {
+	total := 0
+	for _, att := range attachments {
+		total += EstimateAttachmentTokens(att)
+	}
+
+	return total + NoteTokens(attachments)
+}
+
+// NoteTokens estimates the text added to an already selected result.
+func NoteTokens(attachments []llm.Attachment) int {
+	total := 0
+	for _, note := range notes(attachments, func(i int) bool { return attachments[i].HasData() }) {
+		total += (len(note) + 2) / 3
+	}
+
+	return total
+}
+
+// normalizeOmissions avoids retaining bytes on a record marked as omitted.
+func normalizeOmissions(attachments []llm.Attachment) []llm.Attachment {
+	var out []llm.Attachment
+
+	for i, att := range attachments {
+		if att.HasData() || (att.Omitted != "" && len(att.Data) == 0) {
+			continue
+		}
+
+		if out == nil {
+			out = slices.Clone(attachments)
+		}
+
+		out[i] = att.WithoutData(llm.OmissionEmpty)
+	}
+
+	if out != nil {
+		return out
+	}
+
+	return attachments
+}
+
+// Fit keeps the earliest images that fit and replaces the rest with omission
+// records. If even the notes exceed the budget, prioritize usable images.
+func Fit(attachments []llm.Attachment, budget int, reason llm.OmissionReason) []llm.Attachment {
+	if len(attachments) == 0 || budget <= 0 {
+		return nil
+	}
+
+	attachments = normalizeOmissions(attachments)
+	if EstimateTokens(attachments) <= budget {
+		return attachments
+	}
+
+	out := slices.Clone(attachments)
+	remaining := budget
+	shown := 0
+
+	for i, att := range out {
+		if !att.HasData() {
+			continue
+		}
+
+		cost := EstimateImageTokens(att.Data) + (len(imageLabel(att, shown+1))+2)/3
+		// The registry sees unvalidated results. Check candidates before
+		// charging them so damaged images cannot displace valid ones.
+		if reason == llm.OmissionResponseTooLarge && remaining > 0 {
+			out[i] = validate(att, nil)
+			if !out[i].HasData() {
+				continue
+			}
+		}
+
+		if cost > remaining {
+			out[i] = att.WithoutData(reason)
+			continue
+		}
+
+		remaining -= cost
+		shown++
+	}
+
+	if EstimateTokens(out) <= budget {
+		return out
+	}
+
+	return slices.DeleteFunc(out, func(att llm.Attachment) bool { return !att.HasData() })
 }
 
 // attachmentLabel builds a safe human-readable identifier for an attachment in
@@ -440,7 +521,30 @@ func NotShownNote(att llm.Attachment, ordinal int) string {
 // OmittedNote tells the model a specific attachment on this tool result is no
 // longer available.
 func OmittedNote(att llm.Attachment, ordinal int) string {
-	return fmt.Sprintf("[%s is not available]", attachmentLabel(att, ordinal))
+	var why string
+
+	switch att.Omitted {
+	case llm.OmissionTooLarge, llm.OmissionResponseTooLarge, llm.OmissionTruncated:
+		why = "exceeded the size limit"
+	case llm.OmissionDamaged:
+		why = "could not be decoded"
+	case llm.OmissionUnsupportedType:
+		why = "has an unsupported format"
+	case llm.OmissionLimitExceeded:
+		why = "exceeded the request limit"
+	case llm.OmissionDisabled, llm.OmissionNoVision:
+		why = "cannot be shown to this model"
+	case llm.OmissionCompacted:
+		why = "was removed during compaction"
+	case llm.OmissionEmpty:
+		why = "was empty"
+	case llm.OmissionNotPersisted:
+		why = "was not persisted"
+	default:
+		why = "is not available"
+	}
+
+	return fmt.Sprintf("[%s %s]", attachmentLabel(att, ordinal), why)
 }
 
 // SanitizeNoteValue makes an untrusted string (such as an MCP MIME type or

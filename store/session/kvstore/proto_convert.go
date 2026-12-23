@@ -21,7 +21,6 @@ import (
 
 	"google.golang.org/protobuf/types/known/structpb"
 
-	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 	"github.com/redpanda-data/ai-sdk-go/store/session"
 	llmpb "github.com/redpanda-data/ai-sdk-go/store/session/kvstore/proto/gen/go/redpanda/llm/v1"
@@ -222,16 +221,11 @@ func toProtoPart(p llm.Part) (*llmpb.Part, error) {
 		if len(v.Attachments) > 0 {
 			pbAttachments = make([]*llmpb.Attachment, len(v.Attachments))
 			for i, att := range v.Attachments {
-				reason := att.OmittedReason
-				if !att.Omitted && len(att.Data) > 0 {
-					reason = cmp.Or(reason, toolimage.ReasonNotPersisted)
-				}
-
 				pbAttachments[i] = &llmpb.Attachment{
 					Name:          att.Name,
 					MimeType:      att.MIMEType,
 					Omitted:       true,
-					OmittedReason: reason,
+					OmittedReason: string(att.WithoutData(llm.OmissionNotPersisted).Omitted),
 				}
 			}
 		}
@@ -331,10 +325,9 @@ func fromProtoPart(pb *llmpb.Part) (llm.Part, error) {
 				}
 
 				attachments[i] = llm.Attachment{
-					Name:          att.Name,
-					MIMEType:      att.MimeType,
-					Omitted:       att.Omitted,
-					OmittedReason: att.OmittedReason,
+					Name:     att.Name,
+					MIMEType: att.MimeType,
+					Omitted:  cmp.Or(llm.OmissionReason(att.OmittedReason), llm.OmissionNotPersisted),
 				}
 			}
 		}

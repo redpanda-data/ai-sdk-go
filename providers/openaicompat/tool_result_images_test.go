@@ -55,15 +55,15 @@ func TestToolResultImages(t *testing.T) {
 	first := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"page":1}`), false)
 	png := llm.Attachment{Name: "p1.png", MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)}
 	jpeg := llm.Attachment{Name: "p2.jpg", MIMEType: "image/jpeg", Data: toolimagetest.JPEG(1, 1)}
-	first.Attachments = []llm.Attachment{png, {Name: "old.png", MIMEType: "image/png", Omitted: true}}
+	first.Attachments = []llm.Attachment{png, {Name: "old.png", MIMEType: "image/png", Omitted: llm.OmissionNotPersisted}}
 	second := llm.NewToolResponsePart("call_2", "lookup", json.RawMessage(`{"ok":true}`), false)
 	third := llm.NewToolResponsePart("call_3", "read_page", json.RawMessage(`{"page":2}`), false)
 	third.Attachments = []llm.Attachment{jpeg, {Name: "broken.jpg", MIMEType: "image/jpeg", Data: []byte("not a jpeg")}}
 
 	assert.JSONEq(t, `[
-		{"role": "tool", "tool_call_id": "call_1", "content": "{\"page\":1}\n[attachment \"old.png\" (image/png) is not available]"},
+		{"role": "tool", "tool_call_id": "call_1", "content": "{\"page\":1}\n[image 1: \"p1.png\"]\n[attachment \"old.png\" (image/png) was not persisted]"},
 		{"role": "tool", "tool_call_id": "call_2", "content": "{\"ok\":true}"},
-		{"role": "tool", "tool_call_id": "call_3", "content": "{\"page\":2}\n[attachment \"broken.jpg\" (image/jpeg) could not be shown to this model]"},
+		{"role": "tool", "tool_call_id": "call_3", "content": "{\"page\":2}\n[image 1: \"p2.jpg\"]\n[attachment \"broken.jpg\" (image/jpeg) could not be shown to this model]"},
 		{"role": "user", "content": [
 			{"type": "text", "text": "Images from the result of tool call call_1 (read_page):"},
 			{"type": "image_url", "image_url": {"url": "`+toolimage.DataURL(png)+`"}},

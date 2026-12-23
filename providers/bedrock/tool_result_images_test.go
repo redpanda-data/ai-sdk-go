@@ -86,15 +86,16 @@ func TestToolResultImageNotes(t *testing.T) {
 	resp.Attachments = []llm.Attachment{
 		{Name: "kept.png", MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)},
 		{Name: "bad.bmp", MIMEType: "image/bmp", Data: []byte("bmp")},
-		{Name: "gone.png", MIMEType: "image/png", Omitted: true},
+		{Name: "gone.png", MIMEType: "image/png", Omitted: llm.OmissionNotPersisted},
 	}
 
 	content := toolResultContent(t, newMapper(t), resp)
 
-	require.Len(t, content, 4)
-	assert.Equal(t, `[attachment "bad.bmp" (image/bmp) could not be shown to this model]`, textOf(t, content[1]))
-	assert.Equal(t, `[attachment "gone.png" (image/png) is not available]`, textOf(t, content[2]))
-	assert.IsType(t, &types.ToolResultContentBlockMemberImage{}, content[3])
+	require.Len(t, content, 5)
+	assert.Equal(t, `[image 1: "kept.png"]`, textOf(t, content[1]))
+	assert.Equal(t, `[attachment "bad.bmp" (image/bmp) could not be shown to this model]`, textOf(t, content[2]))
+	assert.Equal(t, `[attachment "gone.png" (image/png) was not persisted]`, textOf(t, content[3]))
+	assert.IsType(t, &types.ToolResultContentBlockMemberImage{}, content[4])
 
 	textOnly := newMapper(t)
 	textOnly.noImageInput = true
@@ -104,7 +105,7 @@ func TestToolResultImageNotes(t *testing.T) {
 	require.Len(t, content, 4)
 	assert.Equal(t, `[attachment "kept.png" (image/png) could not be shown to this model]`, textOf(t, content[1]))
 	assert.Equal(t, `[attachment "bad.bmp" (image/bmp) could not be shown to this model]`, textOf(t, content[2]))
-	assert.Equal(t, `[attachment "gone.png" (image/png) is not available]`, textOf(t, content[3]))
+	assert.Equal(t, `[attachment "gone.png" (image/png) was not persisted]`, textOf(t, content[3]))
 }
 
 func TestToolResultImagesPerRequestLimit(t *testing.T) {
@@ -157,10 +158,10 @@ func TestToolResultImagesPerRequestLimit(t *testing.T) {
 
 	assert.Equal(t, 5, olderImages)
 	assert.Equal(t, 15, newerImages)
-	// 1 JSON block + 10 per-attachment not-shown notes.
-	assert.Len(t, olderTexts, 11)
+	// JSON, six individual notes and a summary.
+	assert.Len(t, olderTexts, 8)
 	assert.Contains(t, olderTexts, `[attachment 6 (image/png) could not be shown to this model]`)
-	assert.Contains(t, olderTexts, `[attachment 15 (image/png) could not be shown to this model]`)
+	assert.Contains(t, olderTexts, `[4 more attachments omitted]`)
 	assert.Equal(t, []string{"{}"}, newerTexts)
 }
 

@@ -22,21 +22,41 @@ import (
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
-// modelAcceptsToolImages reports whether the agent's model can receive image
-// attachments. A nil model (only possible in unit tests constructing LLMAgent
-// literals directly) defaults to accepting them so helper tests stay concise.
-func (a *LLMAgent) modelAcceptsToolImages() bool {
-	if a.config.model == nil {
-		return true
+// attachmentTypes filters before allocating request slots. Vision alone does
+// not imply support for every format or for images inside a tool response.
+func (a *LLMAgent) attachmentTypes() ([]string, llm.OmissionReason) {
+	if a.config.toolAttachments.Disabled {
+		return nil, llm.OmissionDisabled
 	}
 
-	return a.config.model.Capabilities().Vision
+	model := a.config.model
+	if model != nil && !model.Capabilities().Vision {
+		return nil, llm.OmissionNoVision
+	}
+
+	support, ok := model.(llm.ToolAttachmentSupport)
+	if !ok {
+		return toolimage.SupportedTypes, ""
+	}
+	var accepted []string
+
+	for _, mimeType := range toolimage.SupportedTypes {
+		if support.SupportsToolAttachment(mimeType) {
+			accepted = append(accepted, mimeType)
+		}
+	}
+
+	if len(accepted) == 0 {
+		return nil, llm.OmissionNoVision
+	}
+
+	return accepted, ""
 }
 
 // withoutAttachments returns a copy of part with every live attachment marked
-// omitted using reason. Returns part unchanged when it carries no live bytes.
-func withoutAttachments(part *llm.ToolResponsePart, reason string) *llm.ToolResponsePart {
-	if toolimage.CountLive(part.Attachments) == 0 {
+// omitted using reason.
+func withoutAttachments(part *llm.ToolResponsePart, reason llm.OmissionReason) *llm.ToolResponsePart {
+	if len(part.Attachments) == 0 {
 		return part
 	}
 
@@ -54,19 +74,16 @@ func withoutAttachments(part *llm.ToolResponsePart, reason string) *llm.ToolResp
 //   - otherwise, damaged, oversized, unsupported, or over-limit attachments
 //     are marked omitted while preserving slice order and attachment names.
 func (a *LLMAgent) collectAttachments(part *llm.ToolResponsePart) *llm.ToolResponsePart {
-	if toolimage.CountLive(part.Attachments) == 0 {
+	if len(part.Attachments) == 0 {
 		return part
 	}
 
-	if a.config.toolAttachments.Disabled {
-		return withoutAttachments(part, toolimage.ReasonDisabled)
+	accepted, reason := a.attachmentTypes()
+	if reason != "" {
+		return withoutAttachments(part, reason)
 	}
 
-	if !a.modelAcceptsToolImages() {
-		return withoutAttachments(part, toolimage.ReasonNoVision)
-	}
-
-	collected := toolimage.Collect(part.Attachments, a.config.toolAttachments.MaxPerRequest)
+	collected := toolimage.Collect(part.Attachments, a.config.toolAttachments.MaxPerRequest, accepted...)
 	if slices.EqualFunc(part.Attachments, collected, attachmentsEqual) {
 		return part
 	}
@@ -81,7 +98,6 @@ func attachmentsEqual(a, b llm.Attachment) bool {
 	return a.Name == b.Name &&
 		a.MIMEType == b.MIMEType &&
 		a.Omitted == b.Omitted &&
-		a.OmittedReason == b.OmittedReason &&
 		slices.Equal(a.Data, b.Data)
 }
 
@@ -97,41 +113,51 @@ func countToolAttachments(msgs []llm.Message) int {
 	return count
 }
 
+func hasToolAttachments(msgs []llm.Message) bool {
+	for _, msg := range msgs {
+		for _, p := range msg.Content {
+			if resp, ok := p.(*llm.ToolResponsePart); ok && resp != nil && len(resp.Attachments) > 0 {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
 // sentHistory returns msgs as the next model request carries them, applying
 // attachment disablement, vision capability, and per-request selection limits
 // without mutating msgs. While attachments fit, previously sent history stays
 // untouched so prompt-prefix caching and reasoning replay remain stable.
 func (a *LLMAgent) sentHistory(msgs []llm.Message) []llm.Message {
-	if countToolAttachments(msgs) == 0 {
+	if !hasToolAttachments(msgs) {
 		return msgs
 	}
 
-	if a.config.toolAttachments.Disabled {
-		return omitAllToolAttachments(msgs, toolimage.ReasonDisabled)
-	}
+	accepted, reason := a.attachmentTypes()
 
-	if !a.modelAcceptsToolImages() {
-		return omitAllToolAttachments(msgs, toolimage.ReasonNoVision)
+	var sel toolimage.Selection
+	if reason == "" {
+		sel = toolimage.SelectWithLimit(msgs, a.config.toolAttachments.MaxPerRequest, accepted...)
+		reason = llm.OmissionLimitExceeded
 	}
-
-	sel := toolimage.SelectWithLimit(msgs, a.config.toolAttachments.MaxPerRequest)
 
 	out := msgs
 	copied := false
 
-	for i := range msgs {
+	for i, msg := range msgs {
 		var content []llm.Part
 
-		for j, p := range msgs[i].Content {
+		for j, p := range msg.Content {
 			part, ok := p.(*llm.ToolResponsePart)
-			if !ok || part == nil || toolimage.CountLive(part.Attachments) == 0 {
+			if !ok || part == nil || len(part.Attachments) == 0 {
 				continue
 			}
 
 			var updated []llm.Attachment
 
 			for k, att := range part.Attachments {
-				if !att.HasData() || sel.IsKept(part, k) {
+				if (att.Omitted != "" && len(att.Data) == 0) || sel.IsKept(part, k) {
 					continue
 				}
 
@@ -139,7 +165,7 @@ func (a *LLMAgent) sentHistory(msgs []llm.Message) []llm.Message {
 					updated = slices.Clone(part.Attachments)
 				}
 
-				updated[k] = toolimage.Omit(att, toolimage.ReasonLimitExceeded)
+				updated[k] = att.WithoutData(reason)
 			}
 
 			if updated == nil {
@@ -147,7 +173,7 @@ func (a *LLMAgent) sentHistory(msgs []llm.Message) []llm.Message {
 			}
 
 			if content == nil {
-				content = slices.Clone(msgs[i].Content)
+				content = slices.Clone(msg.Content)
 			}
 
 			clone := *part
@@ -164,36 +190,77 @@ func (a *LLMAgent) sentHistory(msgs []llm.Message) []llm.Message {
 		}
 	}
 
+	if copied {
+		return a.afterHistoryEdit(msgs, out)
+	}
+
 	return out
 }
 
-func omitAllToolAttachments(msgs []llm.Message, reason string) []llm.Message {
+func (a *LLMAgent) checksThinkingPrefix() bool {
+	checker, ok := a.config.model.(llm.ThinkingPrefixChecker)
+	return ok && checker.ChecksThinkingPrefix()
+}
+
+// afterHistoryEdit keeps signed reasoning only through the unchanged prefix.
+// Both selection and compaction copy edited parts and share untouched ones.
+func (a *LLMAgent) afterHistoryEdit(before, after []llm.Message) []llm.Message {
+	if a.checksThinkingPrefix() {
+		for i := range after {
+			if i >= len(before) || !slices.Equal(before[i].Content, after[i].Content) {
+				return discardReasoning(after, i)
+			}
+		}
+	}
+
+	return after
+}
+
+// resumeHistory handles the one-time loss of bytes on session reload before
+// any new reasoning is generated against the restored conversation.
+func (a *LLMAgent) resumeHistory(msgs []llm.Message) []llm.Message {
+	msgs = a.sentHistory(msgs)
+	if a.checksThinkingPrefix() {
+		for i, msg := range msgs {
+			for _, resp := range msg.ToolResponses() {
+				for _, att := range resp.Attachments {
+					if att.Omitted == llm.OmissionNotPersisted {
+						return discardReasoning(msgs, i+1)
+					}
+				}
+			}
+		}
+	}
+
+	return msgs
+}
+
+func discardReasoning(msgs []llm.Message, start int) []llm.Message {
+	isReasoning := func(p llm.Part) bool {
+		_, ok := p.(*llm.ReasoningPart)
+		return ok
+	}
+
 	out := msgs
 	copied := false
 
-	for i := range msgs {
-		var content []llm.Part
-
-		for j, p := range msgs[i].Content {
-			part, ok := p.(*llm.ToolResponsePart)
-			if !ok || part == nil || toolimage.CountLive(part.Attachments) == 0 {
-				continue
-			}
-
-			if content == nil {
-				content = slices.Clone(msgs[i].Content)
-			}
-
-			content[j] = withoutAttachments(part, reason)
+	for i := start; i < len(msgs); i++ {
+		msg := msgs[i]
+		if msg.Role != llm.RoleAssistant || !slices.ContainsFunc(msg.Content, isReasoning) {
+			continue
 		}
 
-		if content != nil {
-			if !copied {
-				out, copied = slices.Clone(msgs), true
-			}
-
-			out[i].Content = content
+		if !copied {
+			out = slices.Clone(msgs)
+			copied = true
 		}
+
+		content := slices.DeleteFunc(slices.Clone(msg.Content), isReasoning)
+		if len(content) == 0 {
+			content = []llm.Part{llm.NewTextPart("[reasoning omitted]")}
+		}
+
+		out[i].Content = content
 	}
 
 	return out

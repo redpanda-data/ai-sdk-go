@@ -789,8 +789,8 @@ func TestRun_LogsDroppedAttachments(t *testing.T) {
 						ID:   "c2",
 						Name: "page",
 						Attachments: []llm.Attachment{
-							{Name: "a.png", MIMEType: "image/png", Omitted: true},
-							{Name: "b.png", MIMEType: "image/png", Omitted: true},
+							{Name: "a.png", MIMEType: "image/png", Omitted: llm.OmissionNotPersisted},
+							{Name: "b.png", MIMEType: "image/png", Omitted: llm.OmissionNotPersisted},
 						},
 					}}, nil) &&
 					yield(agent.CompactionEvent{Report: agent.CompactionReport{PrunedResults: 1}}, nil) &&

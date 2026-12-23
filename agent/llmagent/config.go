@@ -255,16 +255,16 @@ func WithToolResultLimit(tokens int) Option {
 // ToolAttachmentsConfig configures how the agent handles binary attachments
 // (such as images) returned by tools. Zero values select defaults (enabled
 // when the model supports vision, bounded by provider and request safety
-// limits). A struct rather than functional options so fields can be added
-// without breaking callers.
+// limits).
 type ToolAttachmentsConfig struct {
-	// Disabled drops tool attachments at collection time and omits any
-	// attachments already present in session history from model requests.
+	// Disabled drops tool attachments at collection time and removes
+	// attachment bytes from session history when the agent runs.
 	Disabled bool
 
 	// MaxPerRequest caps how many attachments a single model request carries
-	// (newest first). Zero selects the SDK default; provider limits always
-	// apply as an upper bound.
+	// (newest results first). Zero uses the SDK limit of 20 images. The 6 MB
+	// total byte limit also applies. The agent releases older payloads that
+	// no longer fit, even when compaction is disabled.
 	MaxPerRequest int
 }
 

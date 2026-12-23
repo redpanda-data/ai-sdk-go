@@ -436,39 +436,10 @@ func (*registry) enforceResponseSizeLimit(res Result, config *Config) (Result, e
 		return res, nil // No limit configured
 	}
 
-	// Rough token estimation: ~4 characters per token for JSON, plus image patch tokens.
-	jsonTokens := len(res.Output) / 4
-	attTokens := make([]int, len(res.Attachments))
-	totalTokens := jsonTokens
-
-	for i, att := range res.Attachments {
-		attTokens[i] = toolimage.EstimateAttachmentTokens(att)
-		totalTokens += attTokens[i]
-	}
-
-	if totalTokens <= config.MaxResponseTokens {
-		return res, nil // Within limits
-	}
-
-	// When the JSON payload fits on its own, shed attachments from the end
-	// until within budget while preserving per-attachment omission metadata.
-	if jsonTokens <= config.MaxResponseTokens && len(res.Attachments) > 0 {
-		attachments := slices.Clone(res.Attachments)
-		remaining := totalTokens
-
-		for i := len(attachments) - 1; i >= 0 && remaining > config.MaxResponseTokens; i-- {
-			if attTokens[i] == 0 {
-				continue
-			}
-
-			attachments[i] = toolimage.Omit(attachments[i], toolimage.ReasonResponseTooLarge)
-			remaining -= attTokens[i]
-		}
-
-		return Result{
-			Output:      res.Output,
-			Attachments: attachments,
-		}, nil
+	jsonTokens := (len(res.Output) + 3) / 4
+	if jsonTokens <= config.MaxResponseTokens {
+		res.Attachments = toolimage.Fit(res.Attachments, config.MaxResponseTokens-jsonTokens, llm.OmissionResponseTooLarge)
+		return res, nil
 	}
 
 	// JSON output itself is too large - create fallback response and omit attachments.
@@ -481,7 +452,7 @@ func (*registry) enforceResponseSizeLimit(res Result, config *Config) (Result, e
 		"error":   "response_too_large",
 		"message": message,
 		"details": map[string]any{
-			"estimated_tokens": totalTokens,
+			"estimated_tokens": jsonTokens + toolimage.EstimateTokens(res.Attachments),
 			"max_tokens":       config.MaxResponseTokens,
 		},
 	}
@@ -491,9 +462,12 @@ func (*registry) enforceResponseSizeLimit(res Result, config *Config) (Result, e
 		return Result{}, err
 	}
 
+	omitted := toolimage.OmitAll(res.Attachments, llm.OmissionResponseTooLarge)
+	remaining := config.MaxResponseTokens - (len(payload)+3)/4
+
 	return Result{
 		Output:      payload,
-		Attachments: toolimage.OmitAll(res.Attachments, toolimage.ReasonResponseTooLarge),
+		Attachments: toolimage.Fit(omitted, remaining, llm.OmissionResponseTooLarge),
 	}, nil
 }
 

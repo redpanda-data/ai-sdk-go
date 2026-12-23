@@ -59,7 +59,7 @@ func TestExtractAttachments(t *testing.T) {
 	payload, err := json.Marshal(result)
 	require.NoError(t, err)
 	assert.NotContains(t, string(payload), base64.StdEncoding.EncodeToString([]byte(pngMagic)))
-	assert.Contains(t, string(payload), `attachment \"image-1\" (image/png) is attached`)
+	assert.Contains(t, string(payload), `attachment \"image-1\" (image/png)]`)
 }
 
 func TestExtractAttachmentsEmbeddedResource(t *testing.T) {
@@ -91,7 +91,7 @@ func TestExtractAttachmentsEmbeddedResource(t *testing.T) {
 	assert.Equal(t, "image/png", attachments[0].MIMEType)
 	assert.Equal(t, []byte(pngMagic), attachments[0].Data)
 
-	assert.Equal(t, `[attachment "file:///tmp/before.png" (image/png) is attached to this tool result]`, noteText(t, result.Content[0]))
+	assert.Equal(t, `[attachment "file:///tmp/before.png" (image/png)]`, noteText(t, result.Content[0]))
 
 	// Text embedded resource stays untouched.
 	textRes, ok := result.Content[1].(*sdkmcp.EmbeddedResource)
@@ -149,7 +149,7 @@ func TestExtractAttachmentsAllowList(t *testing.T) {
 
 			require.Len(t, attachments, 1)
 			assert.Equal(t, tc.want, attachments[0].MIMEType)
-			assert.Equal(t, `[attachment "image-1" (`+tc.want+`) is attached to this tool result]`, text)
+			assert.Equal(t, `[attachment "image-1" (`+tc.want+`)]`, text)
 		})
 	}
 }
@@ -183,7 +183,7 @@ func TestExtractAttachmentsNumbersEveryImage(t *testing.T) {
 	require.Len(t, attachments, 1)
 	assert.Equal(t, "image-2", attachments[0].Name)
 	assert.Equal(t, `[attachment "image-1" (image/svg+xml) was not attached: unsupported image type]`, noteText(t, result.Content[0]))
-	assert.Equal(t, `[attachment "image-2" (image/png) is attached to this tool result]`, noteText(t, result.Content[1]))
+	assert.Equal(t, `[attachment "image-2" (image/png)]`, noteText(t, result.Content[1]))
 }
 
 func TestDropAttachments(t *testing.T) {

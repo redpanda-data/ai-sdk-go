@@ -23,7 +23,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
 	"github.com/redpanda-data/ai-sdk-go/internal/toolimage/toolimagetest"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 	"github.com/redpanda-data/ai-sdk-go/tool"
@@ -111,7 +110,7 @@ func (r *omittingRegistry) Execute(ctx context.Context, req *llm.ToolRequestPart
 	resp, err := r.Registry.Execute(ctx, req)
 	if resp != nil {
 		resp.Attachments = append(resp.Attachments,
-			llm.Attachment{Name: "prior.png", MIMEType: "image/png", Omitted: true, OmittedReason: toolimage.ReasonCompacted},
+			llm.Attachment{Name: "prior.png", MIMEType: "image/png", Omitted: llm.OmissionCompacted},
 		)
 	}
 
@@ -138,8 +137,8 @@ func TestWrappedToolsKeepOmittedAttachments(t *testing.T) {
 	require.Len(t, resp.Attachments, 2)
 	assert.True(t, resp.Attachments[0].HasData())
 	assert.Equal(t, "prior.png", resp.Attachments[1].Name)
-	assert.True(t, resp.Attachments[1].Omitted)
-	assert.Equal(t, toolimage.ReasonCompacted, resp.Attachments[1].OmittedReason)
+	assert.NotEmpty(t, resp.Attachments[1].Omitted)
+	assert.Equal(t, llm.OmissionCompacted, resp.Attachments[1].Omitted)
 }
 
 func TestRegistryMaxResponseTokensEnforcesAttachments(t *testing.T) {
@@ -163,8 +162,8 @@ func TestRegistryMaxResponseTokensEnforcesAttachments(t *testing.T) {
 		assert.JSONEq(t, `{"ok":true}`, string(resp.Result))
 		require.Len(t, resp.Attachments, 1)
 		assert.Empty(t, resp.Attachments[0].Data)
-		assert.True(t, resp.Attachments[0].Omitted)
-		assert.Equal(t, toolimage.ReasonResponseTooLarge, resp.Attachments[0].OmittedReason)
+		assert.NotEmpty(t, resp.Attachments[0].Omitted)
+		assert.Equal(t, llm.OmissionResponseTooLarge, resp.Attachments[0].Omitted)
 		assert.Equal(t, "big.png", resp.Attachments[0].Name)
 	})
 
@@ -185,7 +184,7 @@ func TestRegistryMaxResponseTokensEnforcesAttachments(t *testing.T) {
 		assert.Contains(t, string(resp.Result), `"response_too_large"`)
 		require.Len(t, resp.Attachments, 1)
 		assert.Empty(t, resp.Attachments[0].Data)
-		assert.True(t, resp.Attachments[0].Omitted)
-		assert.Equal(t, toolimage.ReasonResponseTooLarge, resp.Attachments[0].OmittedReason)
+		assert.NotEmpty(t, resp.Attachments[0].Omitted)
+		assert.Equal(t, llm.OmissionResponseTooLarge, resp.Attachments[0].Omitted)
 	})
 }

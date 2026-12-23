@@ -94,12 +94,7 @@ func Part(part llm.Part) int {
 			return 0
 		}
 
-		total := Text(p.Name) + Text(string(p.Result))
-		for _, att := range p.Attachments {
-			total += Attachment(att)
-		}
-
-		return total
+		return Text(p.Name) + Text(string(p.Result)) + toolimage.EstimateTokens(p.Attachments)
 
 	default:
 		raw, err := json.Marshal(part)

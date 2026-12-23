@@ -116,7 +116,7 @@ func takeAttachments(result *sdkmcp.CallToolResult, keep bool) []llm.Attachment 
 			note = fmt.Sprintf("[attachment %q (%s) was not attached to this tool result]", name, mimeType)
 		default:
 			attachments = append(attachments, llm.Attachment{Name: name, MIMEType: mimeType, Data: data})
-			note = fmt.Sprintf("[attachment %q (%s) is attached to this tool result]", name, mimeType)
+			note = fmt.Sprintf("[attachment %q (%s)]", name, mimeType)
 		}
 
 		result.Content[i] = &sdkmcp.TextContent{Text: note}

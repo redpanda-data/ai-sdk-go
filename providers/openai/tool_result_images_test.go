@@ -51,7 +51,7 @@ func TestToolResultImages(t *testing.T) {
 	resp.Attachments = []llm.Attachment{
 		png,
 		{Name: "raw.tiff", MIMEType: "image/tiff", Data: []byte("tiff")},
-		{Name: "prior.png", MIMEType: "image/png", Omitted: true},
+		{Name: "prior.png", MIMEType: "image/png", Omitted: llm.OmissionNotPersisted},
 	}
 
 	assert.JSONEq(t, `{
@@ -59,8 +59,9 @@ func TestToolResultImages(t *testing.T) {
 		"call_id": "call_1",
 		"output": [
 			{"type": "input_text", "text": "{\"text\":\"page\"}"},
+			{"type": "input_text", "text": "[image 1: \"kept.png\"]"},
 			{"type": "input_text", "text": "[attachment \"raw.tiff\" (image/tiff) could not be shown to this model]"},
-			{"type": "input_text", "text": "[attachment \"prior.png\" (image/png) is not available]"},
+			{"type": "input_text", "text": "[attachment \"prior.png\" (image/png) was not persisted]"},
 			{"type": "input_image", "image_url": "`+toolimage.DataURL(png)+`"}
 		]
 	}`, functionCallOutputJSON(t, NewRequestMapper(&Config{}), resp))

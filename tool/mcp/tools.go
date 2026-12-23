@@ -67,11 +67,6 @@ func (c *clientImpl) ListTools(context.Context) ([]llm.ToolDefinition, error) {
 	return tools, nil
 }
 
-// ExecuteTool executes a tool on the MCP server.
-//
-// The toolName should be the namespaced name from ListTools() (e.g., "github__create-issue").
-// The client automatically strips the namespace prefix before calling the MCP server.
-//
 type attachmentMode int
 
 const (
@@ -80,6 +75,11 @@ const (
 	attachmentsExtract
 )
 
+// ExecuteTool executes a tool on the MCP server.
+//
+// The toolName should be the namespaced name from ListTools() (e.g., "github__create-issue").
+// The client automatically strips the namespace prefix before calling the MCP server.
+//
 // Example:
 //
 //	tools, _ := client.ListTools(ctx)

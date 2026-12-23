@@ -85,11 +85,30 @@ type ToolResponsePart struct {
 	Attachments []Attachment `json:"attachments,omitempty"`
 }
 
+// OmissionReason describes why an attachment has no usable payload.
+// The empty value means no omission has been recorded.
+type OmissionReason string
+
+// Standard attachment omission reasons.
+const (
+	OmissionEmpty            OmissionReason = "empty"
+	OmissionUnsupportedType  OmissionReason = "unsupported_type"
+	OmissionTooLarge         OmissionReason = "too_large"
+	OmissionDamaged          OmissionReason = "damaged"
+	OmissionLimitExceeded    OmissionReason = "limit_exceeded"
+	OmissionDisabled         OmissionReason = "disabled"
+	OmissionNoVision         OmissionReason = "model_no_vision"
+	OmissionTruncated        OmissionReason = "truncated"
+	OmissionCompacted        OmissionReason = "compacted"
+	OmissionResponseTooLarge OmissionReason = "response_too_large"
+	OmissionNotPersisted     OmissionReason = "not_persisted"
+)
+
 // Attachment is one binary attachment (such as an image) returned beside a
 // tool result. JSON serialization never emits raw Data bytes; instead, any
 // attachment carrying Data is serialized as Omitted so logs, events, and JSON
 // session stores preserve attachment identity without leaking binary blobs.
-type Attachment struct {
+type Attachment struct { //nolint:recvcheck // MarshalJSON must cover values in interfaces. UnmarshalJSON must replace the receiver.
 	// Name identifies this attachment within the tool result (e.g. a filename,
 	// MCP resource URI, or logical label such as "before.png" or "image-1").
 	Name string `json:"name,omitempty"`
@@ -100,32 +119,47 @@ type Attachment struct {
 	// Data holds the raw attachment bytes. Never marshaled to JSON.
 	Data []byte `json:"-"`
 
-	// Omitted reports that the attachment's bytes are unavailable (for example,
-	// stripped during JSON serialization, not persisted by a session store,
-	// dropped by size or type limits, or evicted during compaction).
-	Omitted bool `json:"omitted,omitempty"`
-
-	// OmittedReason optionally explains why Data was omitted.
-	OmittedReason string `json:"omitted_reason,omitempty"`
+	// Omitted is the reason Data is unavailable. Leave it empty when providing Data.
+	Omitted OmissionReason `json:"omitted,omitempty"`
 }
 
-// HasData reports whether a carries non-omitted payload bytes.
+// HasData reports whether a carries usable bytes.
 func (a Attachment) HasData() bool {
-	return !a.Omitted && len(a.Data) > 0
+	return a.Omitted == "" && len(a.Data) > 0
 }
 
-// MarshalJSON encodes a without binary bytes, marking an un-omitted attachment
-// that carried Data as omitted so deserialized copies know its payload is
-// unavailable.
-func (a Attachment) MarshalJSON() ([]byte, error) {
-	type plain Attachment
-
-	out := plain(a)
-	if len(a.Data) > 0 && !out.Omitted {
-		out.Omitted = true
+// WithoutData returns a metadata-only copy, preserving an earlier omission.
+func (a Attachment) WithoutData(reason OmissionReason) Attachment {
+	if a.Omitted == "" {
+		a.Omitted = reason
+		if len(a.Data) == 0 || reason == "" {
+			a.Omitted = OmissionEmpty
+		}
 	}
 
-	return json.Marshal(out)
+	a.Data = nil
+
+	return a
+}
+
+// MarshalJSON preserves attachment metadata without serializing the bytes.
+func (a Attachment) MarshalJSON() ([]byte, error) {
+	type plain Attachment
+	return json.Marshal(plain(a.WithoutData(OmissionNotPersisted)))
+}
+
+// UnmarshalJSON resets any existing bytes when a decoder reuses an attachment.
+func (a *Attachment) UnmarshalJSON(data []byte) error {
+	type plain Attachment
+
+	var decoded plain
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+
+	*a = Attachment(decoded).WithoutData(OmissionNotPersisted)
+
+	return nil
 }
 
 // ToolSearchPart preserves one provider-hosted discovery call or result in
@@ -435,13 +469,8 @@ func cloneAttachments(in []Attachment) []Attachment {
 
 	out := make([]Attachment, len(in))
 	for i, att := range in {
-		out[i] = Attachment{
-			Name:          att.Name,
-			MIMEType:      att.MIMEType,
-			Data:          slices.Clone(att.Data),
-			Omitted:       att.Omitted,
-			OmittedReason: att.OmittedReason,
-		}
+		out[i] = att
+		out[i].Data = slices.Clone(att.Data)
 	}
 
 	return out

@@ -29,8 +29,8 @@ import (
 )
 
 // Compaction internals. When the counted request crosses the trigger line,
-// already-read tool results are pruned to markers first, then the oldest
-// turns are dropped, reducing toward target. Messages after the last
+// already-read attachments are evicted first, followed by large text results
+// and the oldest turns, reducing toward target. Messages after the last
 // assistant message (the unread frontier) are never touched. Every invariant
 // is enforced by a test in compaction_test.go.
 const (
@@ -260,8 +260,16 @@ func compactMessages(msgs []llm.Message, fixedTokens, target, keepRecent, minTai
 				continue
 			}
 
-			counted -= tokens.Attachment(att)
-			attachments[k] = toolimage.Omit(att, toolimage.ReasonCompacted)
+			before := toolimage.NoteTokens(attachments) + tokens.Attachment(att)
+			attachments[k] = att.WithoutData(llm.OmissionCompacted)
+
+			saved := before - toolimage.NoteTokens(attachments)
+			if saved <= 0 {
+				attachments[k] = att
+				continue
+			}
+
+			counted -= saved
 			evicted++
 		}
 
@@ -309,7 +317,7 @@ func compactMessages(msgs []llm.Message, fixedTokens, target, keepRecent, minTai
 			Name:        part.Name,
 			Result:      marshalMarker(part, markerPruned),
 			IsError:     part.IsError,
-			Attachments: toolimage.OmitAll(part.Attachments, toolimage.ReasonCompacted),
+			Attachments: toolimage.OmitAll(part.Attachments, llm.OmissionCompacted),
 		}
 		content := slices.Clone(msgs[ref.msg].Content)
 		content[ref.part] = replacement
@@ -435,7 +443,8 @@ func (a *LLMAgent) ensureFits(sess *session.State, fixedTokens int) (compactionS
 
 	if stats.changed() {
 		stats.droppedAttachments = beforeAttachments - countToolAttachments(msgs)
-		sess.Messages = msgs
+		sess.Messages = a.afterHistoryEdit(sent, msgs)
+		stats.afterTokens = fixedTokens + tokens.History(sess.Messages)
 	}
 
 	if stats.afterTokens > b.hardLimit {
@@ -461,7 +470,8 @@ func (a *LLMAgent) reduceAfterOverflow(sess *session.State, fixedTokens int) (co
 	msgs, stats := compactMessages(sent, fixedTokens, hardTarget, 0, 0)
 	if stats.changed() {
 		stats.droppedAttachments = beforeAttachments - countToolAttachments(msgs)
-		sess.Messages = msgs
+		sess.Messages = a.afterHistoryEdit(sent, msgs)
+		stats.afterTokens = fixedTokens + tokens.History(sess.Messages)
 	}
 
 	return stats, stats.afterTokens < countedAtFailure
@@ -482,9 +492,9 @@ func compactionReport(started time.Time, phase agent.CompactionPhase, stats comp
 	after.MaxContextSize = b.window
 
 	return agent.CompactionReport{
-		At:              started.UTC(),
-		Duration:        time.Since(started),
-		Phase:           phase,
+		At:                 started.UTC(),
+		Duration:           time.Since(started),
+		Phase:              phase,
 		PrunedResults:      stats.prunedResults,
 		DroppedMessages:    stats.droppedMessages,
 		DroppedAttachments: stats.droppedAttachments,

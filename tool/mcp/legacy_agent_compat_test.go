@@ -477,7 +477,7 @@ func TestLegacyClientAgentResultsStayContentArrays(t *testing.T) {
 			rich := registryAgentResults(state, "old__rich")
 			require.Len(t, rich, 1)
 			assert.False(t, rich[0].IsError, string(rich[0].Result))
-			assert.JSONEq(t, `[{"type":"text","text":"first"},{"type":"text","text":"[attachment \"image-1\" (image/png) is attached to this tool result]"}]`, string(rich[0].Result))
+			assert.JSONEq(t, `[{"type":"text","text":"first"},{"type":"text","text":"[attachment \"image-1\" (image/png)]"}]`, string(rich[0].Result))
 			require.Len(t, rich[0].Attachments, 1)
 			assert.Equal(t, "image-1", rich[0].Attachments[0].Name)
 			assert.Equal(t, "image/png", rich[0].Attachments[0].MIMEType)

@@ -21,7 +21,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 	"github.com/redpanda-data/ai-sdk-go/store/session"
 	llmpb "github.com/redpanda-data/ai-sdk-go/store/session/kvstore/proto/gen/go/redpanda/llm/v1"
@@ -99,7 +98,7 @@ func TestProtoPart_ToolResponseAttachmentsBecomeOmitted(t *testing.T) {
 
 	resp := llm.NewToolResponsePart("call_1", "read_page", []byte(`{"page":1}`), false)
 	resp.Attachments = []llm.Attachment{
-		{Name: "before.png", MIMEType: "image/png", Omitted: true, OmittedReason: toolimage.ReasonCompacted},
+		{Name: "before.png", MIMEType: "image/png", Omitted: llm.OmissionCompacted},
 		{Name: "after.png", MIMEType: "image/png", Data: []byte("png")},
 		{Name: "thumb.jpg", MIMEType: "image/jpeg", Data: []byte("jpeg")},
 	}
@@ -122,9 +121,9 @@ func TestProtoPart_ToolResponseAttachmentsBecomeOmitted(t *testing.T) {
 	parts := got.Messages[0].ToolResponses()
 	require.Len(t, parts, 1)
 	assert.Equal(t, []llm.Attachment{
-		{Name: "before.png", MIMEType: "image/png", Omitted: true, OmittedReason: toolimage.ReasonCompacted},
-		{Name: "after.png", MIMEType: "image/png", Omitted: true, OmittedReason: toolimage.ReasonNotPersisted},
-		{Name: "thumb.jpg", MIMEType: "image/jpeg", Omitted: true, OmittedReason: toolimage.ReasonNotPersisted},
+		{Name: "before.png", MIMEType: "image/png", Omitted: llm.OmissionCompacted},
+		{Name: "after.png", MIMEType: "image/png", Omitted: llm.OmissionNotPersisted},
+		{Name: "thumb.jpg", MIMEType: "image/jpeg", Omitted: llm.OmissionNotPersisted},
 	}, parts[0].Attachments)
 	assert.JSONEq(t, `{"page":1}`, string(parts[0].Result))
 }

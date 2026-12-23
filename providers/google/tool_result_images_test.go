@@ -68,7 +68,7 @@ func TestToolResultImagesNative(t *testing.T) {
 
 	require.Len(t, parts, 2)
 	require.NotNil(t, parts[0].FunctionResponse)
-	assert.Equal(t, map[string]any{"page": float64(1)}, parts[0].FunctionResponse.Response)
+	assert.Equal(t, map[string]any{"page": float64(1), "image_notes": []string{`[image 1: "page1.png"]`}}, parts[0].FunctionResponse.Response)
 	assert.Equal(t, []*genai.FunctionResponsePart{{InlineData: &genai.FunctionResponseBlob{MIMEType: "image/png", Data: testPNG}}},
 		parts[0].FunctionResponse.Parts)
 	assert.Empty(t, parts[1].FunctionResponse.Parts)
@@ -98,16 +98,16 @@ func TestToolResultImagesOmitted(t *testing.T) {
 
 	resp := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`null`), false)
 	resp.Attachments = []llm.Attachment{
-		{Name: "p1.png", MIMEType: "image/png", Omitted: true},
-		{Name: "p2.png", MIMEType: "image/png", Omitted: true},
+		{Name: "p1.png", MIMEType: "image/png", Omitted: llm.OmissionNotPersisted},
+		{Name: "p2.png", MIMEType: "image/png", Omitted: llm.OmissionNotPersisted},
 	}
 
 	parts := toolTurnParts(t, newGeminiMapper(t, ModelGemini3FlashPreview), resp)
 
 	require.Len(t, parts, 1)
 	assert.Equal(t, map[string]any{"image_notes": []string{
-		`[attachment "p1.png" (image/png) is not available]`,
-		`[attachment "p2.png" (image/png) is not available]`,
+		`[attachment "p1.png" (image/png) was not persisted]`,
+		`[attachment "p2.png" (image/png) was not persisted]`,
 	}}, parts[0].FunctionResponse.Response)
 }
 
@@ -123,7 +123,7 @@ func TestToolResultGIFNotShown(t *testing.T) {
 	parts := toolTurnParts(t, newGeminiMapper(t, ModelGemini3FlashPreview), resp)
 
 	require.Len(t, parts, 1)
-	assert.Equal(t, []string{`[attachment "before.gif" (image/gif) could not be shown to this model]`},
+	assert.Equal(t, []string{`[attachment "before.gif" (image/gif) could not be shown to this model]`, `[image 1: "after.webp"]`},
 		parts[0].FunctionResponse.Response["image_notes"])
 	assert.Equal(t, []*genai.FunctionResponsePart{{InlineData: &genai.FunctionResponseBlob{MIMEType: "image/webp", Data: testWebP}}},
 		parts[0].FunctionResponse.Parts)
@@ -133,13 +133,13 @@ func TestToolResultImageNotesKeepToolField(t *testing.T) {
 	t.Parallel()
 
 	resp := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"image_notes":"the tool's own","page":1}`), false)
-	resp.Attachments = []llm.Attachment{{Name: "page.png", MIMEType: "image/png", Omitted: true}}
+	resp.Attachments = []llm.Attachment{{Name: "page.png", MIMEType: "image/png", Omitted: llm.OmissionNotPersisted}}
 
 	parts := toolTurnParts(t, newGeminiMapper(t, ModelGemini3FlashPreview), resp)
 
 	require.Len(t, parts, 1)
 	assert.Equal(t, map[string]any{
 		"result":      map[string]any{"image_notes": "the tool's own", "page": float64(1)},
-		"image_notes": []string{`[attachment "page.png" (image/png) is not available]`},
+		"image_notes": []string{`[attachment "page.png" (image/png) was not persisted]`},
 	}, parts[0].FunctionResponse.Response)
 }

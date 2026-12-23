@@ -77,7 +77,7 @@ func TestSelectRejectsBadImagesAndPreservesIdentity(t *testing.T) {
 		llm.Attachment{Name: "wide.png", MIMEType: "image/png", Data: toolimagetest.PNG(maxImageEdge+1, 1)},
 		llm.Attachment{Name: "huge.png", MIMEType: "image/png", Data: append(toolimagetest.PNG(1, 1), bytes.Repeat([]byte{0}, maxImageBytes)...)},
 		llm.Attachment{Name: "anim.gif", MIMEType: "image/gif", Data: toolimagetest.GIF(1, 1)},
-		llm.Attachment{Name: "before.png", MIMEType: "image/png", Omitted: true, OmittedReason: ReasonCompacted},
+		llm.Attachment{Name: "before.png", MIMEType: "image/png", Omitted: llm.OmissionCompacted},
 	)
 
 	sel := Select([]llm.Message{{Role: llm.RoleUser, Content: []llm.Part{part}}}, "image/png", "image/jpeg", "image/webp")
@@ -86,12 +86,13 @@ func TestSelectRejectsBadImagesAndPreservesIdentity(t *testing.T) {
 	assert.Equal(t, "photo.jpg", sel.Images(part)[0].Name)
 	assert.Equal(t, "image/jpeg", sel.Images(part)[0].MIMEType)
 	assert.Equal(t, []string{
+		`[image 1: "photo.jpg"]`,
 		`[attachment "vector.svg" (image/svg+xml) could not be shown to this model]`,
 		`[attachment "empty.png" (image/png) could not be shown to this model]`,
 		`[attachment "wide.png" (image/png) could not be shown to this model]`,
 		`[attachment "huge.png" (image/png) could not be shown to this model]`,
 		`[attachment "anim.gif" (image/gif) could not be shown to this model]`,
-		`[attachment "before.png" (image/png) is not available]`,
+		`[attachment "before.png" (image/png) was removed during compaction]`,
 	}, sel.Notes(part))
 }
 
@@ -108,7 +109,7 @@ func TestSelectPreservesIdentityWhenPartialDrop(t *testing.T) {
 
 	require.Len(t, sel.Images(part), 1)
 	assert.Equal(t, "after.png", sel.Images(part)[0].Name)
-	assert.Equal(t, []string{`[attachment "before.png" (image/gif) could not be shown to this model]`}, sel.Notes(part))
+	assert.Equal(t, []string{`[attachment "before.png" (image/gif) could not be shown to this model]`, `[image 1: "after.png"]`}, sel.Notes(part))
 }
 
 func TestSelectKeepsNewestWithinRequestLimits(t *testing.T) {

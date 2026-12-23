@@ -129,11 +129,20 @@ this contextual registry should explicitly implement `Snapshot` and rewrap the c
 preserving its middleware and the captured partition checks. Use `WithTools(staticTools, registry)`
 to compose multiple sources; no separate toolset callback is required.
 
-The new registry returns the complete MCP `CallToolResult` JSON object, including `content`,
-`structuredContent` and metadata; MCP `isError` is also reflected in `ToolResponsePart.IsError`.
-The existing `Client.ExecuteTool` still returns only the content array. Consumers rolling out the new
-registry behind a flag must account for this payload difference. Transport/JSON-RPC failures remain
-errors; no fake batch tools are used for scheduling.
+The contextual registry returns the MCP `CallToolResult` object, including `content`,
+`structuredContent` and metadata. MCP `isError` is also reflected in `ToolResponsePart.IsError`.
+Transport and JSON-RPC failures remain errors.
+
+For images and binary embedded resources, choose the execution path that matches the consumer.
+
+- `Registry.Execute` carries supported images in `ToolResponsePart.Attachments` and replaces
+  binary content in the JSON with text references. Unsupported blobs become text notes.
+- Calling `Execute` on a tool from `Registry.Get` returns JSON with notes and no image bytes.
+  Use `tool.ResultTool.ExecuteResult` to retrieve both the JSON and the attachments in one call.
+- The legacy `Client.ExecuteTool` returns the original MCP content array, including base64 data.
+
+JSON events and the persistent session store retain attachment metadata and omit the bytes.
+An application that needs screenshots across reloads must keep its own copy.
 
 ## Legacy client quick start
 

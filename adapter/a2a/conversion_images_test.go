@@ -53,7 +53,7 @@ func TestToolResponseAttachmentBytesNeverReachA2A(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "page.png", first["name"])
 	assert.Equal(t, "image/png", first["mime_type"])
-	assert.Equal(t, true, first["omitted"])
+	assert.Equal(t, "not_persisted", first["omitted"])
 	assert.NotContains(t, first, "data")
 
 	wire, err := json.Marshal(converted)
@@ -63,5 +63,5 @@ func TestToolResponseAttachmentBytesNeverReachA2A(t *testing.T) {
 	event, err := json.Marshal(agent.ToolResponseEvent{Response: *part})
 	require.NoError(t, err)
 	assert.NotContains(t, string(event), encoded)
-	assert.Contains(t, string(event), `"omitted":true`)
+	assert.Contains(t, string(event), `"omitted":"not_persisted"`)
 }

@@ -154,6 +154,7 @@ func (a *LLMAgent) Run(ctx context.Context, inv *agent.InvocationMetadata) iter.
 		// Answer tool calls a previous invocation left without results before
 		// the first turn executes. They are never re-executed here.
 		repairIncompleteToolCalls(inv.Session())
+		inv.Session().Messages = a.resumeHistory(inv.Session().Messages)
 
 		runTurns := func(ctx context.Context, info *agent.InvocationInfo) (agent.FinishReason, error) {
 			return a.runTurns(ctx, info.Inv, makeEnvelope, consumerYield)
@@ -478,7 +479,8 @@ func (a *LLMAgent) executeSingleTurn(
 
 	// Build single message with all tool response parts
 	toolMsg := llm.NewMessage(llm.RoleUser, toolParts...)
-	sess.Messages = append(sess.Messages, toolMsg)
+	// Release evicted bytes even when compaction is off or this is the last turn.
+	sess.Messages = a.sentHistory(append(sess.Messages, toolMsg))
 
 	// Emit turn completed
 	if !yield(agent.StatusEvent{

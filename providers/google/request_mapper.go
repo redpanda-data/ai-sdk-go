@@ -38,6 +38,7 @@ type RequestMapper struct {
 	// inlineToolImages is set for Gemini 1.x and 2.x, which reject images
 	// inside a function response; their images follow it as inline parts.
 	inlineToolImages bool
+	noImageInput     bool
 }
 
 // NewRequestMapper creates a new RequestMapper with the given configuration.
@@ -156,7 +157,10 @@ func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]*genai.Content, 
 	var contents []*genai.Content
 	var systemInstruction *genai.Content
 
-	images := toolimage.Select(messages, geminiImageTypes...)
+	var images toolimage.Selection
+	if !rm.noImageInput {
+		images = toolimage.Select(messages, geminiImageTypes...)
+	}
 
 	for _, msg := range messages {
 		switch msg.Role {

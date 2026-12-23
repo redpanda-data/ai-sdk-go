@@ -58,8 +58,8 @@ func TestToolResultImagesOmitted(t *testing.T) {
 
 	resp := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"text":"page"}`), false)
 	resp.Attachments = []llm.Attachment{
-		{Name: "before.png", MIMEType: "image/png", Omitted: true},
-		{Name: "after.png", MIMEType: "image/png", Omitted: true},
+		{Name: "before.png", MIMEType: "image/png", Omitted: llm.OmissionNotPersisted},
+		{Name: "after.png", MIMEType: "image/png", Omitted: llm.OmissionNotPersisted},
 	}
 
 	apiReq := mapCachedRequest(t, []llm.Message{
@@ -72,6 +72,6 @@ func TestToolResultImagesOmitted(t *testing.T) {
 	require.NotNil(t, result)
 	require.Len(t, result.Content, 3)
 	assert.JSONEq(t, `{"text":"page"}`, result.Content[0].OfText.Text)
-	assert.Equal(t, `[attachment "before.png" (image/png) is not available]`, result.Content[1].OfText.Text)
-	assert.Equal(t, `[attachment "after.png" (image/png) is not available]`, result.Content[2].OfText.Text)
+	assert.Equal(t, `[attachment "before.png" (image/png) was not persisted]`, result.Content[1].OfText.Text)
+	assert.Equal(t, `[attachment "after.png" (image/png) was not persisted]`, result.Content[2].OfText.Text)
 }

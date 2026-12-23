@@ -40,8 +40,8 @@ func TestTracingInterceptor_CountsDroppedAttachments(t *testing.T) {
 		agent.ToolResponseEvent{Response: llm.ToolResponsePart{
 			ID: "c2",
 			Attachments: []llm.Attachment{
-				{Name: "a.png", MIMEType: "image/png", Omitted: true},
-				{Name: "b.png", MIMEType: "image/png", Omitted: true},
+				{Name: "a.png", MIMEType: "image/png", Omitted: llm.OmissionNotPersisted},
+				{Name: "b.png", MIMEType: "image/png", Omitted: llm.OmissionNotPersisted},
 			},
 		}},
 		agent.CompactionEvent{Report: agent.CompactionReport{DroppedAttachments: 3}},

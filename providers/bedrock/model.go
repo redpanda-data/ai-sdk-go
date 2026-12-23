@@ -25,6 +25,7 @@ import (
 
 	"github.com/redpanda-data/ai-sdk-go/catalog"
 	"github.com/redpanda-data/ai-sdk-go/internal/shouldretry"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
@@ -420,4 +421,14 @@ func processReasoningDelta(acc *contentBlockAccumulator, delta *types.ContentBlo
 	}
 
 	return nil, false
+}
+
+// SupportsToolAttachment reports whether this model accepts the given tool result image.
+func (m *Model) SupportsToolAttachment(mimeType string) bool {
+	return !m.requestMapper.noImageInput && slices.Contains(toolimage.SupportedTypes, mimeType)
+}
+
+// ChecksThinkingPrefix reports whether reasoning is bound to the conversation prefix.
+func (m *Model) ChecksThinkingPrefix() bool {
+	return m.definition.Reasoning.ThinkingPrefixCheck
 }

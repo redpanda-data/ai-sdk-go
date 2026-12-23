@@ -31,7 +31,7 @@ func attachmentPart() *ToolResponsePart {
 		Name:   "read",
 		Result: json.RawMessage(`{}`),
 		Attachments: []Attachment{
-			{Name: "before.png", MIMEType: "image/png", Omitted: true, OmittedReason: "compacted"},
+			{Name: "before.png", MIMEType: "image/png", Omitted: "compacted"},
 			{Name: "after.png", MIMEType: "image/png", Data: testImageBytes},
 		},
 	}
@@ -64,8 +64,8 @@ func TestToolResponseJSONPreservesAttachmentMetadataNotBytes(t *testing.T) {
 			assert.NotContains(t, string(b), `"data"`)
 			assert.Contains(t, string(b), `"before.png"`)
 			assert.Contains(t, string(b), `"after.png"`)
-			assert.Contains(t, string(b), `"omitted":true`)
-			assert.Contains(t, string(b), `"omitted_reason":"compacted"`)
+			assert.Contains(t, string(b), `"omitted":"not_persisted"`)
+			assert.Contains(t, string(b), `"omitted":"compacted"`)
 		})
 	}
 
@@ -77,13 +77,14 @@ func TestToolResponseJSONPreservesAttachmentMetadataNotBytes(t *testing.T) {
 	tr, ok := back.Content[0].(*ToolResponsePart)
 	require.True(t, ok)
 	require.Len(t, tr.Attachments, 2)
-	assert.Equal(t, Attachment{Name: "before.png", MIMEType: "image/png", Omitted: true, OmittedReason: "compacted"}, tr.Attachments[0])
-	assert.Equal(t, Attachment{Name: "after.png", MIMEType: "image/png", Omitted: true}, tr.Attachments[1])
+	assert.Equal(t, Attachment{Name: "before.png", MIMEType: "image/png", Omitted: "compacted"}, tr.Attachments[0])
+	assert.Equal(t, Attachment{Name: "after.png", MIMEType: "image/png", Omitted: OmissionNotPersisted}, tr.Attachments[1])
 
-	var plain ToolResponsePart
+	plain := ToolResponsePart{Attachments: []Attachment{{Data: testImageBytes}}}
 	require.NoError(t, json.Unmarshal([]byte(`{"id":"t1","attachments":[{"name":"shot.png","mime_type":"image/png","data":"AAAA"}]}`), &plain))
 	require.Len(t, plain.Attachments, 1)
 	assert.Empty(t, plain.Attachments[0].Data)
+	assert.Equal(t, OmissionEmpty, plain.Attachments[0].Omitted)
 }
 
 func TestClonePartCopiesAttachmentBytes(t *testing.T) {
