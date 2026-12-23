@@ -31,10 +31,10 @@ func TestToolResultImages(t *testing.T) {
 
 	resp := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"text":"page"}`), false)
 	pngBytes := toolimagetest.PNG(1, 1)
-	resp.Images = []llm.ImageData{
-		{MIMEType: "image/png", Data: pngBytes},
-		{MIMEType: "image/svg+xml", Data: []byte("<svg/>")},
-		{MIMEType: "image/png", Data: []byte("not a png")},
+	resp.Attachments = []llm.Attachment{
+		{Name: "page.png", MIMEType: "image/png", Data: pngBytes},
+		{Name: "icon.svg", MIMEType: "image/svg+xml", Data: []byte("<svg/>")},
+		{Name: "broken.png", MIMEType: "image/png", Data: []byte("not a png")},
 	}
 
 	apiReq := mapCachedRequest(t, []llm.Message{
@@ -48,15 +48,19 @@ func TestToolResultImages(t *testing.T) {
 	assert.Contains(t, string(body), `"type":"image"`)
 	assert.Contains(t, string(body), `"media_type":"image/png"`)
 	assert.Contains(t, string(body), `"data":"`+base64.StdEncoding.EncodeToString(pngBytes)+`"`)
-	assert.NotContains(t, string(body), "svg")
-	assert.Contains(t, string(body), "[2 image(s) this tool result says are attached could not be shown to this model]")
+	assert.NotContains(t, string(body), base64.StdEncoding.EncodeToString([]byte("<svg/>")))
+	assert.Contains(t, string(body), `[attachment \"icon.svg\" (image/svg+xml) could not be shown to this model]`)
+	assert.Contains(t, string(body), `[attachment \"broken.png\" (image/png) could not be shown to this model]`)
 }
 
 func TestToolResultImagesOmitted(t *testing.T) {
 	t.Parallel()
 
 	resp := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"text":"page"}`), false)
-	resp.ImagesOmitted = 2
+	resp.Attachments = []llm.Attachment{
+		{Name: "before.png", MIMEType: "image/png", Omitted: true},
+		{Name: "after.png", MIMEType: "image/png", Omitted: true},
+	}
 
 	apiReq := mapCachedRequest(t, []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Part{llm.NewTextPart("read it")}},
@@ -66,7 +70,8 @@ func TestToolResultImagesOmitted(t *testing.T) {
 
 	result := apiReq.Messages[len(apiReq.Messages)-1].Content[0].OfToolResult
 	require.NotNil(t, result)
-	require.Len(t, result.Content, 2)
+	require.Len(t, result.Content, 3)
 	assert.JSONEq(t, `{"text":"page"}`, result.Content[0].OfText.Text)
-	assert.Equal(t, "[2 image(s) this tool result says are attached are not available]", result.Content[1].OfText.Text)
+	assert.Equal(t, `[attachment "before.png" (image/png) is not available]`, result.Content[1].OfText.Text)
+	assert.Equal(t, `[attachment "after.png" (image/png) is not available]`, result.Content[2].OfText.Text)
 }

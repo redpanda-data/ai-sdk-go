@@ -122,7 +122,7 @@ type config struct {
 	toolConcurrency      int
 	compaction           *CompactionConfig
 	toolResultLimit      int
-	toolImageHistory     int
+	toolAttachments      ToolAttachmentsConfig
 	toolLoading          ToolLoadingConfig
 }
 
@@ -153,6 +153,10 @@ func (c *config) validate() error {
 	}
 
 	if err := c.validateToolLoading(); err != nil {
+		return err
+	}
+
+	if err := c.toolAttachments.Validate(); err != nil {
 		return err
 	}
 
@@ -248,19 +252,39 @@ func WithToolResultLimit(tokens int) Option {
 	}
 }
 
-// WithToolImageHistory sets how many of the newest image-carrying tool results
-// keep their images in each model request; older results are sent without
-// them and tell the model so. Results the model has not read yet always keep
-// theirs. The session in memory keeps every image until compaction, which
-// drops those outside the window, so without WithCompaction a long session
-// keeps growing. A session store may not save image bytes.
-// Default 2; a negative value sends every image.
-//
-// Zero turns tool images off: they are dropped as each tool returns, and
-// requests leave out any the session already had.
-func WithToolImageHistory(results int) Option {
+// ToolAttachmentsConfig configures how the agent handles binary attachments
+// (such as images) returned by tools. Zero values select defaults (enabled
+// when the model supports vision, bounded by provider and request safety
+// limits). A struct rather than functional options so fields can be added
+// without breaking callers.
+type ToolAttachmentsConfig struct {
+	// Disabled drops tool attachments at collection time and omits any
+	// attachments already present in session history from model requests.
+	Disabled bool
+
+	// MaxPerRequest caps how many attachments a single model request carries
+	// (newest first). Zero selects the SDK default; provider limits always
+	// apply as an upper bound.
+	MaxPerRequest int
+}
+
+// Validate checks the model-independent invariants of the configuration.
+func (c ToolAttachmentsConfig) Validate() error {
+	if c.MaxPerRequest < 0 {
+		return fmt.Errorf("llmagent: tool attachments MaxPerRequest must not be negative, got %d", c.MaxPerRequest)
+	}
+
+	return nil
+}
+
+// WithToolAttachments configures how tool result attachments (such as images)
+// are collected and sent to the model. Enabled by default when the model
+// supports vision; previously sent attachments remain in history while they fit
+// (preserving prompt-prefix caching) and are evicted during compaction when
+// context pressure builds.
+func WithToolAttachments(cfg ToolAttachmentsConfig) Option {
 	return func(c *config) {
-		c.toolImageHistory = results
+		c.toolAttachments = cfg
 	}
 }
 

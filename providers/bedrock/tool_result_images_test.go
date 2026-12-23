@@ -59,7 +59,7 @@ func TestToolResultImages(t *testing.T) {
 	t.Parallel()
 
 	resp := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"text":"page"}`), false)
-	resp.Images = []llm.ImageData{
+	resp.Attachments = []llm.Attachment{
 		{MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)},
 		{MIMEType: "image/jpeg", Data: toolimagetest.JPEG(1, 1)},
 		{MIMEType: "image/gif", Data: toolimagetest.GIF(1, 1)},
@@ -75,7 +75,7 @@ func TestToolResultImages(t *testing.T) {
 		img, ok := content[i+1].(*types.ToolResultContentBlockMemberImage)
 		require.True(t, ok, "%T", content[i+1])
 		assert.Equal(t, format, img.Value.Format)
-		assert.Equal(t, &types.ImageSourceMemberBytes{Value: resp.Images[i].Data}, img.Value.Source)
+		assert.Equal(t, &types.ImageSourceMemberBytes{Value: resp.Attachments[i].Data}, img.Value.Source)
 	}
 }
 
@@ -83,14 +83,17 @@ func TestToolResultImageNotes(t *testing.T) {
 	t.Parallel()
 
 	resp := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"text":"page"}`), false)
-	resp.Images = []llm.ImageData{{MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)}, {MIMEType: "image/bmp", Data: []byte("bmp")}}
-	resp.ImagesOmitted = 3
+	resp.Attachments = []llm.Attachment{
+		{Name: "kept.png", MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)},
+		{Name: "bad.bmp", MIMEType: "image/bmp", Data: []byte("bmp")},
+		{Name: "gone.png", MIMEType: "image/png", Omitted: true},
+	}
 
 	content := toolResultContent(t, newMapper(t), resp)
 
 	require.Len(t, content, 4)
-	assert.Equal(t, "[1 image(s) this tool result says are attached could not be shown to this model]", textOf(t, content[1]))
-	assert.Equal(t, "[3 image(s) this tool result says are attached are not available]", textOf(t, content[2]))
+	assert.Equal(t, `[attachment "bad.bmp" (image/bmp) could not be shown to this model]`, textOf(t, content[1]))
+	assert.Equal(t, `[attachment "gone.png" (image/png) is not available]`, textOf(t, content[2]))
 	assert.IsType(t, &types.ToolResultContentBlockMemberImage{}, content[3])
 
 	textOnly := newMapper(t)
@@ -98,9 +101,10 @@ func TestToolResultImageNotes(t *testing.T) {
 
 	content = toolResultContent(t, textOnly, resp)
 
-	require.Len(t, content, 3)
-	assert.Equal(t, "[2 image(s) this tool result says are attached could not be shown to this model]", textOf(t, content[1]))
-	assert.Equal(t, "[3 image(s) this tool result says are attached are not available]", textOf(t, content[2]))
+	require.Len(t, content, 4)
+	assert.Equal(t, `[attachment "kept.png" (image/png) could not be shown to this model]`, textOf(t, content[1]))
+	assert.Equal(t, `[attachment "bad.bmp" (image/bmp) could not be shown to this model]`, textOf(t, content[2]))
+	assert.Equal(t, `[attachment "gone.png" (image/png) is not available]`, textOf(t, content[3]))
 }
 
 func TestToolResultImagesPerRequestLimit(t *testing.T) {
@@ -110,8 +114,8 @@ func TestToolResultImagesPerRequestLimit(t *testing.T) {
 	newer := llm.NewToolResponsePart("call_2", "screenshot", json.RawMessage(`{}`), false)
 
 	for range 15 {
-		older.Images = append(older.Images, llm.ImageData{MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)})
-		newer.Images = append(newer.Images, llm.ImageData{MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)})
+		older.Attachments = append(older.Attachments, llm.Attachment{MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)})
+		newer.Attachments = append(newer.Attachments, llm.Attachment{MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)})
 	}
 
 	input, err := newMapper(t).ToConverseInput(&llm.Request{Messages: []llm.Message{
@@ -153,7 +157,10 @@ func TestToolResultImagesPerRequestLimit(t *testing.T) {
 
 	assert.Equal(t, 5, olderImages)
 	assert.Equal(t, 15, newerImages)
-	assert.Contains(t, olderTexts, "[10 image(s) this tool result says are attached could not be shown to this model]")
+	// 1 JSON block + 10 per-attachment not-shown notes.
+	assert.Len(t, olderTexts, 11)
+	assert.Contains(t, olderTexts, `[attachment 6 (image/png) could not be shown to this model]`)
+	assert.Contains(t, olderTexts, `[attachment 15 (image/png) could not be shown to this model]`)
 	assert.Equal(t, []string{"{}"}, newerTexts)
 }
 

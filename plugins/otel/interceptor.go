@@ -26,6 +26,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/redpanda-data/ai-sdk-go/agent"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
 	"github.com/redpanda-data/ai-sdk-go/plugins/otel/genai"
 	"github.com/redpanda-data/ai-sdk-go/store/session"
 )
@@ -79,9 +80,9 @@ import (
 //
 // Note: Tool definitions are "NOT RECOMMENDED to populate by default" per the OTel spec due to size.
 type TracingInterceptor struct {
-	tracer        trace.Tracer
-	droppedImages metric.Int64Counter
-	cfg           config
+	tracer             trace.Tracer
+	droppedAttachments metric.Int64Counter
+	cfg                config
 }
 
 // Compile-time interface checks.
@@ -108,9 +109,9 @@ func New(opts ...Option) *TracingInterceptor {
 	}
 
 	return &TracingInterceptor{
-		tracer:        tp.Tracer(cfg.tracerName),
-		droppedImages: newDroppedImagesCounter(cfg.meterProvider),
-		cfg:           cfg,
+		tracer:             tp.Tracer(cfg.tracerName),
+		droppedAttachments: newDroppedAttachmentsCounter(cfg.meterProvider),
+		cfg:                cfg,
 	}
 }
 
@@ -151,9 +152,9 @@ func (t *TracingInterceptor) ObserveEvent(ctx context.Context, inv *agent.Invoca
 	switch e := event.(type) {
 	case agent.CompactionEvent:
 		t.recordCompaction(ctx, inv, e)
-		t.countDroppedImages(ctx, e.Report.DroppedImages, droppedByCompaction)
+		t.countDroppedAttachments(ctx, e.Report.DroppedAttachments, droppedByCompaction)
 	case agent.ToolResponseEvent:
-		t.countDroppedImages(ctx, e.Response.ImagesOmitted, droppedAtCollection)
+		t.countDroppedAttachments(ctx, toolimage.CountOmitted(e.Response.Attachments), droppedAtCollection)
 	}
 }
 

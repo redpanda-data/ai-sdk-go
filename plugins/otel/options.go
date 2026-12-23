@@ -76,7 +76,7 @@ func WithTracerName(name string) Option {
 	}
 }
 
-// WithMeterProvider sets a custom MeterProvider for [DroppedImagesMetricName].
+// WithMeterProvider sets a custom MeterProvider for [DroppedAttachmentsMetricName].
 // If not set, the global MeterProvider from otel.GetMeterProvider() is used.
 func WithMeterProvider(mp metric.MeterProvider) Option {
 	return func(c *config) {

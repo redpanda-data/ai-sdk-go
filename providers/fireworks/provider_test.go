@@ -343,7 +343,8 @@ func TestToolResultImagesAreSentAsNotes(t *testing.T) {
 	t.Parallel()
 
 	resp := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"page":1}`), false)
-	resp.Images = []llm.ImageData{{MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)}}
+	att := llm.Attachment{MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)}
+	resp.Attachments = []llm.Attachment{att}
 
 	for _, protocol := range []catalog.WireProtocol{catalog.WireProtocolAnthropicMessages, catalog.WireProtocolOpenAIResponses, catalog.WireProtocolOpenAIChatCompletions} {
 		t.Run(string(protocol), func(t *testing.T) {
@@ -375,8 +376,8 @@ func TestToolResultImagesAreSentAsNotes(t *testing.T) {
 				{Role: llm.RoleUser, Content: []llm.Part{resp}},
 			}})
 			require.Error(t, err)
-			assert.Contains(t, string(body), toolimage.NotShownNote(1))
-			assert.NotContains(t, string(body), base64.StdEncoding.EncodeToString(resp.Images[0].Data))
+			assert.Contains(t, string(body), toolimage.NotShownNote(att, 1))
+			assert.NotContains(t, string(body), base64.StdEncoding.EncodeToString(att.Data))
 		})
 	}
 }

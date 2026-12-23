@@ -12,8 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package toolimage decides which tool result images a request carries and
-// words the notes for the rest, so every provider sends and tells the same.
+// Package toolimage decides which tool result image attachments a request
+// carries, estimates their token cost, and words per-attachment notes for the
+// rest, so every provider and agent layer behaves consistently.
 //
 // One set of limits serves every provider, the strictest documented:
 //
@@ -26,12 +27,14 @@ package toolimage
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/base64"
 	"fmt"
 	"image"
 	_ "image/gif"  // registers GIF for image.DecodeConfig
 	_ "image/jpeg" // registers JPEG for image.DecodeConfig
 	_ "image/png"  // registers PNG for image.DecodeConfig
+	"math"
 	"mime"
 	"net/http"
 	"slices"
@@ -43,17 +46,45 @@ import (
 )
 
 const (
-	maxImagesPerRequest = 20
-	maxImageBytes       = 3_750_000
-	maxImageEdge        = 8000
-	// 6 MB raw is 8 MB of base64, leaving room for text behind gateways that
-	// cap a request body at 10 MB. Providers allow more.
-	maxRequestImageBytes = 6_000_000
+	// MaxImagesPerRequest is the strictest documented per-request image cap
+	// across supported providers (Bedrock Converse).
+	MaxImagesPerRequest = 20
+
+	// MaxRequestImageBytes is 6 MB raw (~8 MB base64), leaving room for text
+	// behind gateways that cap a request body at 10 MB.
+	MaxRequestImageBytes = 6_000_000
+
+	// UndecodableImageTokens is charged for an image whose dimensions cannot be read.
+	UndecodableImageTokens = 1600
+
+	maxImageBytes = 3_750_000
+	maxImageEdge  = 8000
 
 	// maxDecodePixels and decodeSlots bound the memory Collect decodes into: a
 	// small file can declare a very large image.
 	maxDecodePixels = 25_000_000
 	decodeSlots     = 4
+
+	imagePatchEdge    = 28
+	maxTokenImageEdge = 2576
+	maxImageTokens    = 4784
+
+	maxNoteValueLength = 64
+)
+
+// Standard omission reasons stored in [llm.Attachment.OmittedReason].
+const (
+	ReasonEmpty            = "empty"
+	ReasonUnsupportedType  = "unsupported_type"
+	ReasonTooLarge         = "too_large"
+	ReasonDamaged          = "damaged"
+	ReasonLimitExceeded    = "limit_exceeded"
+	ReasonDisabled         = "disabled"
+	ReasonNoVision         = "model_no_vision"
+	ReasonTruncated        = "truncated"
+	ReasonCompacted        = "compacted"
+	ReasonResponseTooLarge = "response_too_large"
+	ReasonNotPersisted     = "not_persisted"
 )
 
 var decoding = make(chan struct{}, decodeSlots)
@@ -81,21 +112,113 @@ func SupportedType(declared string, data []byte) (string, bool) {
 	return mediaType, true
 }
 
-// Selection is the tool result images one request carries. The zero value
-// carries none, for models that take no images.
-type Selection struct {
-	kept map[*llm.ToolResponsePart][]llm.ImageData
+// EstimateImageTokens estimates an image the way Anthropic bills its
+// high-resolution models (Claude 4.7 and later), the most of any tier: one
+// token per 28-pixel patch, after scaling to a 2576-pixel long edge, and 4784
+// at most.
+func EstimateImageTokens(data []byte) int {
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+		return UndecodableImageTokens
+	}
+
+	scale := min(1, maxTokenImageEdge/float64(max(cfg.Width, cfg.Height)))
+	patches := func(edge int) int { return int(math.Ceil(float64(edge) * scale / imagePatchEdge)) }
+
+	return min(maxImageTokens, patches(cfg.Width)*patches(cfg.Height))
 }
 
-// Select picks the images of msgs' tool results one request carries, newest
-// first, types normalized; accepted narrows SupportedTypes when given.
+// EstimateAttachmentTokens estimates tokens for one attachment. Omitted or
+// empty attachments cost zero tokens.
+func EstimateAttachmentTokens(att llm.Attachment) int {
+	if !att.HasData() {
+		return 0
+	}
+
+	return EstimateImageTokens(att.Data)
+}
+
+// Omit returns a copy of att without bytes and marked omitted. An already
+// omitted attachment keeps its existing reason when present.
+func Omit(att llm.Attachment, reason string) llm.Attachment {
+	out := att
+	out.Data = nil
+	out.Omitted = true
+	out.OmittedReason = cmp.Or(att.OmittedReason, reason)
+
+	return out
+}
+
+// OmitAll returns a copy of attachments with every live attachment marked
+// omitted with reason.
+func OmitAll(attachments []llm.Attachment, reason string) []llm.Attachment {
+	if len(attachments) == 0 {
+		return attachments
+	}
+
+	out := make([]llm.Attachment, len(attachments))
+	for i, att := range attachments {
+		out[i] = Omit(att, reason)
+	}
+
+	return out
+}
+
+// CountLive returns the number of attachments with non-omitted payload bytes.
+func CountLive(attachments []llm.Attachment) int {
+	n := 0
+
+	for _, att := range attachments {
+		if att.HasData() {
+			n++
+		}
+	}
+
+	return n
+}
+
+// CountOmitted returns the number of omitted attachments.
+func CountOmitted(attachments []llm.Attachment) int {
+	n := 0
+
+	for _, att := range attachments {
+		if att.Omitted {
+			n++
+		}
+	}
+
+	return n
+}
+
+type selectedAttachment struct {
+	index int
+	att   llm.Attachment
+}
+
+// Selection is the tool result image attachments one request carries. The zero
+// value carries none, for models that take no images.
+type Selection struct {
+	kept map[*llm.ToolResponsePart][]selectedAttachment
+}
+
+// Select picks the image attachments of msgs' tool results one request carries,
+// newest message first, types normalized; accepted narrows SupportedTypes when
+// given.
 func Select(msgs []llm.Message, accepted ...string) Selection {
-	sel := Selection{kept: map[*llm.ToolResponsePart][]llm.ImageData{}}
+	return SelectWithLimit(msgs, 0, accepted...)
+}
+
+// SelectWithLimit is like [Select], additionally capping the number of selected
+// images to maxImages when positive (always bounded by [MaxImagesPerRequest]).
+func SelectWithLimit(msgs []llm.Message, maxImages int, accepted ...string) Selection {
+	limit := effectiveMaxImages(maxImages)
+
+	sel := Selection{kept: map[*llm.ToolResponsePart][]selectedAttachment{}}
 	visited := map[*llm.ToolResponsePart]bool{}
 	count, total := 0, 0
 
-	for i := len(msgs) - 1; i >= 0 && count < maxImagesPerRequest; i-- {
-		for j := len(msgs[i].Content) - 1; j >= 0 && count < maxImagesPerRequest; j-- {
+	for i := len(msgs) - 1; i >= 0 && count < limit; i-- {
+		for j := len(msgs[i].Content) - 1; j >= 0 && count < limit; j-- {
 			part, ok := msgs[i].Content[j].(*llm.ToolResponsePart)
 			if !ok || part == nil || visited[part] {
 				continue
@@ -103,19 +226,25 @@ func Select(msgs []llm.Message, accepted ...string) Selection {
 
 			visited[part] = true
 
-			for _, img := range part.Images {
-				if count == maxImagesPerRequest {
+			for idx, att := range part.Attachments {
+				if count == limit {
 					break
 				}
 
-				mimeType, ok := sendable(img, accepted)
-				if !ok || total+len(img.Data) > maxRequestImageBytes {
+				if !att.HasData() {
 					continue
 				}
 
-				sel.kept[part] = append(sel.kept[part], llm.ImageData{MIMEType: mimeType, Data: img.Data})
+				mimeType, ok := sendable(att, accepted)
+				if !ok || total+len(att.Data) > MaxRequestImageBytes {
+					continue
+				}
+
+				keptAtt := att
+				keptAtt.MIMEType = mimeType
+				sel.kept[part] = append(sel.kept[part], selectedAttachment{index: idx, att: keptAtt})
 				count++
-				total += len(img.Data)
+				total += len(att.Data)
 			}
 		}
 	}
@@ -123,43 +252,84 @@ func Select(msgs []llm.Message, accepted ...string) Selection {
 	return sel
 }
 
-// Collect returns the images of one fresh result worth keeping: those at least
-// one provider can be sent, up to what one request carries. It decodes each up
-// to maxDecodePixels in full, since a provider that rejects a damaged image
-// fails every retry too; a larger one is kept on its header alone.
-func Collect(images []llm.ImageData) []llm.ImageData {
-	var kept []llm.ImageData
-
-	total := 0
-
-	for _, img := range images {
-		if len(kept) == maxImagesPerRequest {
-			break
-		}
-
-		if total+len(img.Data) > maxRequestImageBytes {
-			continue
-		}
-
-		if _, ok := sendable(img, nil); !ok || damaged(img.Data) {
-			continue
-		}
-
-		kept = append(kept, img)
-		total += len(img.Data)
+// Collect validates the attachments of one fresh tool result and returns a
+// same-length slice where accepted images keep their bytes (with normalized
+// MIME types) and rejected attachments are marked omitted with their reason.
+// Images up to maxDecodePixels are decoded in full so damaged payloads are
+// dropped once at collection instead of failing retries.
+func Collect(attachments []llm.Attachment, maxImages int) []llm.Attachment {
+	if len(attachments) == 0 {
+		return attachments
 	}
 
-	return kept
+	limit := effectiveMaxImages(maxImages)
+	out := make([]llm.Attachment, len(attachments))
+	kept, total := 0, 0
+
+	for i, att := range attachments {
+		if att.Omitted {
+			out[i] = Omit(att, "")
+			continue
+		}
+
+		if len(att.Data) == 0 {
+			out[i] = Omit(att, ReasonEmpty)
+			continue
+		}
+
+		if len(att.Data) > maxImageBytes {
+			out[i] = Omit(att, ReasonTooLarge)
+			continue
+		}
+
+		mimeType, ok := SupportedType(att.MIMEType, att.Data)
+		if !ok {
+			out[i] = Omit(att, ReasonUnsupportedType)
+			continue
+		}
+
+		cfg, _, err := image.DecodeConfig(bytes.NewReader(att.Data))
+		if err != nil {
+			out[i] = Omit(att, ReasonDamaged)
+			continue
+		}
+
+		if cfg.Width > maxImageEdge || cfg.Height > maxImageEdge {
+			out[i] = Omit(att, ReasonTooLarge)
+			continue
+		}
+
+		if damaged(att.Data, cfg) {
+			out[i] = Omit(att, ReasonDamaged)
+			continue
+		}
+
+		if kept >= limit || total+len(att.Data) > MaxRequestImageBytes {
+			out[i] = Omit(att, ReasonLimitExceeded)
+			continue
+		}
+
+		normalized := att
+		normalized.MIMEType = mimeType
+		out[i] = normalized
+		kept++
+		total += len(att.Data)
+	}
+
+	return out
+}
+
+func effectiveMaxImages(maxImages int) int {
+	if maxImages > 0 && maxImages < MaxImagesPerRequest {
+		return maxImages
+	}
+
+	return MaxImagesPerRequest
 }
 
 // damaged reports whether data fails to decode. An image over maxDecodePixels
 // with a readable header passes unchecked.
-func damaged(data []byte) bool {
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil {
-		return true
-	}
-
+func damaged(data []byte, cfg image.Config) bool {
 	if cfg.Width*cfg.Height > maxDecodePixels {
 		return false
 	}
@@ -168,24 +338,24 @@ func damaged(data []byte) bool {
 
 	defer func() { <-decoding }()
 
-	_, _, err = image.Decode(bytes.NewReader(data))
+	_, _, err := image.Decode(bytes.NewReader(data))
 
 	return err != nil
 }
 
-// sendable returns img's normalized type when it is accepted and within the
+// sendable returns att's normalized type when it is accepted and within the
 // per-image limits.
-func sendable(img llm.ImageData, accepted []string) (string, bool) {
-	if len(img.Data) == 0 || len(img.Data) > maxImageBytes {
+func sendable(att llm.Attachment, accepted []string) (string, bool) {
+	if !att.HasData() || len(att.Data) > maxImageBytes {
 		return "", false
 	}
 
-	mimeType, ok := SupportedType(img.MIMEType, img.Data)
+	mimeType, ok := SupportedType(att.MIMEType, att.Data)
 	if !ok || (len(accepted) > 0 && !slices.Contains(accepted, mimeType)) {
 		return "", false
 	}
 
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(img.Data))
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(att.Data))
 	if err != nil || cfg.Width > maxImageEdge || cfg.Height > maxImageEdge {
 		return "", false
 	}
@@ -193,45 +363,110 @@ func sendable(img llm.ImageData, accepted []string) (string, bool) {
 	return mimeType, true
 }
 
-// Images returns the images of part the request carries.
-func (s Selection) Images(part *llm.ToolResponsePart) []llm.ImageData {
-	return s.kept[part]
-}
-
-// Notes returns the notes for part's images the request does not carry and
-// for those it no longer carries.
-func (s Selection) Notes(part *llm.ToolResponsePart) []string {
-	var notes []string
-
-	if notShown := len(part.Images) - len(s.kept[part]); notShown > 0 {
-		notes = append(notes, NotShownNote(notShown))
+// Images returns the image attachments of part the request carries, in their
+// original attachment order.
+func (s Selection) Images(part *llm.ToolResponsePart) []llm.Attachment {
+	selected := s.kept[part]
+	if len(selected) == 0 {
+		return nil
 	}
 
-	if part.ImagesOmitted > 0 {
-		notes = append(notes, OmittedNote(part.ImagesOmitted))
+	out := make([]llm.Attachment, len(selected))
+	for i, item := range selected {
+		out[i] = item.att
+	}
+
+	return out
+}
+
+// IsKept reports whether part's attachment at index was selected.
+func (s Selection) IsKept(part *llm.ToolResponsePart, index int) bool {
+	for _, item := range s.kept[part] {
+		if item.index == index {
+			return true
+		}
+	}
+
+	return false
+}
+
+// Notes returns per-attachment notes for part's attachments that are omitted
+// or could not be shown by this request, preserving each attachment's name or
+// ordinal position.
+func (s Selection) Notes(part *llm.ToolResponsePart) []string {
+	if part == nil || len(part.Attachments) == 0 {
+		return nil
+	}
+
+	var notes []string
+
+	for i, att := range part.Attachments {
+		if att.Omitted {
+			notes = append(notes, OmittedNote(att, i+1))
+			continue
+		}
+
+		if !s.IsKept(part, i) {
+			notes = append(notes, NotShownNote(att, i+1))
+		}
 	}
 
 	return notes
 }
 
-// NotShownNote tells the model a tool result carried images this request
-// does not send.
-func NotShownNote(count int) string {
-	return fmt.Sprintf("[%d image(s) this tool result says are attached could not be shown to this model]", count)
+// attachmentLabel builds a safe human-readable identifier for an attachment in
+// model-facing notes, preferring its Name and falling back to its 1-based index.
+func attachmentLabel(att llm.Attachment, ordinal int) string {
+	var label string
+	if name := SanitizeNoteValue(att.Name); name != "" {
+		label = fmt.Sprintf("attachment %q", name)
+	} else {
+		label = fmt.Sprintf("attachment %d", ordinal)
+	}
+
+	if mimeType := SanitizeNoteValue(att.MIMEType); mimeType != "" {
+		return fmt.Sprintf("%s (%s)", label, mimeType)
+	}
+
+	return label
 }
 
-// OmittedNote tells the model a tool result came with images that were dropped
-// since, or were never kept.
-func OmittedNote(count int) string {
-	return fmt.Sprintf("[%d image(s) this tool result says are attached are not available]", count)
+// NotShownNote tells the model a specific attachment on this tool result could
+// not be shown to this model.
+func NotShownNote(att llm.Attachment, ordinal int) string {
+	return fmt.Sprintf("[%s could not be shown to this model]", attachmentLabel(att, ordinal))
 }
 
-// CallLabel introduces images sent apart from the tool output they came from.
+// OmittedNote tells the model a specific attachment on this tool result is no
+// longer available.
+func OmittedNote(att llm.Attachment, ordinal int) string {
+	return fmt.Sprintf("[%s is not available]", attachmentLabel(att, ordinal))
+}
+
+// SanitizeNoteValue makes an untrusted string (such as an MCP MIME type or
+// attachment name) safe to echo in a bracketed model note.
+func SanitizeNoteValue(value string) string {
+	clean := strings.Map(func(r rune) rune {
+		if r < ' ' || r > '~' || r == '[' || r == ']' || r == '"' {
+			return -1
+		}
+
+		return r
+	}, value)
+
+	if len(clean) > maxNoteValueLength {
+		clean = clean[:maxNoteValueLength] + "..."
+	}
+
+	return clean
+}
+
+// CallLabel introduces attachments sent apart from the tool output they came from.
 func CallLabel(part *llm.ToolResponsePart) string {
 	return fmt.Sprintf("Images from the result of tool call %s (%s):", part.ID, part.Name)
 }
 
-// DataURL encodes img as a data URL.
-func DataURL(img llm.ImageData) string {
-	return "data:" + img.MIMEType + ";base64," + base64.StdEncoding.EncodeToString(img.Data)
+// DataURL encodes att as a data URL.
+func DataURL(att llm.Attachment) string {
+	return "data:" + att.MIMEType + ";base64," + base64.StdEncoding.EncodeToString(att.Data)
 }

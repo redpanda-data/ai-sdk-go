@@ -346,35 +346,37 @@ func (t *registryTool) Definition() llm.ToolDefinition {
 	return def
 }
 
-// Execute replaces the result's image blocks with text notes; use
-// ExecuteWithImages to keep them.
-func (t *registryTool) Execute(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
-	payload, _, err := t.execute(ctx, args, false)
+var _ tool.ResultTool = (*registryTool)(nil)
 
-	return payload, err
+// Execute replaces the result's binary attachment blocks with text notes; use
+// ExecuteResult to retain them as attachments.
+func (t *registryTool) Execute(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+	res, err := t.execute(ctx, args, false)
+
+	return res.Output, err
 }
 
-// ExecuteWithImages returns the result's image blocks as images, leaving a
-// text note in their place in the JSON result.
-func (t *registryTool) ExecuteWithImages(ctx context.Context, args json.RawMessage) (json.RawMessage, []llm.ImageData, error) {
+// ExecuteResult returns the result's supported binary blocks as attachments,
+// leaving a named text note in each one's place in the JSON output.
+func (t *registryTool) ExecuteResult(ctx context.Context, args json.RawMessage) (tool.Result, error) {
 	return t.execute(ctx, args, true)
 }
 
-func (t *registryTool) execute(ctx context.Context, args json.RawMessage, keepImages bool) (json.RawMessage, []llm.ImageData, error) {
+func (t *registryTool) execute(ctx context.Context, args json.RawMessage, keepAttachments bool) (tool.Result, error) {
 	ctx, end, err := t.registry.begin(ctx)
 	if err != nil {
-		return nil, nil, err
+		return tool.Result{}, err
 	}
 	defer end()
 
 	if _, err := t.registry.credentials(ctx, t.partition); err != nil {
-		return nil, nil, err
+		return tool.Result{}, err
 	}
 
 	var arguments map[string]any
 	if len(args) != 0 {
 		if err := json.Unmarshal(args, &arguments); err != nil {
-			return nil, nil, fmt.Errorf("mcp: tool arguments must be a JSON object: %w", err)
+			return tool.Result{}, fmt.Errorf("mcp: tool arguments must be a JSON object: %w", err)
 		}
 	}
 
@@ -386,7 +388,7 @@ func (t *registryTool) execute(ctx context.Context, args json.RawMessage, keepIm
 
 	entry, release, err := t.registry.acquire(ctx, t.partition)
 	if err != nil {
-		return nil, nil, err
+		return tool.Result{}, err
 	}
 	defer release()
 
@@ -396,25 +398,25 @@ func (t *registryTool) execute(ctx context.Context, args json.RawMessage, keepIm
 	if err != nil {
 		t.registry.retireClosed(entry, err)
 
-		return nil, nil, fmt.Errorf("mcp: call tool: %w", err)
+		return tool.Result{}, fmt.Errorf("mcp: call tool: %w", err)
 	}
 
-	// An error result reaches the model without images.
-	var images []llm.ImageData
-	if keepImages && !result.IsError {
-		images = extractImages(result)
+	// An error result reaches the model without attachments.
+	var attachments []llm.Attachment
+	if keepAttachments && !result.IsError {
+		attachments = extractAttachments(result)
 	} else {
-		dropImages(result)
+		dropAttachments(result)
 	}
 
 	payload, err := json.Marshal(result)
 	if err != nil {
-		return nil, nil, fmt.Errorf("mcp: encode tool result: %w", err)
+		return tool.Result{}, fmt.Errorf("mcp: encode tool result: %w", err)
 	}
 
 	if result.IsError {
-		return payload, nil, &tool.ResultError{Result: payload}
+		return tool.Result{Output: payload}, &tool.ResultError{Result: payload}
 	}
 
-	return payload, images, nil
+	return tool.Result{Output: payload, Attachments: attachments}, nil
 }

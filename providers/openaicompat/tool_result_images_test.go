@@ -53,18 +53,17 @@ func TestToolResultImages(t *testing.T) {
 	t.Parallel()
 
 	first := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"page":1}`), false)
-	png := llm.ImageData{MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)}
-	jpeg := llm.ImageData{MIMEType: "image/jpeg", Data: toolimagetest.JPEG(1, 1)}
-	first.Images = []llm.ImageData{png}
-	first.ImagesOmitted = 1
+	png := llm.Attachment{Name: "p1.png", MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)}
+	jpeg := llm.Attachment{Name: "p2.jpg", MIMEType: "image/jpeg", Data: toolimagetest.JPEG(1, 1)}
+	first.Attachments = []llm.Attachment{png, {Name: "old.png", MIMEType: "image/png", Omitted: true}}
 	second := llm.NewToolResponsePart("call_2", "lookup", json.RawMessage(`{"ok":true}`), false)
 	third := llm.NewToolResponsePart("call_3", "read_page", json.RawMessage(`{"page":2}`), false)
-	third.Images = []llm.ImageData{jpeg, {MIMEType: "image/jpeg", Data: []byte("not a jpeg")}}
+	third.Attachments = []llm.Attachment{jpeg, {Name: "broken.jpg", MIMEType: "image/jpeg", Data: []byte("not a jpeg")}}
 
 	assert.JSONEq(t, `[
-		{"role": "tool", "tool_call_id": "call_1", "content": "{\"page\":1}\n[1 image(s) this tool result says are attached are not available]"},
+		{"role": "tool", "tool_call_id": "call_1", "content": "{\"page\":1}\n[attachment \"old.png\" (image/png) is not available]"},
 		{"role": "tool", "tool_call_id": "call_2", "content": "{\"ok\":true}"},
-		{"role": "tool", "tool_call_id": "call_3", "content": "{\"page\":2}\n[1 image(s) this tool result says are attached could not be shown to this model]"},
+		{"role": "tool", "tool_call_id": "call_3", "content": "{\"page\":2}\n[attachment \"broken.jpg\" (image/jpeg) could not be shown to this model]"},
 		{"role": "user", "content": [
 			{"type": "text", "text": "Images from the result of tool call call_1 (read_page):"},
 			{"type": "image_url", "image_url": {"url": "`+toolimage.DataURL(png)+`"}},
@@ -78,13 +77,13 @@ func TestToolResultImagesWithoutVision(t *testing.T) {
 	t.Parallel()
 
 	resp := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"page":1}`), false)
-	resp.Images = []llm.ImageData{{MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)}}
+	resp.Attachments = []llm.Attachment{{Name: "page.png", MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)}}
 
 	textOnly := NewRequestMapper(&Config{})
 	textOnly.noImageInput = true
 
 	assert.JSONEq(t, `[
-		{"role": "tool", "tool_call_id": "call_1", "content": "{\"page\":1}\n[1 image(s) this tool result says are attached could not be shown to this model]"}
+		{"role": "tool", "tool_call_id": "call_1", "content": "{\"page\":1}\n[attachment \"page.png\" (image/png) could not be shown to this model]"}
 	]`, mapToolTurnJSON(t, textOnly, resp))
 
 	provider, err := NewProvider("test-key", WithBaseURL("http://localhost"))
@@ -106,11 +105,11 @@ func TestToolResultImagesWithoutVision(t *testing.T) {
 func TestToolResultImagesFollowSplitReplies(t *testing.T) {
 	t.Parallel()
 
-	png := llm.ImageData{MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)}
+	png := llm.Attachment{MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)}
 	first := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"page":1}`), false)
-	first.Images = []llm.ImageData{png}
+	first.Attachments = []llm.Attachment{png}
 	second := llm.NewToolResponsePart("call_2", "read_page", json.RawMessage(`{"page":2}`), false)
-	second.Images = []llm.ImageData{png}
+	second.Attachments = []llm.Attachment{png}
 
 	messages, err := NewRequestMapper(&Config{}).mapMessages([]llm.Message{
 		{Role: llm.RoleAssistant, Content: []llm.Part{

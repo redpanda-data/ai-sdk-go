@@ -27,13 +27,15 @@ import (
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
-func TestToolResponseImagesNeverReachA2A(t *testing.T) {
+func TestToolResponseAttachmentBytesNeverReachA2A(t *testing.T) {
 	t.Parallel()
 
 	imageBytes := []byte("\x89PNG\r\n\x1a\nscreenshot-bytes")
 	part := &llm.ToolResponsePart{
-		ID: "call_1", Name: "screenshot", Result: json.RawMessage(`{"ok":true}`),
-		Images: []llm.ImageData{{MIMEType: "image/png", Data: imageBytes}},
+		ID:          "call_1",
+		Name:        "screenshot",
+		Result:      json.RawMessage(`{"ok":true}`),
+		Attachments: []llm.Attachment{{Name: "page.png", MIMEType: "image/png", Data: imageBytes}},
 	}
 	encoded := base64.StdEncoding.EncodeToString(imageBytes)
 
@@ -42,8 +44,17 @@ func TestToolResponseImagesNeverReachA2A(t *testing.T) {
 
 	data, ok := converted.Parts[0].(a2a.DataPart)
 	require.True(t, ok)
-	assert.NotContains(t, data.Data, "images")
-	assert.InDelta(t, 1, data.Data["images_omitted"], 0)
+
+	attachments, ok := data.Data["attachments"].([]any)
+	require.True(t, ok)
+	require.Len(t, attachments, 1)
+
+	first, ok := attachments[0].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "page.png", first["name"])
+	assert.Equal(t, "image/png", first["mime_type"])
+	assert.Equal(t, true, first["omitted"])
+	assert.NotContains(t, first, "data")
 
 	wire, err := json.Marshal(converted)
 	require.NoError(t, err)
@@ -52,5 +63,5 @@ func TestToolResponseImagesNeverReachA2A(t *testing.T) {
 	event, err := json.Marshal(agent.ToolResponseEvent{Response: *part})
 	require.NoError(t, err)
 	assert.NotContains(t, string(event), encoded)
-	assert.Contains(t, string(event), `"images_omitted":1`)
+	assert.Contains(t, string(event), `"omitted":true`)
 }

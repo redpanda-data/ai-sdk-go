@@ -47,17 +47,20 @@ func TestToolResultImages(t *testing.T) {
 	t.Parallel()
 
 	resp := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"text":"page"}`), false)
-	png := llm.ImageData{MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)}
-	resp.Images = []llm.ImageData{png, {MIMEType: "image/tiff", Data: []byte("tiff")}}
-	resp.ImagesOmitted = 1
+	png := llm.Attachment{Name: "kept.png", MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)}
+	resp.Attachments = []llm.Attachment{
+		png,
+		{Name: "raw.tiff", MIMEType: "image/tiff", Data: []byte("tiff")},
+		{Name: "prior.png", MIMEType: "image/png", Omitted: true},
+	}
 
 	assert.JSONEq(t, `{
 		"type": "function_call_output",
 		"call_id": "call_1",
 		"output": [
 			{"type": "input_text", "text": "{\"text\":\"page\"}"},
-			{"type": "input_text", "text": "[1 image(s) this tool result says are attached could not be shown to this model]"},
-			{"type": "input_text", "text": "[1 image(s) this tool result says are attached are not available]"},
+			{"type": "input_text", "text": "[attachment \"raw.tiff\" (image/tiff) could not be shown to this model]"},
+			{"type": "input_text", "text": "[attachment \"prior.png\" (image/png) is not available]"},
 			{"type": "input_image", "image_url": "`+toolimage.DataURL(png)+`"}
 		]
 	}`, functionCallOutputJSON(t, NewRequestMapper(&Config{}), resp))
@@ -67,7 +70,7 @@ func TestToolResultImageNotes(t *testing.T) {
 	t.Parallel()
 
 	resp := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"text":"page"}`), false)
-	resp.Images = []llm.ImageData{{MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)}}
+	resp.Attachments = []llm.Attachment{{Name: "shot.png", MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)}}
 
 	textOnly := NewRequestMapper(&Config{})
 	textOnly.noImageInput = true
@@ -75,7 +78,7 @@ func TestToolResultImageNotes(t *testing.T) {
 	assert.JSONEq(t, `{
 		"type": "function_call_output",
 		"call_id": "call_1",
-		"output": "{\"text\":\"page\"}\n[1 image(s) this tool result says are attached could not be shown to this model]"
+		"output": "{\"text\":\"page\"}\n[attachment \"shot.png\" (image/png) could not be shown to this model]"
 	}`, functionCallOutputJSON(t, textOnly, resp))
 
 	plain := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"text":"page"}`), false)

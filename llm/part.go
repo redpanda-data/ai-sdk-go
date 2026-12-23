@@ -80,29 +80,52 @@ type ToolResponsePart struct {
 	// When true, Result typically contains an error payload.
 	IsError bool `json:"is_error,omitempty"`
 
-	// Images are pictures the tool returned beside Result, or a note where a
-	// provider cannot send them. JSON carries only their count, in images_omitted.
-	Images []ImageData `json:"-"`
-
-	// ImagesOmitted counts images this result once carried that are no longer
-	// sent, such as images pruned from history or not kept by a session store.
-	ImagesOmitted int `json:"images_omitted,omitempty"`
+	// Attachments are binary payloads (such as images) returned beside Result,
+	// or omission records for attachments whose bytes are unavailable.
+	Attachments []Attachment `json:"attachments,omitempty"`
 }
 
-// MarshalJSON encodes p with its images counted in images_omitted.
-func (p ToolResponsePart) MarshalJSON() ([]byte, error) {
-	type plain ToolResponsePart
+// Attachment is one binary attachment (such as an image) returned beside a
+// tool result. JSON serialization never emits raw Data bytes; instead, any
+// attachment carrying Data is serialized as Omitted so logs, events, and JSON
+// session stores preserve attachment identity without leaking binary blobs.
+type Attachment struct {
+	// Name identifies this attachment within the tool result (e.g. a filename,
+	// MCP resource URI, or logical label such as "before.png" or "image-1").
+	Name string `json:"name,omitempty"`
 
-	out := plain(p)
-	out.ImagesOmitted += len(p.Images)
+	// MIMEType is the media type of the attachment (e.g. "image/png").
+	MIMEType string `json:"mime_type"`
+
+	// Data holds the raw attachment bytes. Never marshaled to JSON.
+	Data []byte `json:"-"`
+
+	// Omitted reports that the attachment's bytes are unavailable (for example,
+	// stripped during JSON serialization, not persisted by a session store,
+	// dropped by size or type limits, or evicted during compaction).
+	Omitted bool `json:"omitted,omitempty"`
+
+	// OmittedReason optionally explains why Data was omitted.
+	OmittedReason string `json:"omitted_reason,omitempty"`
+}
+
+// HasData reports whether a carries non-omitted payload bytes.
+func (a Attachment) HasData() bool {
+	return !a.Omitted && len(a.Data) > 0
+}
+
+// MarshalJSON encodes a without binary bytes, marking an un-omitted attachment
+// that carried Data as omitted so deserialized copies know its payload is
+// unavailable.
+func (a Attachment) MarshalJSON() ([]byte, error) {
+	type plain Attachment
+
+	out := plain(a)
+	if len(a.Data) > 0 && !out.Omitted {
+		out.Omitted = true
+	}
 
 	return json.Marshal(out)
-}
-
-// ImageData is one encoded image, such as a PNG or JPEG.
-type ImageData struct {
-	MIMEType string `json:"mime_type"`
-	Data     []byte `json:"data"`
 }
 
 // ToolSearchPart preserves one provider-hosted discovery call or result in
@@ -231,13 +254,13 @@ func MarshalPart(p Part) ([]byte, error) {
 		}
 
 		return json.Marshal(struct {
-			Type          string          `json:"type"`
-			ID            string          `json:"id"`
-			Name          string          `json:"name"`
-			Result        json.RawMessage `json:"result,omitempty"`
-			IsError       bool            `json:"is_error,omitempty"`
-			ImagesOmitted int             `json:"images_omitted,omitempty"`
-		}{partTypeToolResponse, v.ID, v.Name, v.Result, v.IsError, v.ImagesOmitted + len(v.Images)})
+			Type        string          `json:"type"`
+			ID          string          `json:"id"`
+			Name        string          `json:"name"`
+			Result      json.RawMessage `json:"result,omitempty"`
+			IsError     bool            `json:"is_error,omitempty"`
+			Attachments []Attachment    `json:"attachments,omitempty"`
+		}{partTypeToolResponse, v.ID, v.Name, v.Result, v.IsError, v.Attachments})
 
 	case *ReasoningPart:
 		if v == nil {
@@ -378,7 +401,7 @@ func ClonePart(p Part) Part {
 
 		out := *v
 		out.Result = cloneRawMessage(v.Result)
-		out.Images = cloneImages(v.Images)
+		out.Attachments = cloneAttachments(v.Attachments)
 
 		return &out
 
@@ -405,14 +428,20 @@ func ClonePart(p Part) Part {
 	}
 }
 
-func cloneImages(in []ImageData) []ImageData {
+func cloneAttachments(in []Attachment) []Attachment {
 	if in == nil {
 		return nil
 	}
 
-	out := make([]ImageData, len(in))
-	for i, img := range in {
-		out[i] = ImageData{MIMEType: img.MIMEType, Data: slices.Clone(img.Data)}
+	out := make([]Attachment, len(in))
+	for i, att := range in {
+		out[i] = Attachment{
+			Name:          att.Name,
+			MIMEType:      att.MIMEType,
+			Data:          slices.Clone(att.Data),
+			Omitted:       att.Omitted,
+			OmittedReason: att.OmittedReason,
+		}
 	}
 
 	return out

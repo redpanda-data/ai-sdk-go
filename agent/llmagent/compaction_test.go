@@ -127,7 +127,7 @@ func TestPrune_GatesAndMarker(t *testing.T) {
 	msgs := history(8, 4_000)
 	before := tokens.History(msgs)
 
-	compacted, stats := compactMessages(msgs, 0, before/2, keepRecentResults, minTailTurns, keepAllToolImages)
+	compacted, stats := compactMessages(msgs, 0, before/2, keepRecentResults, minTailTurns)
 
 	require.Positive(t, stats.prunedResults)
 	assert.Less(t, stats.afterTokens, stats.beforeTokens)
@@ -180,7 +180,7 @@ func TestPrune_ErrorStatusSurvives(t *testing.T) {
 	// inspected rather than being dropped outright.
 	target := tokens.History(msgs) - 3_000
 
-	compacted, stats := compactMessages(msgs, 0, target, 0, 0, keepAllToolImages)
+	compacted, stats := compactMessages(msgs, 0, target, 0, 0)
 	require.Positive(t, stats.prunedResults)
 	require.Zero(t, stats.droppedMessages)
 
@@ -198,7 +198,7 @@ func TestPrune_SmallResultsUntouched(t *testing.T) {
 
 	msgs := history(6, 500) // each result well below pruneAboveTokens
 
-	_, stats := compactMessages(msgs, 0, 1, 0, 0, keepAllToolImages)
+	_, stats := compactMessages(msgs, 0, 1, 0, 0)
 	assert.Zero(t, stats.prunedResults, "results under pruneAboveTokens are not worth rewriting")
 }
 
@@ -208,7 +208,7 @@ func TestDrop_CutRuleAndFloors(t *testing.T) {
 	msgs := history(10, 500) // unprunable, so only dropping can reduce
 	total := tokens.History(msgs)
 
-	compacted, stats := compactMessages(msgs, 0, total/2, keepRecentResults, minTailTurns, keepAllToolImages)
+	compacted, stats := compactMessages(msgs, 0, total/2, keepRecentResults, minTailTurns)
 
 	require.Positive(t, stats.droppedMessages)
 	require.NotEmpty(t, compacted)
@@ -235,7 +235,7 @@ func TestDrop_HardModeStillProtectsFrontierAndNewestUser(t *testing.T) {
 	frontier := frontierStart(msgs)
 	frontierMsgs := msgs[frontier:]
 
-	compacted, _ := compactMessages(msgs, 0, 1, 0, 0, keepAllToolImages) // unreachable target, hard floors
+	compacted, _ := compactMessages(msgs, 0, 1, 0, 0) // unreachable target, hard floors
 
 	require.NotEmpty(t, compacted)
 	// The newest user message and the frontier survive even hard mode.
@@ -257,7 +257,7 @@ func TestDrop_PlainTextFrontierFreesPrecedingAssistant(t *testing.T) {
 		llm.NewMessage(llm.RoleUser, llm.NewTextPart("short follow-up")),
 	}
 
-	out, stats := compactMessages(msgs, 0, 1_000, 0, 0, keepAllToolImages)
+	out, stats := compactMessages(msgs, 0, 1_000, 0, 0)
 
 	require.Len(t, out, 1)
 	assert.Equal(t, llm.RoleUser, out[0].Role)
@@ -279,7 +279,7 @@ func TestDrop_AssistantHeadGetsUserPreamble(t *testing.T) {
 		llm.NewMessage(llm.RoleUser, llm.NewTextPart("follow-up")),
 	}
 
-	out, stats := compactMessages(msgs, 0, 1_000, 0, 0, keepAllToolImages)
+	out, stats := compactMessages(msgs, 0, 1_000, 0, 0)
 
 	require.Len(t, out, 3)
 	assert.Equal(t, 1, stats.droppedMessages)
@@ -293,7 +293,7 @@ func TestDrop_AssistantHeadGetsUserPreamble(t *testing.T) {
 		tokens.History(out), "afterTokens must include the preamble")
 
 	// A second pass never stacks a second preamble.
-	again, statsAgain := compactMessages(out, 0, 1_000, 0, 0, keepAllToolImages)
+	again, statsAgain := compactMessages(out, 0, 1_000, 0, 0)
 	assert.False(t, statsAgain.changed())
 	assert.Equal(t, out, again)
 }
@@ -314,7 +314,7 @@ func TestDrop_ToolTurnWindowStillYieldsUserHead(t *testing.T) {
 		llm.NewMessage(llm.RoleUser, llm.NewTextPart("now summarise")),
 	}
 
-	out, stats := compactMessages(msgs, 0, 1_000, 0, 0, keepAllToolImages)
+	out, stats := compactMessages(msgs, 0, 1_000, 0, 0)
 
 	require.Positive(t, stats.droppedMessages)
 	assert.Equal(t, llm.RoleUser, out[0].Role)
@@ -332,7 +332,7 @@ func TestCompact_DoesNotMutateInput(t *testing.T) {
 	before, err := json.Marshal(msgs)
 	require.NoError(t, err)
 
-	out, stats := compactMessages(msgs, 0, 5_000, 0, 0, keepAllToolImages)
+	out, stats := compactMessages(msgs, 0, 5_000, 0, 0)
 	require.True(t, stats.changed())
 	require.Positive(t, stats.prunedResults)
 	require.NoError(t, fakellm.ValidateConversation(out))
@@ -348,7 +348,7 @@ func TestCompact_NoOpWhenFitting(t *testing.T) {
 	msgs := history(3, 500)
 	before := tokens.History(msgs)
 
-	compacted, stats := compactMessages(msgs, 0, before+1, keepRecentResults, minTailTurns, keepAllToolImages)
+	compacted, stats := compactMessages(msgs, 0, before+1, keepRecentResults, minTailTurns)
 	assert.False(t, stats.changed())
 	assert.Equal(t, msgs, compacted)
 }
@@ -359,8 +359,8 @@ func TestCompact_Idempotent(t *testing.T) {
 	msgs := history(10, 4_000)
 	target := tokens.History(msgs) / 3
 
-	once, statsOnce := compactMessages(msgs, 0, target, keepRecentResults, minTailTurns, keepAllToolImages)
-	twice, statsTwice := compactMessages(once, 0, target, keepRecentResults, minTailTurns, keepAllToolImages)
+	once, statsOnce := compactMessages(msgs, 0, target, keepRecentResults, minTailTurns)
+	twice, statsTwice := compactMessages(once, 0, target, keepRecentResults, minTailTurns)
 
 	if statsOnce.afterTokens <= target {
 		assert.False(t, statsTwice.changed(), "compacting twice must equal compacting once")
@@ -420,14 +420,14 @@ func TestCompact_Property(t *testing.T) {
 			before := tokens.History(msgs)
 			target := before / (2 + rng.IntN(3))
 
-			compacted, stats := compactMessages(msgs, 0, target, keepRecentResults, minTailTurns, keepAllToolImages)
+			compacted, stats := compactMessages(msgs, 0, target, keepRecentResults, minTailTurns)
 
 			require.NoError(t, fakellm.ValidateConversation(compacted), "rewrite must stay provider-valid")
 			assert.LessOrEqual(t, stats.afterTokens, stats.beforeTokens, "output never larger than input")
 			assert.Equal(t, frontierCopy, compacted[len(compacted)-len(frontierCopy):], "frontier untouched")
 			assert.Equal(t, llm.RoleUser, compacted[0].Role, "providers require a user-role first message")
 
-			hard, _ := compactMessages(compacted, 0, target, 0, 0, keepAllToolImages)
+			hard, _ := compactMessages(compacted, 0, target, 0, 0)
 			assert.Equal(t, llm.RoleUser, hard[0].Role, "hard mode must also leave a user-role head")
 
 			for _, msg := range compacted {

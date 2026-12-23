@@ -28,7 +28,7 @@ import (
 	"github.com/redpanda-data/ai-sdk-go/store/session"
 )
 
-func TestTracingInterceptor_CountsDroppedImages(t *testing.T) {
+func TestTracingInterceptor_CountsDroppedAttachments(t *testing.T) {
 	t.Parallel()
 
 	reader := sdkmetric.NewManualReader()
@@ -37,8 +37,14 @@ func TestTracingInterceptor_CountsDroppedImages(t *testing.T) {
 
 	for _, event := range []agent.Event{
 		agent.ToolResponseEvent{Response: llm.ToolResponsePart{ID: "c1"}},
-		agent.ToolResponseEvent{Response: llm.ToolResponsePart{ID: "c2", ImagesOmitted: 2}},
-		agent.CompactionEvent{Report: agent.CompactionReport{DroppedImages: 3}},
+		agent.ToolResponseEvent{Response: llm.ToolResponsePart{
+			ID: "c2",
+			Attachments: []llm.Attachment{
+				{Name: "a.png", MIMEType: "image/png", Omitted: true},
+				{Name: "b.png", MIMEType: "image/png", Omitted: true},
+			},
+		}},
+		agent.CompactionEvent{Report: agent.CompactionReport{DroppedAttachments: 3}},
 	} {
 		interceptor.ObserveEvent(t.Context(), inv, event)
 	}
@@ -49,7 +55,7 @@ func TestTracingInterceptor_CountsDroppedImages(t *testing.T) {
 	require.Len(t, got.ScopeMetrics[0].Metrics, 1)
 
 	metric := got.ScopeMetrics[0].Metrics[0]
-	assert.Equal(t, pluginotel.DroppedImagesMetricName, metric.Name)
+	assert.Equal(t, pluginotel.DroppedAttachmentsMetricName, metric.Name)
 
 	sum, ok := metric.Data.(metricdata.Sum[int64])
 	require.True(t, ok)

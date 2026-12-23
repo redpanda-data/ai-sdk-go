@@ -17,34 +17,55 @@ package tool_test
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage/toolimagetest"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 	"github.com/redpanda-data/ai-sdk-go/tool"
 )
 
-type imageProbe struct{ name string }
+type attachmentProbe struct {
+	name        string
+	output      json.RawMessage
+	attachments []llm.Attachment
+}
 
-func (p *imageProbe) Definition() llm.ToolDefinition {
+func (p *attachmentProbe) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{Name: p.name, Description: "Returns a picture.", Parameters: json.RawMessage(`{"type":"object"}`)}
 }
 
-func (*imageProbe) Execute(context.Context, json.RawMessage) (json.RawMessage, error) {
+func (p *attachmentProbe) Execute(context.Context, json.RawMessage) (json.RawMessage, error) {
+	if len(p.output) > 0 {
+		return p.output, nil
+	}
+
 	return json.RawMessage(`"text only"`), nil
 }
 
-func (*imageProbe) ExecuteWithImages(context.Context, json.RawMessage) (json.RawMessage, []llm.ImageData, error) {
-	return json.RawMessage(`"with picture"`), []llm.ImageData{{MIMEType: "image/png", Data: []byte("png")}}, nil
+func (p *attachmentProbe) ExecuteResult(context.Context, json.RawMessage) (tool.Result, error) {
+	out := p.output
+	if len(out) == 0 {
+		out = json.RawMessage(`"with picture"`)
+	}
+
+	atts := p.attachments
+	if atts == nil {
+		atts = []llm.Attachment{{Name: "shot.png", MIMEType: "image/png", Data: []byte("png")}}
+	}
+
+	return tool.Result{Output: out, Attachments: atts}, nil
 }
 
-func TestWrappedToolsKeepImages(t *testing.T) {
+func TestWrappedToolsKeepAttachments(t *testing.T) {
 	t.Parallel()
 
 	source := tool.NewRegistry(tool.RegistryConfig{})
-	require.NoError(t, source.Register(&imageProbe{name: "picture"}))
+	require.NoError(t, source.Register(&attachmentProbe{name: "picture"}))
 	require.NoError(t, source.Register(&mockTool{name: "plain"}))
 
 	snapshot, err := tool.Snapshot(t.Context(), source)
@@ -60,25 +81,25 @@ func TestWrappedToolsKeepImages(t *testing.T) {
 			got, err := registry.Get(t.Context(), "picture")
 			require.NoError(t, err)
 
-			imageTool, ok := got.(tool.ImageTool)
-			require.True(t, ok, "%T hides ExecuteWithImages", got)
+			resultTool, ok := got.(tool.ResultTool)
+			require.True(t, ok, "%T hides ExecuteResult", got)
 
-			result, images, err := imageTool.ExecuteWithImages(t.Context(), nil)
+			res, err := resultTool.ExecuteResult(t.Context(), nil)
 			require.NoError(t, err)
-			assert.JSONEq(t, `"with picture"`, string(result))
-			assert.Equal(t, []llm.ImageData{{MIMEType: "image/png", Data: []byte("png")}}, images)
+			assert.JSONEq(t, `"with picture"`, string(res.Output))
+			assert.Equal(t, []llm.Attachment{{Name: "shot.png", MIMEType: "image/png", Data: []byte("png")}}, res.Attachments)
 
 			resp, err := registry.Execute(t.Context(), &llm.ToolRequestPart{ID: "call", Name: "picture"})
 			require.NoError(t, err)
-			assert.Len(t, resp.Images, 1)
+			assert.Len(t, resp.Attachments, 1)
 
 			plain, err := registry.Get(t.Context(), "plain")
 			require.NoError(t, err)
 
-			if plainImages, ok := plain.(tool.ImageTool); ok {
-				_, images, err := plainImages.ExecuteWithImages(t.Context(), nil)
+			if plainResult, ok := plain.(tool.ResultTool); ok {
+				res, err := plainResult.ExecuteResult(t.Context(), nil)
 				require.NoError(t, err)
-				assert.Empty(t, images)
+				assert.Empty(t, res.Attachments)
 			}
 		})
 	}
@@ -89,17 +110,19 @@ type omittingRegistry struct{ tool.Registry }
 func (r *omittingRegistry) Execute(ctx context.Context, req *llm.ToolRequestPart) (*llm.ToolResponsePart, error) {
 	resp, err := r.Registry.Execute(ctx, req)
 	if resp != nil {
-		resp.ImagesOmitted = 2
+		resp.Attachments = append(resp.Attachments,
+			llm.Attachment{Name: "prior.png", MIMEType: "image/png", Omitted: true, OmittedReason: toolimage.ReasonCompacted},
+		)
 	}
 
 	return resp, err
 }
 
-func TestWrappedToolsKeepImagesOmitted(t *testing.T) {
+func TestWrappedToolsKeepOmittedAttachments(t *testing.T) {
 	t.Parallel()
 
 	source := tool.NewRegistry(tool.RegistryConfig{})
-	require.NoError(t, source.Register(&imageProbe{name: "picture"}))
+	require.NoError(t, source.Register(&attachmentProbe{name: "picture"}))
 
 	live, err := tool.Snapshot(t.Context(), &omittingRegistry{Registry: source})
 	require.NoError(t, err)
@@ -112,6 +135,57 @@ func TestWrappedToolsKeepImagesOmitted(t *testing.T) {
 
 	resp, err := reregistered.Execute(t.Context(), &llm.ToolRequestPart{ID: "call", Name: "picture"})
 	require.NoError(t, err)
-	assert.Len(t, resp.Images, 1)
-	assert.Equal(t, 2, resp.ImagesOmitted)
+	require.Len(t, resp.Attachments, 2)
+	assert.True(t, resp.Attachments[0].HasData())
+	assert.Equal(t, "prior.png", resp.Attachments[1].Name)
+	assert.True(t, resp.Attachments[1].Omitted)
+	assert.Equal(t, toolimage.ReasonCompacted, resp.Attachments[1].OmittedReason)
+}
+
+func TestRegistryMaxResponseTokensEnforcesAttachments(t *testing.T) {
+	t.Parallel()
+
+	t.Run("sheds attachments that exceed token limit while keeping JSON", func(t *testing.T) {
+		t.Parallel()
+
+		reg := tool.NewRegistry(tool.RegistryConfig{})
+		// 2576x2576 PNG estimates at 4784 tokens — well over a 1000-token limit.
+		require.NoError(t, reg.Register(&attachmentProbe{
+			name:   "screenshot",
+			output: json.RawMessage(`{"ok":true}`),
+			attachments: []llm.Attachment{
+				{Name: "big.png", MIMEType: "image/png", Data: toolimagetest.PNG(2576, 2576)},
+			},
+		}, tool.WithMaxResponseTokens(1000)))
+
+		resp, err := reg.Execute(t.Context(), &llm.ToolRequestPart{ID: "c1", Name: "screenshot"})
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"ok":true}`, string(resp.Result))
+		require.Len(t, resp.Attachments, 1)
+		assert.Empty(t, resp.Attachments[0].Data)
+		assert.True(t, resp.Attachments[0].Omitted)
+		assert.Equal(t, toolimage.ReasonResponseTooLarge, resp.Attachments[0].OmittedReason)
+		assert.Equal(t, "big.png", resp.Attachments[0].Name)
+	})
+
+	t.Run("omits attachments when JSON itself triggers response_too_large", func(t *testing.T) {
+		t.Parallel()
+
+		reg := tool.NewRegistry(tool.RegistryConfig{})
+		require.NoError(t, reg.Register(&attachmentProbe{
+			name:   "big_json",
+			output: json.RawMessage(`"` + strings.Repeat("x", 5000) + `"`),
+			attachments: []llm.Attachment{
+				{Name: "thumb.png", MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)},
+			},
+		}, tool.WithMaxResponseTokens(500)))
+
+		resp, err := reg.Execute(t.Context(), &llm.ToolRequestPart{ID: "c2", Name: "big_json"})
+		require.NoError(t, err)
+		assert.Contains(t, string(resp.Result), `"response_too_large"`)
+		require.Len(t, resp.Attachments, 1)
+		assert.Empty(t, resp.Attachments[0].Data)
+		assert.True(t, resp.Attachments[0].Omitted)
+		assert.Equal(t, toolimage.ReasonResponseTooLarge, resp.Attachments[0].OmittedReason)
+	})
 }

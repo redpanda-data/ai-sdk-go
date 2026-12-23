@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
 	"strings"
@@ -28,6 +29,7 @@ import (
 
 	"github.com/redpanda-data/ai-sdk-go/agent"
 	"github.com/redpanda-data/ai-sdk-go/agent/llmagent/internal/tokens"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
 	"github.com/redpanda-data/ai-sdk-go/internal/toolimage/toolimagetest"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 	"github.com/redpanda-data/ai-sdk-go/llm/fakellm"
@@ -35,57 +37,36 @@ import (
 	"github.com/redpanda-data/ai-sdk-go/tool"
 )
 
-func testPNG(t *testing.T, width, height int) llm.ImageData {
+func visionCaps() llm.ModelCapabilities {
+	return llm.ModelCapabilities{
+		Streaming:        true,
+		Tools:            true,
+		StructuredOutput: true,
+		Vision:           true,
+		MultiTurn:        true,
+		SystemPrompts:    true,
+		Reasoning:        true,
+	}
+}
+
+func testPNG(t *testing.T, name string, width, height int) llm.Attachment {
 	t.Helper()
 
 	var buf bytes.Buffer
 	require.NoError(t, png.Encode(&buf, image.NewGray(image.Rect(0, 0, width, height))))
 
-	return llm.ImageData{MIMEType: "image/png", Data: buf.Bytes()}
+	return llm.Attachment{Name: name, MIMEType: "image/png", Data: buf.Bytes()}
 }
 
-func imageResult(id string, images int) *llm.ToolResponsePart {
+func attachmentResult(t *testing.T, id string, count int) *llm.ToolResponsePart {
+	t.Helper()
+
 	part := &llm.ToolResponsePart{ID: id, Name: "page", Result: json.RawMessage(`{"page":"` + id + `"}`)}
-	for range images {
-		part.Images = append(part.Images, llm.ImageData{MIMEType: "image/png", Data: []byte(id)})
+	for i := range count {
+		part.Attachments = append(part.Attachments, testPNG(t, fmt.Sprintf("%s-%d.png", id, i+1), 10, 10))
 	}
 
 	return part
-}
-
-func TestWithToolImageWindow(t *testing.T) {
-	t.Parallel()
-
-	oldest, middle, plain, newest := imageResult("a", 2), imageResult("b", 1), imageResult("c", 0), imageResult("d", 3)
-	msgs := []llm.Message{
-		llm.NewMessage(llm.RoleUser, llm.NewTextPart("read")),
-		llm.NewMessage(llm.RoleUser, oldest, middle),
-		llm.NewMessage(llm.RoleUser, plain),
-		llm.NewMessage(llm.RoleUser, newest),
-		llm.NewMessage(llm.RoleAssistant, llm.NewTextPart("read them")),
-	}
-
-	sent := withToolImageWindow(msgs, 2)
-
-	assert.Same(t, msgs[0].Content[0], sent[0].Content[0])
-	assert.Same(t, middle, sent[1].Content[1], "second newest keeps its images")
-	assert.Same(t, newest, sent[3].Content[0])
-
-	stripped, ok := sent[1].Content[0].(*llm.ToolResponsePart)
-	require.True(t, ok)
-	assert.Empty(t, stripped.Images)
-	assert.Equal(t, 2, stripped.ImagesOmitted)
-	assert.Equal(t, oldest.Result, stripped.Result)
-
-	assert.Len(t, oldest.Images, 2, "the stored part is not modified")
-	assert.Same(t, oldest, msgs[1].Content[0], "the stored message is not modified")
-
-	none, ok := withToolImageWindow(msgs, 0)[3].Content[0].(*llm.ToolResponsePart)
-	require.True(t, ok)
-	assert.Empty(t, none.Images, "a zero window sends no images")
-	assert.Equal(t, 3, none.ImagesOmitted)
-	assert.Same(t, &msgs[0], &withToolImageWindow(msgs, keepAllToolImages)[0], "a negative window keeps everything")
-	assert.Same(t, &msgs[0], &withToolImageWindow(msgs, 3)[0], "nothing to strip copies nothing")
 }
 
 type pictureTool struct{ calls int }
@@ -98,46 +79,94 @@ func (*pictureTool) Execute(context.Context, json.RawMessage) (json.RawMessage, 
 	return json.RawMessage(`{}`), nil
 }
 
-func (p *pictureTool) ExecuteWithImages(context.Context, json.RawMessage) (json.RawMessage, []llm.ImageData, error) {
+func (p *pictureTool) ExecuteResult(context.Context, json.RawMessage) (tool.Result, error) {
 	p.calls++
 
-	return json.RawMessage(`{"page":` + strings.Repeat("1", p.calls) + `}`), []llm.ImageData{{MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)}}, nil
+	return tool.Result{
+		Output: json.RawMessage(`{"page":` + strings.Repeat("1", p.calls) + `}`),
+		Attachments: []llm.Attachment{
+			{Name: fmt.Sprintf("page-%d.png", p.calls), MIMEType: "image/png", Data: toolimagetest.PNG(10, 10)},
+		},
+	}, nil
 }
 
-func TestWithToolImageWindowKeepsUnreadResults(t *testing.T) {
+func TestToolAttachmentsConfigValidate(t *testing.T) {
 	t.Parallel()
 
-	older := imageResult("a", 1)
-	msgs := []llm.Message{
-		llm.NewMessage(llm.RoleUser, llm.NewTextPart("read")),
-		llm.NewMessage(llm.RoleUser, older),
-		llm.NewMessage(llm.RoleAssistant, llm.NewTextPart("more")),
-		llm.NewMessage(llm.RoleUser, imageResult("b", 1), imageResult("c", 1), imageResult("d", 1)),
-	}
+	assert.NoError(t, ToolAttachmentsConfig{}.Validate())
+	assert.NoError(t, ToolAttachmentsConfig{Disabled: true}.Validate())
+	assert.NoError(t, ToolAttachmentsConfig{MaxPerRequest: 5}.Validate())
+	require.Error(t, ToolAttachmentsConfig{MaxPerRequest: -1}.Validate())
 
-	sent := withToolImageWindow(msgs, 2)
-
-	for _, resp := range sent[3].ToolResponses() {
-		assert.Len(t, resp.Images, 1, "unread result %s keeps its images", resp.ID)
-	}
-
-	stripped := sent[1].ToolResponses()
-	require.Len(t, stripped, 1)
-	assert.Empty(t, stripped[0].Images, "the frontier fills the window")
-	assert.Equal(t, 1, stripped[0].ImagesOmitted)
+	model := fakellm.NewFakeModel(fakellm.WithCapabilities(visionCaps()))
+	_, err := New("bad", "Prompt.", model, WithToolAttachments(ToolAttachmentsConfig{MaxPerRequest: -1}))
+	require.Error(t, err)
 }
 
-func TestToolImageHistoryPrunesRequests(t *testing.T) {
+func TestToolAttachmentsPreservePromptPrefixAcrossTurnsWithSignedReasoning(t *testing.T) {
 	t.Parallel()
 
 	registry := tool.NewRegistry(tool.RegistryConfig{})
 	require.NoError(t, registry.Register(&pictureTool{}))
 
-	model := fakellm.NewFakeModel()
+	model := fakellm.NewFakeModel(fakellm.WithCapabilities(visionCaps()))
+
+	for call := 1; call <= 4; call++ {
+		turn := call
+		model.When(fakellm.CallNumber(turn)).ThenRespondWith(func(*llm.Request, *fakellm.CallContext) (*llm.Response, error) {
+			return &llm.Response{
+				Message: llm.NewMessage(
+					llm.RoleAssistant,
+					&llm.ReasoningPart{Text: fmt.Sprintf("thinking turn %d", turn), Signature: fmt.Sprintf("sig-%d", turn)},
+					llm.NewToolRequestPart(fmt.Sprintf("call_%d", turn), "page", json.RawMessage(`{}`)),
+				),
+				FinishReason: llm.FinishReasonToolCalls,
+			}, nil
+		})
+	}
+
+	model.When(fakellm.CallNumber(5)).ThenRespondText("done")
+
+	ag, err := New("pictures", "Read pages.", model, WithTools(registry), WithMaxTurns(6))
+	require.NoError(t, err)
+
+	sess := &session.State{ID: "pictures", Messages: []llm.Message{llm.NewMessage(llm.RoleUser, llm.NewTextPart("read four pages"))}}
+	for _, err := range ag.Run(t.Context(), agent.NewInvocationMetadata(sess, agent.Info{})) {
+		require.NoError(t, err)
+	}
+
+	calls := model.Calls()
+	require.Len(t, calls, 5)
+
+	// Every earlier message (including earlier screenshots and signed reasoning
+	// blocks) must stay byte-identical as a prefix of each subsequent request so
+	// prompt caching grows uninterrupted and signed thinking stays valid.
+	for i := 1; i < len(calls); i++ {
+		prev := calls[i-1].Request.Messages
+		curr := calls[i].Request.Messages
+		require.Greater(t, len(curr), len(prev))
+		assert.Equal(t, prev, curr[:len(prev)], "request %d mutated prefix of request %d", i+1, i)
+	}
+
+	// All four screenshots survive in the final request.
+	assert.Equal(t, 4, countToolAttachments(calls[4].Request.Messages))
+}
+
+func TestToolAttachmentsMaxPerRequestLimitsRequests(t *testing.T) {
+	t.Parallel()
+
+	registry := tool.NewRegistry(tool.RegistryConfig{})
+	require.NoError(t, registry.Register(&pictureTool{}))
+
+	model := fakellm.NewFakeModel(fakellm.WithCapabilities(visionCaps()))
 	model.When(fakellm.CallNumber(4)).ThenRespondText("done")
 	model.When(fakellm.Any()).ThenRespondWithToolCall("page", map[string]any{})
 
-	ag, err := New("pictures", "Read pages.", model, WithTools(registry), WithMaxTurns(5))
+	ag, err := New("pictures", "Read pages.", model,
+		WithTools(registry),
+		WithToolAttachments(ToolAttachmentsConfig{MaxPerRequest: 2}),
+		WithMaxTurns(5),
+	)
 	require.NoError(t, err)
 
 	sess := &session.State{ID: "pictures", Messages: []llm.Message{llm.NewMessage(llm.RoleUser, llm.NewTextPart("read three pages"))}}
@@ -148,75 +177,206 @@ func TestToolImageHistoryPrunesRequests(t *testing.T) {
 	calls := model.Calls()
 	require.Len(t, calls, 4)
 
-	var sentImages, sentOmitted []int
+	var sentLive, sentOmitted []int
 
 	for _, msg := range calls[3].Request.Messages {
 		for _, resp := range msg.ToolResponses() {
-			sentImages = append(sentImages, len(resp.Images))
-			sentOmitted = append(sentOmitted, resp.ImagesOmitted)
+			sentLive = append(sentLive, toolimage.CountLive(resp.Attachments))
+			sentOmitted = append(sentOmitted, toolimage.CountOmitted(resp.Attachments))
 		}
 	}
 
-	assert.Equal(t, []int{0, 1, 1}, sentImages)
+	assert.Equal(t, []int{0, 1, 1}, sentLive)
 	assert.Equal(t, []int{1, 0, 0}, sentOmitted)
 
-	var storedImages []int
+	// Session keeps every collected attachment until compaction.
+	assert.Equal(t, 3, countToolAttachments(sess.Messages))
+}
 
-	for _, msg := range sess.Messages {
-		for _, resp := range msg.ToolResponses() {
-			storedImages = append(storedImages, len(resp.Images))
-			assert.Zero(t, resp.ImagesOmitted)
+func TestNonVisionModelDropsAttachmentsAndDoesNotOvercountTokens(t *testing.T) {
+	t.Parallel()
+
+	registry := tool.NewRegistry(tool.RegistryConfig{})
+	require.NoError(t, registry.Register(&pictureTool{}))
+
+	// Default fake model has Vision: false.
+	model := fakellm.NewFakeModel(fakellm.WithContextWindow(12_000))
+	model.When(fakellm.CallNumber(2)).ThenRespondText("done")
+	model.When(fakellm.Any()).ThenRespondWithToolCall("page", map[string]any{})
+
+	ag, err := New("text-only", "Read pages.", model,
+		WithTools(registry),
+		WithCompaction(CompactionConfig{}),
+		WithMaxTurns(4),
+	)
+	require.NoError(t, err)
+
+	// Pre-populate history with large screenshots that would trigger compaction
+	// (5 * 4784 = 23,920 tokens > 12,000 window) if counted on a non-vision model.
+	msgs := make([]llm.Message, 0, 11)
+	msgs = append(msgs, llm.NewMessage(llm.RoleUser, llm.NewTextPart("analyze")))
+
+	for i := range 5 {
+		id := fmt.Sprintf("old_%d", i)
+		part := &llm.ToolResponsePart{
+			ID:          id,
+			Name:        "page",
+			Result:      json.RawMessage(`{"summary":"small text"}`),
+			Attachments: []llm.Attachment{testPNG(t, fmt.Sprintf("shot-%d.png", i), 2576, 2576)},
+		}
+		msgs = append(msgs,
+			llm.NewMessage(llm.RoleAssistant, llm.NewToolRequestPart(id, "page", json.RawMessage(`{}`))),
+			llm.NewMessage(llm.RoleUser, part),
+		)
+	}
+
+	sess := &session.State{ID: "text-only", Messages: msgs}
+	compacted := false
+
+	for evt, err := range ag.Run(t.Context(), agent.NewInvocationMetadata(sess, agent.Info{})) {
+		require.NoError(t, err)
+
+		if _, ok := evt.(agent.CompactionEvent); ok {
+			compacted = true
 		}
 	}
 
-	assert.Equal(t, []int{1, 1, 1}, storedImages, "the session keeps every image")
+	assert.False(t, compacted, "non-vision model must not count dropped image tokens toward compaction")
+
+	// The freshly collected result had its image omitted immediately with ReasonNoVision.
+	lastToolMsg := sess.Messages[len(sess.Messages)-2]
+	resps := lastToolMsg.ToolResponses()
+	require.Len(t, resps, 1)
+	require.Len(t, resps[0].Attachments, 1)
+	assert.True(t, resps[0].Attachments[0].Omitted)
+	assert.Equal(t, toolimage.ReasonNoVision, resps[0].Attachments[0].OmittedReason)
+	assert.Empty(t, resps[0].Attachments[0].Data)
+
+	// No request ever carried live image bytes.
+	for _, call := range model.Calls() {
+		assert.Zero(t, countToolAttachments(call.Request.Messages))
+	}
 }
 
-func TestImageTokens(t *testing.T) {
+func TestAttachmentTokens(t *testing.T) {
 	t.Parallel()
 
-	assert.Equal(t, 36*27, tokens.Image(testPNG(t, 1000, 750)))
-	assert.Equal(t, 92*36, tokens.Image(testPNG(t, 5152, 2000)), "scaled to a 2576-pixel long edge")
-	assert.Equal(t, 4784, tokens.Image(testPNG(t, 2576, 2576)), "capped")
-	assert.Equal(t, 1, tokens.Image(llm.ImageData{MIMEType: "image/webp", Data: toolimagetest.WebP()}))
-	assert.Equal(t, tokens.UndecodableImage, tokens.Image(llm.ImageData{MIMEType: "image/webp", Data: []byte("RIFF")}))
+	assert.Equal(t, 36*27, tokens.Attachment(testPNG(t, "a.png", 1000, 750)))
+	assert.Equal(t, 92*36, tokens.Attachment(testPNG(t, "b.png", 5152, 2000)), "scaled to a 2576-pixel long edge")
+	assert.Equal(t, 4784, tokens.Attachment(testPNG(t, "c.png", 2576, 2576)), "capped")
+	assert.Equal(t, 1, tokens.Attachment(llm.Attachment{MIMEType: "image/webp", Data: toolimagetest.WebP()}))
+	assert.Equal(t, tokens.UndecodableImage, tokens.Attachment(llm.Attachment{MIMEType: "image/webp", Data: []byte("RIFF")}))
+	assert.Zero(t, tokens.Attachment(llm.Attachment{Name: "omitted.png", MIMEType: "image/png", Omitted: true}))
 
-	part := &llm.ToolResponsePart{Name: "page", Result: json.RawMessage(`{}`), Images: []llm.ImageData{testPNG(t, 1000, 750), testPNG(t, 1000, 750)}}
+	part := &llm.ToolResponsePart{
+		Name:   "page",
+		Result: json.RawMessage(`{}`),
+		Attachments: []llm.Attachment{
+			testPNG(t, "a.png", 1000, 750),
+			testPNG(t, "b.png", 1000, 750),
+		},
+	}
 	assert.Equal(t, tokens.Text("page")+tokens.Text("{}")+2*36*27, tokens.Part(part))
 }
 
-func TestCapToolResultShedsImagesFirst(t *testing.T) {
+func TestCapToolResultShedsAttachmentsFirstAndPreservesIdentity(t *testing.T) {
 	t.Parallel()
 
 	part := &llm.ToolResponsePart{
-		ID: "c1", Name: "page", Result: json.RawMessage(`{"page":1}`),
-		Images: []llm.ImageData{testPNG(t, 1000, 750), testPNG(t, 1000, 750), testPNG(t, 1000, 750)}, ImagesOmitted: 1,
+		ID:     "c1",
+		Name:   "page",
+		Result: json.RawMessage(`{"page":1}`),
+		Attachments: []llm.Attachment{
+			testPNG(t, "first.png", 1000, 750),
+			testPNG(t, "second.png", 1000, 750),
+			testPNG(t, "third.png", 1000, 750),
+			{Name: "prior.png", MIMEType: "image/png", Omitted: true, OmittedReason: toolimage.ReasonCompacted},
+		},
 	}
 
 	capped := capToolResult(part, 2_100)
 
 	require.NotSame(t, part, capped)
 	assert.JSONEq(t, `{"page":1}`, string(capped.Result), "text that fits is kept")
-	assert.Len(t, capped.Images, 2)
-	assert.Equal(t, 2, capped.ImagesOmitted)
-	assert.Len(t, part.Images, 3, "the input is not modified")
+	require.Len(t, capped.Attachments, 4)
+	assert.True(t, capped.Attachments[0].HasData())
+	assert.True(t, capped.Attachments[1].HasData())
+	assert.True(t, capped.Attachments[2].Omitted)
+	assert.Equal(t, "third.png", capped.Attachments[2].Name)
+	assert.Equal(t, toolimage.ReasonTruncated, capped.Attachments[2].OmittedReason)
+	assert.True(t, capped.Attachments[3].Omitted)
+	assert.Equal(t, toolimage.ReasonCompacted, capped.Attachments[3].OmittedReason)
+	assert.Equal(t, 3, toolimage.CountLive(part.Attachments), "the input is not modified")
 
 	large := bigResult("c2", 5_000)
-	large.Images = []llm.ImageData{testPNG(t, 100, 100)}
+	large.Attachments = []llm.Attachment{testPNG(t, "shot.png", 100, 100)}
 	truncated := capToolResult(large, 1_000)
 
-	assert.Empty(t, truncated.Images)
-	assert.Equal(t, 1, truncated.ImagesOmitted)
+	assert.Equal(t, 0, toolimage.CountLive(truncated.Attachments))
+	assert.Equal(t, 1, toolimage.CountOmitted(truncated.Attachments))
+	assert.Equal(t, "shot.png", truncated.Attachments[0].Name)
 
 	tight := capToolResult(large, 1)
-	assert.Equal(t, 1, tight.ImagesOmitted, "the minimal marker keeps the count")
+	assert.Equal(t, 1, toolimage.CountOmitted(tight.Attachments), "the minimal marker keeps attachment metadata")
 }
 
-func TestCompactionPruneCountsImages(t *testing.T) {
+func TestCompactionEvictsAttachmentsBeforePruningText(t *testing.T) {
+	t.Parallel()
+
+	first := &llm.ToolResponsePart{
+		ID:          "c1",
+		Name:        "screenshot",
+		Result:      json.RawMessage(`{"step":"before"}`),
+		Attachments: []llm.Attachment{testPNG(t, "before.png", 2576, 2576)},
+	}
+	second := &llm.ToolResponsePart{
+		ID:          "c2",
+		Name:        "screenshot",
+		Result:      json.RawMessage(`{"step":"after"}`),
+		Attachments: []llm.Attachment{testPNG(t, "after.png", 2576, 2576)},
+	}
+
+	msgs := []llm.Message{
+		llm.NewMessage(llm.RoleUser, llm.NewTextPart("go")),
+		llm.NewMessage(llm.RoleAssistant, llm.NewToolRequestPart("c1", "screenshot", json.RawMessage(`{}`))),
+		llm.NewMessage(llm.RoleUser, first),
+		llm.NewMessage(llm.RoleAssistant, llm.NewToolRequestPart("c2", "screenshot", json.RawMessage(`{}`))),
+		llm.NewMessage(llm.RoleUser, second),
+		llm.NewMessage(llm.RoleAssistant, llm.NewTextPart("reviewed both")),
+	}
+
+	// Target fits one screenshot plus all text, so only the oldest attachment
+	// should be evicted — zero text results pruned, zero turns dropped.
+	compacted, stats := compactMessages(msgs, 0, 5_500, keepRecentResults, minTailTurns)
+
+	require.True(t, stats.changed())
+	assert.Equal(t, 1, stats.droppedAttachments)
+	assert.Zero(t, stats.prunedResults)
+	assert.Zero(t, stats.droppedMessages)
+
+	gotFirst := compacted[2].ToolResponses()[0]
+	gotSecond := compacted[4].ToolResponses()[0]
+
+	assert.JSONEq(t, `{"step":"before"}`, string(gotFirst.Result))
+	require.Len(t, gotFirst.Attachments, 1)
+	assert.True(t, gotFirst.Attachments[0].Omitted)
+	assert.Equal(t, "before.png", gotFirst.Attachments[0].Name)
+	assert.Equal(t, toolimage.ReasonCompacted, gotFirst.Attachments[0].OmittedReason)
+
+	assert.JSONEq(t, `{"step":"after"}`, string(gotSecond.Result))
+	require.Len(t, gotSecond.Attachments, 1)
+	assert.True(t, gotSecond.Attachments[0].HasData())
+	assert.Equal(t, "after.png", gotSecond.Attachments[0].Name)
+
+	// Input history is never mutated.
+	assert.True(t, first.Attachments[0].HasData())
+}
+
+func TestCompactionPruneOmitsAttachments(t *testing.T) {
 	t.Parallel()
 
 	old := bigResult("c1", 5_000)
-	old.Images = []llm.ImageData{testPNG(t, 100, 100), testPNG(t, 100, 100)}
+	old.Attachments = []llm.Attachment{testPNG(t, "a.png", 100, 100), testPNG(t, "b.png", 100, 100)}
 
 	msgs := []llm.Message{
 		llm.NewMessage(llm.RoleUser, llm.NewTextPart("go")),
@@ -225,115 +385,96 @@ func TestCompactionPruneCountsImages(t *testing.T) {
 		llm.NewMessage(llm.RoleAssistant, llm.NewTextPart("read")),
 	}
 
-	compacted, stats := compactMessages(msgs, 0, 1_000, 0, 0, keepAllToolImages)
+	compacted, stats := compactMessages(msgs, 0, 1_000, 0, 0)
 
 	require.Equal(t, 1, stats.prunedResults)
+	assert.Equal(t, 2, stats.droppedAttachments)
 
 	pruned, ok := compacted[2].Content[0].(*llm.ToolResponsePart)
 	require.True(t, ok)
-	assert.Empty(t, pruned.Images)
-	assert.Equal(t, 2, pruned.ImagesOmitted)
+	assert.Equal(t, 0, toolimage.CountLive(pruned.Attachments))
+	assert.Equal(t, 2, toolimage.CountOmitted(pruned.Attachments))
 }
 
-func TestCompactionCountsOnlySentImages(t *testing.T) {
+func TestCompactionNeverResendsWithdrawnAttachments(t *testing.T) {
 	t.Parallel()
 
-	msgs := make([]llm.Message, 0, 7)
-	msgs = append(msgs, llm.NewMessage(llm.RoleUser, llm.NewTextPart("go")))
+	model := fakellm.NewFakeModel(
+		fakellm.WithCapabilities(visionCaps()),
+		fakellm.WithContextWindow(12_000),
+	)
+	ag, err := New("pictures", "Prompt.", model,
+		WithCompaction(CompactionConfig{}),
+		WithToolAttachments(ToolAttachmentsConfig{MaxPerRequest: 2}),
+	)
+	require.NoError(t, err)
 
-	for _, id := range []string{"a", "b", "c"} {
-		part := &llm.ToolResponsePart{ID: id, Name: "page", Result: json.RawMessage(`{}`), Images: []llm.ImageData{testPNG(t, 1000, 750)}}
-		msgs = append(msgs,
-			llm.NewMessage(llm.RoleAssistant, llm.NewToolRequestPart(id, "page", json.RawMessage(`{}`))),
-			llm.NewMessage(llm.RoleUser, part))
+	small := attachmentResult(t, "a", 1)
+	bPart := bigResult("b", 5_000)
+	bPart.Attachments = []llm.Attachment{testPNG(t, "b.png", 10, 10)}
+	cPart := bigResult("c", 5_000)
+	cPart.Attachments = []llm.Attachment{testPNG(t, "c.png", 10, 10)}
+
+	sess := &session.State{
+		ID: "s",
+		Messages: []llm.Message{
+			llm.NewMessage(llm.RoleUser, llm.NewTextPart("go")),
+			llm.NewMessage(llm.RoleAssistant, llm.NewToolRequestPart("a", "page", json.RawMessage(`{}`))),
+			llm.NewMessage(llm.RoleUser, small),
+			llm.NewMessage(llm.RoleAssistant, llm.NewToolRequestPart("b", "big", json.RawMessage(`{}`))),
+			llm.NewMessage(llm.RoleUser, bPart),
+			llm.NewMessage(llm.RoleAssistant, llm.NewToolRequestPart("c", "big", json.RawMessage(`{}`))),
+			llm.NewMessage(llm.RoleUser, cPart),
+			llm.NewMessage(llm.RoleAssistant, llm.NewTextPart("read them")),
+		},
 	}
 
-	all := tokens.History(msgs)
-	sent := tokens.History(withToolImageWindow(msgs, 2))
-	assert.Equal(t, tokens.Image(testPNG(t, 1000, 750)), all-sent, "one image outside the window")
+	stats, fitErr := ag.ensureFits(sess, 0)
+	require.NoError(t, fitErr)
+	require.True(t, stats.changed())
 
-	_, stats := compactMessages(msgs, 0, 1_000_000, 0, 0, 2)
-	assert.Equal(t, sent, stats.beforeTokens)
+	// After compaction runs on sentHistory (where "a" was already withdrawn by
+	// MaxPerRequest: 2), "a" must remain omitted and never be resurrected.
+	firstResp := sess.Messages[2].ToolResponses()[0]
+	require.Len(t, firstResp.Attachments, 1)
+	assert.True(t, firstResp.Attachments[0].Omitted)
+	assert.True(t, small.Attachments[0].HasData(), "input part is not modified")
 }
 
-func TestCompactionNeverResendsWithdrawnImages(t *testing.T) {
-	t.Parallel()
-
-	small := &llm.ToolResponsePart{ID: "a", Name: "page", Result: json.RawMessage(`{}`), Images: []llm.ImageData{testPNG(t, 10, 10)}}
-	msgs := make([]llm.Message, 0, 8)
-	msgs = append(msgs, llm.NewMessage(llm.RoleUser, llm.NewTextPart("go")))
-
-	for _, part := range []*llm.ToolResponsePart{small, bigResult("b", 5_000), bigResult("c", 5_000)} {
-		if part != small {
-			part.Images = []llm.ImageData{testPNG(t, 10, 10)}
-		}
-
-		msgs = append(msgs,
-			llm.NewMessage(llm.RoleAssistant, llm.NewToolRequestPart(part.ID, part.Name, json.RawMessage(`{}`))),
-			llm.NewMessage(llm.RoleUser, part))
-	}
-
-	msgs = append(msgs, llm.NewMessage(llm.RoleAssistant, llm.NewTextPart("read them")))
-
-	imageIDs := func(history []llm.Message) []string {
-		var ids []string
-
-		for _, msg := range withToolImageWindow(history, 2) {
-			for _, resp := range msg.ToolResponses() {
-				if len(resp.Images) > 0 {
-					ids = append(ids, resp.ID)
-				}
-			}
-		}
-
-		return ids
-	}
-
-	require.Equal(t, []string{"b", "c"}, imageIDs(msgs))
-
-	compacted, stats := compactMessages(msgs, 0, 500, 0, 0, 2)
-	require.Equal(t, 2, stats.prunedResults)
-
-	assert.Empty(t, imageIDs(compacted), "a pruned result must not hand its window slot to an older one")
-	assert.Equal(t, tokens.History(withToolImageWindow(compacted, 2)), stats.afterTokens)
-
-	first := compacted[2].ToolResponses()
-	require.Len(t, first, 1)
-	assert.Equal(t, 1, first[0].ImagesOmitted)
-	assert.Len(t, small.Images, 1, "the input history is not modified")
-}
-
-func TestCapToolResultShedsManyImages(t *testing.T) {
+func TestCapToolResultShedsManyAttachments(t *testing.T) {
 	t.Parallel()
 
 	part := &llm.ToolResponsePart{ID: "c1", Name: "page", Result: json.RawMessage(`{}`)}
-	for range 50 {
-		part.Images = append(part.Images, testPNG(t, 1000, 750))
+	for i := range 50 {
+		part.Attachments = append(part.Attachments, testPNG(t, fmt.Sprintf("img-%d.png", i+1), 1000, 750))
 	}
 
-	capCount := tokens.Text("page") + tokens.Text("{}") + 10*tokens.Image(testPNG(t, 1000, 750))
+	capCount := tokens.Text("page") + tokens.Text("{}") + 10*tokens.Attachment(testPNG(t, "img.png", 1000, 750))
 	capped := capToolResult(part, capCount)
 
-	assert.Len(t, capped.Images, 10)
-	assert.Equal(t, 40, capped.ImagesOmitted)
+	assert.Equal(t, 10, toolimage.CountLive(capped.Attachments))
+	assert.Equal(t, 40, toolimage.CountOmitted(capped.Attachments))
 	assert.Equal(t, capCount, tokens.Part(capped))
-	assert.Len(t, part.Images, 50, "the input is not modified")
+	assert.Equal(t, 50, toolimage.CountLive(part.Attachments), "the input is not modified")
 }
 
-func TestToolImageHistoryZeroSendsNoImages(t *testing.T) {
+func TestToolAttachmentsDisabledSendsNoAttachments(t *testing.T) {
 	t.Parallel()
 
 	registry := tool.NewRegistry(tool.RegistryConfig{})
 	require.NoError(t, registry.Register(&pictureTool{}))
 
-	model := fakellm.NewFakeModel()
+	model := fakellm.NewFakeModel(fakellm.WithCapabilities(visionCaps()))
 	model.When(fakellm.CallNumber(2)).ThenRespondText("done")
 	model.When(fakellm.Any()).ThenRespondWithToolCall("page", map[string]any{})
 
-	ag, err := New("pictures", "Read pages.", model, WithTools(registry), WithToolImageHistory(0))
+	ag, err := New("pictures", "Read pages.", model,
+		WithTools(registry),
+		WithToolAttachments(ToolAttachmentsConfig{Disabled: true}),
+	)
 	require.NoError(t, err)
 
-	stored := imageResult("old", 1)
+	stored := attachmentResult(t, "old", 1)
 	sess := &session.State{ID: "pictures", Messages: []llm.Message{
 		llm.NewMessage(llm.RoleUser, llm.NewTextPart("read a page")),
 		llm.NewMessage(llm.RoleAssistant, llm.NewToolRequestPart("old", "page", json.RawMessage(`{}`))),
@@ -351,82 +492,65 @@ func TestToolImageHistoryZeroSendsNoImages(t *testing.T) {
 	}
 
 	require.Len(t, events, 1)
-	assert.Empty(t, events[0].Images)
-	assert.Equal(t, 1, events[0].ImagesOmitted)
+	assert.Equal(t, 0, toolimage.CountLive(events[0].Attachments))
+	assert.Equal(t, 1, toolimage.CountOmitted(events[0].Attachments))
+	assert.Equal(t, toolimage.ReasonDisabled, events[0].Attachments[0].OmittedReason)
 
 	calls := model.Calls()
 	require.Len(t, calls, 2)
 
 	for i, call := range calls {
-		assert.Zero(t, countToolImages(call.Request.Messages), "request %d, whose newest result is unread", i+1)
+		assert.Zero(t, countToolAttachments(call.Request.Messages), "request %d must carry no live attachments", i+1)
 	}
 
-	assert.Equal(t, 1, countToolImages(sess.Messages), "only the image stored before the switch")
+	assert.Equal(t, 1, countToolAttachments(sess.Messages), "only the attachment stored before the switch")
 }
 
-func TestToolImageHistoryZeroLeavesTheCapToText(t *testing.T) {
+func TestToolAttachmentsDisabledLeavesTheCapToText(t *testing.T) {
 	t.Parallel()
 
-	part := &llm.ToolResponsePart{ID: "a", Name: "page", Result: json.RawMessage(`{"text":"short"}`), Images: []llm.ImageData{testPNG(t, 1000, 750)}}
-	off := &LLMAgent{config: &config{toolImageHistory: 0}}
-	on := &LLMAgent{config: &config{toolImageHistory: 2}}
+	part := &llm.ToolResponsePart{
+		ID:          "a",
+		Name:        "page",
+		Result:      json.RawMessage(`{"text":"short"}`),
+		Attachments: []llm.Attachment{testPNG(t, "shot.png", 1000, 750)},
+	}
+	off := &LLMAgent{config: &config{toolAttachments: ToolAttachmentsConfig{Disabled: true}}}
+	on := &LLMAgent{config: &config{}}
 
-	capped := capToolResult(off.collectImages(part), tokens.Part(withoutImages(part)))
+	capped := capToolResult(off.collectAttachments(part), tokens.Part(withoutAttachments(part, toolimage.ReasonDisabled)))
 
 	assert.Equal(t, part.Result, capped.Result)
-	assert.Equal(t, 1, capped.ImagesOmitted)
-	assert.Len(t, part.Images, 1, "the tool's own part is not modified")
-	assert.Same(t, part, on.collectImages(part))
+	assert.Equal(t, 1, toolimage.CountOmitted(capped.Attachments))
+	assert.Equal(t, 1, toolimage.CountLive(part.Attachments), "the tool's own part is not modified")
+	assert.Same(t, part, on.collectAttachments(part))
 }
 
-func TestCollectImagesDropsUnsendableImages(t *testing.T) {
+func TestCollectAttachmentsDropsUnsendableAndPreservesPositions(t *testing.T) {
 	t.Parallel()
 
-	good := testPNG(t, 10, 10)
-	part := &llm.ToolResponsePart{ID: "a", Name: "page", ImagesOmitted: 1, Images: []llm.ImageData{
-		testPNG(t, 9000, 1),
-		good,
-		{MIMEType: "image/png", Data: append(testPNG(t, 1, 1).Data, make([]byte, 4_000_000)...)},
-		{MIMEType: "image/png", Data: testPNG(t, 10, 10).Data[:33]},
-	}}
-
-	got := (&LLMAgent{config: &config{toolImageHistory: 2}}).collectImages(part)
-
-	assert.Equal(t, []llm.ImageData{good}, got.Images)
-	assert.Equal(t, 4, got.ImagesOmitted)
-	assert.Len(t, part.Images, 4, "the tool's own part is not modified")
-}
-
-func TestCompactionReportsDroppedImages(t *testing.T) {
-	t.Parallel()
-
-	history := func(newest *llm.ToolResponsePart) []llm.Message {
-		msgs := make([]llm.Message, 0, 8)
-		msgs = append(msgs, llm.NewMessage(llm.RoleUser, llm.NewTextPart("go")))
-
-		for _, part := range []*llm.ToolResponsePart{imageResult("a", 2), imageResult("b", 1), newest} {
-			msgs = append(msgs,
-				llm.NewMessage(llm.RoleAssistant, llm.NewToolRequestPart(part.ID, part.Name, json.RawMessage(`{}`))),
-				llm.NewMessage(llm.RoleUser, part))
-		}
-
-		return append(msgs, llm.NewMessage(llm.RoleAssistant, llm.NewTextPart("read them")))
+	good := testPNG(t, "good.png", 10, 10)
+	part := &llm.ToolResponsePart{
+		ID:   "a",
+		Name: "page",
+		Attachments: []llm.Attachment{
+			testPNG(t, "wide.png", 9000, 1),
+			good,
+			{Name: "huge.png", MIMEType: "image/png", Data: append(testPNG(t, "", 1, 1).Data, make([]byte, 4_000_000)...)},
+			{Name: "corrupt.png", MIMEType: "image/png", Data: testPNG(t, "", 10, 10).Data[:33]},
+			{Name: "prior.png", MIMEType: "image/png", Omitted: true, OmittedReason: toolimage.ReasonCompacted},
+		},
 	}
 
-	large := bigResult("c", 5_000)
-	large.Images = []llm.ImageData{testPNG(t, 10, 10)}
+	got := (&LLMAgent{config: &config{}}).collectAttachments(part)
 
-	msgs := history(large)
-	compacted, stats := compactMessages(msgs, 0, 1_000, 0, 0, 2)
-
-	require.True(t, stats.changed())
-	assert.Equal(t, countToolImages(msgs)-countToolImages(compacted), stats.droppedImages)
-	assert.GreaterOrEqual(t, stats.droppedImages, 3, "the aged-out result's two and the pruned result's one")
-
-	msgs = history(imageResult("c", 1))
-	same, stats := compactMessages(msgs, 1_000_000, 1_000, 100, 100, 2)
-
-	require.False(t, stats.changed())
-	assert.Zero(t, stats.droppedImages)
-	assert.Equal(t, 4, countToolImages(same), "a pass that reports nothing removes nothing")
+	require.Len(t, got.Attachments, 5)
+	assert.Equal(t, toolimage.ReasonTooLarge, got.Attachments[0].OmittedReason)
+	assert.Equal(t, good, got.Attachments[1])
+	assert.Equal(t, toolimage.ReasonTooLarge, got.Attachments[2].OmittedReason)
+	assert.Equal(t, toolimage.ReasonDamaged, got.Attachments[3].OmittedReason)
+	assert.Equal(t, toolimage.ReasonCompacted, got.Attachments[4].OmittedReason)
+	assert.Equal(t, 1, toolimage.CountLive(got.Attachments))
+	assert.Equal(t, 4, toolimage.CountOmitted(got.Attachments))
+	assert.Equal(t, 4, toolimage.CountLive(part.Attachments), "the tool's own part is not modified")
 }

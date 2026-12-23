@@ -232,7 +232,13 @@ func TestLegacyClientAgentHotReloadKeepsCapturedStep(t *testing.T) {
 
 				var listsAfterReload int
 
-				model := fakellm.NewFakeModel()
+				model := fakellm.NewFakeModel(fakellm.WithCapabilities(llm.ModelCapabilities{
+					Streaming:     true,
+					Tools:         true,
+					Vision:        true,
+					MultiTurn:     true,
+					SystemPrompts: true,
+				}))
 				model.When(fakellm.FirstCall()).ThenRespondWith(func(req *llm.Request, _ *fakellm.CallContext) (*llm.Response, error) {
 					legacyCompatAddRouted(peer, "v2", "Updated route.", "new")
 					peer.servers["alice"].RemoveTools(legacyCompatSharedRaw)
@@ -426,7 +432,13 @@ func TestLegacyClientAgentResultsStayContentArrays(t *testing.T) {
 				})
 
 			fx := legacyCompatStart(t, peer)
-			model := fakellm.NewFakeModel()
+			model := fakellm.NewFakeModel(fakellm.WithCapabilities(llm.ModelCapabilities{
+				Streaming:     true,
+				Tools:         true,
+				Vision:        true,
+				MultiTurn:     true,
+				SystemPrompts: true,
+			}))
 			model.When(fakellm.FirstCall()).ThenRespondWith(func(req *llm.Request, _ *fakellm.CallContext) (*llm.Response, error) {
 				def, ok := legacyCompatDefinition(req.Tools, "old__loose")
 				assert.True(t, ok, "the legacy path must not drop a schema with invalid type names: %v", registryNames(req.Tools))
@@ -465,15 +477,16 @@ func TestLegacyClientAgentResultsStayContentArrays(t *testing.T) {
 			rich := registryAgentResults(state, "old__rich")
 			require.Len(t, rich, 1)
 			assert.False(t, rich[0].IsError, string(rich[0].Result))
-			assert.JSONEq(t, `[{"type":"text","text":"first"},{"type":"text","text":"[image 1 (image/png) is attached to this tool result]"}]`, string(rich[0].Result))
-			require.Len(t, rich[0].Images, 1)
-			assert.Equal(t, "image/png", rich[0].Images[0].MIMEType)
+			assert.JSONEq(t, `[{"type":"text","text":"first"},{"type":"text","text":"[attachment \"image-1\" (image/png) is attached to this tool result]"}]`, string(rich[0].Result))
+			require.Len(t, rich[0].Attachments, 1)
+			assert.Equal(t, "image-1", rich[0].Attachments[0].Name)
+			assert.Equal(t, "image/png", rich[0].Attachments[0].MIMEType)
 
 			denied := registryAgentResults(state, "old__denied")
 			require.Len(t, denied, 1)
 			assert.True(t, denied[0].IsError, "MCP isError must reach the model as a tool error")
-			assert.JSONEq(t, `[{"type":"text","text":"denied: read-only"},{"type":"text","text":"[image 1 (image/png) was not attached to this tool result]"}]`, string(denied[0].Result))
-			assert.Empty(t, denied[0].Images)
+			assert.JSONEq(t, `[{"type":"text","text":"denied: read-only"},{"type":"text","text":"[attachment \"image-1\" (image/png) was not attached to this tool result]"}]`, string(denied[0].Result))
+			assert.Empty(t, denied[0].Attachments)
 
 			looseResults := registryAgentResults(state, "old__loose")
 			require.Len(t, looseResults, 1)
@@ -494,6 +507,13 @@ func TestLegacyClientAgentResultsStayContentArrays(t *testing.T) {
 				assert.NotContains(t, string(part.Result), "structuredContent")
 				assert.NotContains(t, string(part.Result), "_meta")
 			}
+
+			// Direct Client.ExecuteTool preserves the raw MCP content array
+			// (including ImageContent blocks) for backwards compatibility.
+			rawRich, err := fx.client.ExecuteTool(ctx, "old__rich", nil)
+			require.NoError(t, err)
+			assert.Contains(t, string(rawRich), `"type":"image"`)
+			assert.Contains(t, string(rawRich), `"mimeType":"image/png"`)
 		})
 	}
 }
@@ -510,7 +530,13 @@ func TestLegacyClientAgentCapturedToolsFailClosedAfterShutdown(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
 
-			model := fakellm.NewFakeModel()
+			model := fakellm.NewFakeModel(fakellm.WithCapabilities(llm.ModelCapabilities{
+				Streaming:     true,
+				Tools:         true,
+				Vision:        true,
+				MultiTurn:     true,
+				SystemPrompts: true,
+			}))
 			model.When(fakellm.FirstCall()).ThenRespondWith(func(req *llm.Request, _ *fakellm.CallContext) (*llm.Response, error) {
 				assert.Equal(t, []string{legacyCompatStatic, legacyCompatOnly, legacyCompatShared}, registryNames(req.Tools))
 

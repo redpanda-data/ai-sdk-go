@@ -94,8 +94,17 @@ message ToolResponse {
   // Error information if the tool execution failed
   string error = 4;
 
-  // Number of images the result carried that are not stored
-  int32 images_omitted = 5;
+  // Attachment metadata for attachments carried by the tool response.
+  // Raw binary bytes are not stored in session state.
+  repeated Attachment attachments = 5;
+}
+
+// Attachment represents metadata for a binary attachment on a tool response.
+message Attachment {
+  string name = 1;
+  string mime_type = 2;
+  bool omitted = 3;
+  string omitted_reason = 4;
 }
 
 // ReasoningTrace represents reasoning thoughts/traces from the model.

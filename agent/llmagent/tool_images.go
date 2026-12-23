@@ -22,37 +22,127 @@ import (
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
-const (
-	defaultToolImageHistory = 2
-	keepAllToolImages       = -1
-)
+// modelAcceptsToolImages reports whether the agent's model can receive image
+// attachments. A nil model (only possible in unit tests constructing LLMAgent
+// literals directly) defaults to accepting them so helper tests stay concise.
+func (a *LLMAgent) modelAcceptsToolImages() bool {
+	if a.config.model == nil {
+		return true
+	}
 
-// withToolImageWindow returns msgs as they are sent: only the newest keep tool
-// responses that carry images keep them, and older ones count them in
-// ImagesOmitted instead. Unread results (the frontier) keep theirs unless keep
-// is zero. A negative keep keeps every image. msgs is never modified; changed
-// messages and parts are copies.
-func withToolImageWindow(msgs []llm.Message, keep int) []llm.Message {
-	if keep < 0 {
+	return a.config.model.Capabilities().Vision
+}
+
+// withoutAttachments returns a copy of part with every live attachment marked
+// omitted using reason. Returns part unchanged when it carries no live bytes.
+func withoutAttachments(part *llm.ToolResponsePart, reason string) *llm.ToolResponsePart {
+	if toolimage.CountLive(part.Attachments) == 0 {
+		return part
+	}
+
+	out := *part
+	out.Attachments = toolimage.OmitAll(part.Attachments, reason)
+
+	return &out
+}
+
+// collectAttachments validates and filters a fresh tool result's attachments
+// before it is capped or appended to history:
+//   - when attachments are disabled, every live attachment is omitted;
+//   - when the model lacks Vision, every live attachment is omitted so
+//     non-vision models never budget tokens for bytes providers discard;
+//   - otherwise, damaged, oversized, unsupported, or over-limit attachments
+//     are marked omitted while preserving slice order and attachment names.
+func (a *LLMAgent) collectAttachments(part *llm.ToolResponsePart) *llm.ToolResponsePart {
+	if toolimage.CountLive(part.Attachments) == 0 {
+		return part
+	}
+
+	if a.config.toolAttachments.Disabled {
+		return withoutAttachments(part, toolimage.ReasonDisabled)
+	}
+
+	if !a.modelAcceptsToolImages() {
+		return withoutAttachments(part, toolimage.ReasonNoVision)
+	}
+
+	collected := toolimage.Collect(part.Attachments, a.config.toolAttachments.MaxPerRequest)
+	if slices.EqualFunc(part.Attachments, collected, attachmentsEqual) {
+		return part
+	}
+
+	out := *part
+	out.Attachments = collected
+
+	return &out
+}
+
+func attachmentsEqual(a, b llm.Attachment) bool {
+	return a.Name == b.Name &&
+		a.MIMEType == b.MIMEType &&
+		a.Omitted == b.Omitted &&
+		a.OmittedReason == b.OmittedReason &&
+		slices.Equal(a.Data, b.Data)
+}
+
+func countToolAttachments(msgs []llm.Message) int {
+	count := 0
+
+	for _, msg := range msgs {
+		for _, resp := range msg.ToolResponses() {
+			count += toolimage.CountLive(resp.Attachments)
+		}
+	}
+
+	return count
+}
+
+// sentHistory returns msgs as the next model request carries them, applying
+// attachment disablement, vision capability, and per-request selection limits
+// without mutating msgs. While attachments fit, previously sent history stays
+// untouched so prompt-prefix caching and reasoning replay remain stable.
+func (a *LLMAgent) sentHistory(msgs []llm.Message) []llm.Message {
+	if countToolAttachments(msgs) == 0 {
 		return msgs
 	}
 
+	if a.config.toolAttachments.Disabled {
+		return omitAllToolAttachments(msgs, toolimage.ReasonDisabled)
+	}
+
+	if !a.modelAcceptsToolImages() {
+		return omitAllToolAttachments(msgs, toolimage.ReasonNoVision)
+	}
+
+	sel := toolimage.SelectWithLimit(msgs, a.config.toolAttachments.MaxPerRequest)
+
 	out := msgs
 	copied := false
-	seen := 0
-	frontier := frontierStart(msgs)
 
-	for i := len(msgs) - 1; i >= 0; i-- {
+	for i := range msgs {
 		var content []llm.Part
 
-		for j := len(msgs[i].Content) - 1; j >= 0; j-- {
-			part, ok := msgs[i].Content[j].(*llm.ToolResponsePart)
-			if !ok || part == nil || len(part.Images) == 0 {
+		for j, p := range msgs[i].Content {
+			part, ok := p.(*llm.ToolResponsePart)
+			if !ok || part == nil || toolimage.CountLive(part.Attachments) == 0 {
 				continue
 			}
 
-			seen++
-			if seen <= keep || (keep > 0 && i >= frontier) {
+			var updated []llm.Attachment
+
+			for k, att := range part.Attachments {
+				if !att.HasData() || sel.IsKept(part, k) {
+					continue
+				}
+
+				if updated == nil {
+					updated = slices.Clone(part.Attachments)
+				}
+
+				updated[k] = toolimage.Omit(att, toolimage.ReasonLimitExceeded)
+			}
+
+			if updated == nil {
 				continue
 			}
 
@@ -60,7 +150,9 @@ func withToolImageWindow(msgs []llm.Message, keep int) []llm.Message {
 				content = slices.Clone(msgs[i].Content)
 			}
 
-			content[j] = withoutImages(part)
+			clone := *part
+			clone.Attachments = updated
+			content[j] = &clone
 		}
 
 		if content != nil {
@@ -75,60 +167,41 @@ func withToolImageWindow(msgs []llm.Message, keep int) []llm.Message {
 	return out
 }
 
-// withoutImages returns a copy of part with its images counted in
-// ImagesOmitted instead of carried.
-func withoutImages(part *llm.ToolResponsePart) *llm.ToolResponsePart {
-	out := *part
-	out.ImagesOmitted += len(part.Images)
-	out.Images = nil
+func omitAllToolAttachments(msgs []llm.Message, reason string) []llm.Message {
+	out := msgs
+	copied := false
 
-	return &out
-}
+	for i := range msgs {
+		var content []llm.Part
 
-// collectImages drops the images of a fresh result that no request will carry:
-// all of them when images are off, else those that are damaged or over a
-// provider or request limit. It runs before the size cap, so they never cost
-// the text or other images their room.
-func (a *LLMAgent) collectImages(part *llm.ToolResponsePart) *llm.ToolResponsePart {
-	if len(part.Images) == 0 {
-		return part
-	}
+		for j, p := range msgs[i].Content {
+			part, ok := p.(*llm.ToolResponsePart)
+			if !ok || part == nil || toolimage.CountLive(part.Attachments) == 0 {
+				continue
+			}
 
-	if a.config.toolImageHistory == 0 {
-		return withoutImages(part)
-	}
+			if content == nil {
+				content = slices.Clone(msgs[i].Content)
+			}
 
-	kept := toolimage.Collect(part.Images)
-	if len(kept) == len(part.Images) {
-		return part
-	}
+			content[j] = withoutAttachments(part, reason)
+		}
 
-	out := *part
-	out.ImagesOmitted += len(part.Images) - len(kept)
-	out.Images = kept
+		if content != nil {
+			if !copied {
+				out, copied = slices.Clone(msgs), true
+			}
 
-	return &out
-}
-
-func countToolImages(msgs []llm.Message) int {
-	count := 0
-
-	for _, msg := range msgs {
-		for _, resp := range msg.ToolResponses() {
-			count += len(resp.Images)
+			out[i].Content = content
 		}
 	}
 
-	return count
+	return out
 }
 
-// sentHistory returns msgs as the next model request carries them.
-func (a *LLMAgent) sentHistory(msgs []llm.Message) []llm.Message {
-	return withToolImageWindow(msgs, a.config.toolImageHistory)
-}
-
-// historyTokens estimates msgs as they are sent, so images the window leaves
-// out do not trigger compaction.
+// historyTokens estimates msgs as they are sent, so attachments excluded by
+// configuration, model capability, or per-request limits never trigger false
+// compaction.
 func (a *LLMAgent) historyTokens(msgs []llm.Message) int {
 	return tokens.History(a.sentHistory(msgs))
 }

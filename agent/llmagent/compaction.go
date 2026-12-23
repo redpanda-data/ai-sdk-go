@@ -23,6 +23,7 @@ import (
 	"github.com/redpanda-data/ai-sdk-go/agent"
 	"github.com/redpanda-data/ai-sdk-go/agent/llmagent/internal/tokens"
 	"github.com/redpanda-data/ai-sdk-go/agent/llmagent/internal/toolloading"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 	"github.com/redpanda-data/ai-sdk-go/store/session"
 )
@@ -180,15 +181,15 @@ func hasToolResponse(msg llm.Message) bool {
 
 // compactionStats reports what a compaction pass did.
 type compactionStats struct {
-	prunedResults   int
-	droppedMessages int
-	droppedImages   int
-	beforeTokens    int
-	afterTokens     int
+	prunedResults      int
+	droppedMessages    int
+	droppedAttachments int
+	beforeTokens       int
+	afterTokens        int
 }
 
 func (s compactionStats) changed() bool {
-	return s.prunedResults > 0 || s.droppedMessages > 0
+	return s.prunedResults > 0 || s.droppedMessages > 0 || s.droppedAttachments > 0
 }
 
 // compactMessages reduces msgs toward target and returns the rewritten slice.
@@ -197,15 +198,15 @@ func (s compactionStats) changed() bool {
 // passes zero for both so only the frontier (and the newest user message)
 // stays protected.
 //
-// Prune first: replace already-read, non-recent, large tool results with
-// markers, oldest first, stopping once under target. Then drop whole
-// messages from the front using the cut rule. Compaction on a history that
-// already fits is a no-op.
-func compactMessages(msgs []llm.Message, fixedTokens, target, keepRecent, minTail, keepImages int) ([]llm.Message, compactionStats) {
-	sent := withToolImageWindow(msgs, keepImages)
-
+// Reduction runs in three stages, stopping once under target:
+//  1. Evict already-read binary attachments, oldest first (preserving text).
+//  2. Prune already-read, non-recent, large tool results to markers, oldest first.
+//  3. Drop whole messages from the front using the cut rule.
+//
+// Compaction on a history that already fits is a no-op.
+func compactMessages(msgs []llm.Message, fixedTokens, target, keepRecent, minTail int) ([]llm.Message, compactionStats) {
 	stats := compactionStats{
-		beforeTokens: fixedTokens + tokens.History(sent),
+		beforeTokens: fixedTokens + tokens.History(msgs),
 	}
 	stats.afterTokens = stats.beforeTokens
 
@@ -215,16 +216,14 @@ func compactMessages(msgs []llm.Message, fixedTokens, target, keepRecent, minTai
 
 	// Copy-on-write: the caller's slice and each message's Content may be
 	// aliased by recorded calls, emitted events and retained requests, so
-	// mutate only clones (Content is cloned per pruned message below).
-	// Compacting the request view drops images outside the window, so a pruned
-	// result cannot hand its window slot to an older one the model saw withdrawn.
+	// mutate only clones (Content is cloned per modified message below).
 	original := msgs
-	msgs = slices.Clone(sent)
+	msgs = slices.Clone(msgs)
 
 	counted := stats.beforeTokens
 	frontier := frontierStart(msgs)
 
-	// Prune: collect read results oldest-first, protect the newest keepRecent.
+	// Collect read tool results oldest-first before the unread frontier.
 	type resultRef struct{ msg, part int }
 
 	var read []resultRef
@@ -237,6 +236,49 @@ func compactMessages(msgs []llm.Message, fixedTokens, target, keepRecent, minTai
 		}
 	}
 
+	// Stage 1: Evict already-read binary attachments oldest-first before
+	// pruning text payloads or dropping conversation turns.
+	for _, ref := range read {
+		if counted <= target {
+			break
+		}
+
+		part, ok := msgs[ref.msg].Content[ref.part].(*llm.ToolResponsePart)
+		if !ok || toolimage.CountLive(part.Attachments) == 0 {
+			continue
+		}
+
+		attachments := slices.Clone(part.Attachments)
+		evicted := 0
+
+		for k, att := range attachments {
+			if counted <= target {
+				break
+			}
+
+			if !att.HasData() {
+				continue
+			}
+
+			counted -= tokens.Attachment(att)
+			attachments[k] = toolimage.Omit(att, toolimage.ReasonCompacted)
+			evicted++
+		}
+
+		if evicted == 0 {
+			continue
+		}
+
+		clone := *part
+		clone.Attachments = attachments
+
+		content := slices.Clone(msgs[ref.msg].Content)
+		content[ref.part] = &clone
+		msgs[ref.msg].Content = content
+		stats.droppedAttachments += evicted
+	}
+
+	// Stage 2: Prune large already-read text results, protecting the newest keepRecent.
 	prunable := read
 	if keepRecent > 0 && len(read) > keepRecent {
 		prunable = read[:len(read)-keepRecent]
@@ -263,11 +305,11 @@ func compactMessages(msgs []llm.Message, fixedTokens, target, keepRecent, minTai
 		// original backing array is shared with whoever else holds this
 		// history (Call records, snapshots).
 		replacement := &llm.ToolResponsePart{
-			ID:            part.ID,
-			Name:          part.Name,
-			Result:        marshalMarker(part, markerPruned),
-			IsError:       part.IsError,
-			ImagesOmitted: part.ImagesOmitted + len(part.Images),
+			ID:          part.ID,
+			Name:        part.Name,
+			Result:      marshalMarker(part, markerPruned),
+			IsError:     part.IsError,
+			Attachments: toolimage.OmitAll(part.Attachments, toolimage.ReasonCompacted),
 		}
 		content := slices.Clone(msgs[ref.msg].Content)
 		content[ref.part] = replacement
@@ -277,10 +319,10 @@ func compactMessages(msgs []llm.Message, fixedTokens, target, keepRecent, minTai
 		stats.prunedResults++
 	}
 
-	// Drop: advance the cut forward until under target or nothing more is
-	// droppable. The retained head must be a plain user message: providers
-	// reject a history that does not start with a user message, and a
-	// tool_result whose tool_use was dropped wedges the session permanently.
+	// Stage 3: Drop whole turns from the front until under target.
+	// The retained head must be a plain user message: providers reject a
+	// history that does not start with a user message, and a tool_result whose
+	// tool_use was dropped wedges the session permanently.
 	// So the cut skips tool-result messages, and an assistant head gets a
 	// synthetic user preamble below - constraining the cut instead would
 	// deadlock when tool turns leave only assistant candidates.
@@ -336,12 +378,11 @@ func compactMessages(msgs []llm.Message, fixedTokens, target, keepRecent, minTai
 		}
 	}
 
-	// Images leave the history only in a pass that reports itself.
 	if !stats.changed() {
 		return original, stats
 	}
 
-	stats.droppedImages = countToolImages(original) - countToolImages(msgs)
+	stats.droppedAttachments = countToolAttachments(original) - countToolAttachments(msgs)
 	stats.afterTokens = fixedTokens + tokens.History(msgs)
 
 	return msgs, stats
@@ -370,29 +411,32 @@ func (a *LLMAgent) deriveContextBudget() contextBudget {
 // reduction. fixedTokens is the system prompt plus tool schemas.
 func (a *LLMAgent) ensureFits(sess *session.State, fixedTokens int) (compactionStats, error) {
 	b := a.deriveContextBudget()
+	sent := a.sentHistory(sess.Messages)
 
-	stats := compactionStats{beforeTokens: fixedTokens + a.historyTokens(sess.Messages)}
+	stats := compactionStats{beforeTokens: fixedTokens + tokens.History(sent)}
 	stats.afterTokens = stats.beforeTokens
 
 	if stats.beforeTokens <= b.trigger {
 		return stats, nil
 	}
 
-	keepImages := a.config.toolImageHistory
-
-	msgs, stats := compactMessages(sess.Messages, fixedTokens, b.target, keepRecentResults, minTailTurns, keepImages)
+	beforeAttachments := countToolAttachments(sess.Messages)
+	msgs, stats := compactMessages(sent, fixedTokens, b.target, keepRecentResults, minTailTurns)
 
 	if stats.afterTokens > b.hardLimit {
 		var hard compactionStats
 
-		msgs, hard = compactMessages(msgs, fixedTokens, b.target, 0, 0, keepImages)
+		msgs, hard = compactMessages(msgs, fixedTokens, b.target, 0, 0)
 		stats.prunedResults += hard.prunedResults
 		stats.droppedMessages += hard.droppedMessages
-		stats.droppedImages += hard.droppedImages
+		stats.droppedAttachments += hard.droppedAttachments
 		stats.afterTokens = hard.afterTokens
 	}
 
-	sess.Messages = msgs
+	if stats.changed() {
+		stats.droppedAttachments = beforeAttachments - countToolAttachments(msgs)
+		sess.Messages = msgs
+	}
 
 	if stats.afterTokens > b.hardLimit {
 		return stats, cannotFitError(stats.afterTokens, b)
@@ -408,11 +452,17 @@ func (a *LLMAgent) ensureFits(sess *session.State, fixedTokens int) (compactionS
 // with an unreduced request is never acceptable.
 func (a *LLMAgent) reduceAfterOverflow(sess *session.State, fixedTokens int) (compactionStats, bool) {
 	b := a.deriveContextBudget()
-	countedAtFailure := fixedTokens + a.historyTokens(sess.Messages)
+	sent := a.sentHistory(sess.Messages)
+	countedAtFailure := fixedTokens + tokens.History(sent)
 	hardTarget := min(b.target, countedAtFailure*3/4)
 
-	msgs, stats := compactMessages(sess.Messages, fixedTokens, hardTarget, 0, 0, a.config.toolImageHistory)
-	sess.Messages = msgs
+	beforeAttachments := countToolAttachments(sess.Messages)
+
+	msgs, stats := compactMessages(sent, fixedTokens, hardTarget, 0, 0)
+	if stats.changed() {
+		stats.droppedAttachments = beforeAttachments - countToolAttachments(msgs)
+		sess.Messages = msgs
+	}
 
 	return stats, stats.afterTokens < countedAtFailure
 }
@@ -435,11 +485,11 @@ func compactionReport(started time.Time, phase agent.CompactionPhase, stats comp
 		At:              started.UTC(),
 		Duration:        time.Since(started),
 		Phase:           phase,
-		PrunedResults:   stats.prunedResults,
-		DroppedMessages: stats.droppedMessages,
-		DroppedImages:   stats.droppedImages,
-		Before:          before,
-		After:           after,
+		PrunedResults:      stats.prunedResults,
+		DroppedMessages:    stats.droppedMessages,
+		DroppedAttachments: stats.droppedAttachments,
+		Before:             before,
+		After:              after,
 	}
 }
 

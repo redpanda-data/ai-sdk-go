@@ -19,16 +19,9 @@
 package tokens
 
 import (
-	"bytes"
 	"encoding/json"
-	"image"
-	_ "image/gif"  // registers GIF for image.DecodeConfig
-	_ "image/jpeg" // registers JPEG for image.DecodeConfig
-	_ "image/png"  // registers PNG for image.DecodeConfig
-	"math"
 
-	_ "golang.org/x/image/webp" // registers WebP for image.DecodeConfig
-
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
@@ -41,11 +34,7 @@ const (
 	PerMessageOverhead = 5
 
 	// UndecodableImage is charged for an image whose dimensions cannot be read.
-	UndecodableImage = 1600
-
-	imagePatchEdge = 28
-	maxImageEdge   = 2576
-	maxImageTokens = 4784
+	UndecodableImage = toolimage.UndecodableImageTokens
 )
 
 // Text estimates tokens for a string, rounding up.
@@ -106,8 +95,8 @@ func Part(part llm.Part) int {
 		}
 
 		total := Text(p.Name) + Text(string(p.Result))
-		for _, img := range p.Images {
-			total += Image(img)
+		for _, att := range p.Attachments {
+			total += Attachment(att)
 		}
 
 		return total
@@ -122,19 +111,10 @@ func Part(part llm.Part) int {
 	}
 }
 
-// Image estimates an image the way Anthropic bills its high-resolution models
-// (Claude 4.7 and later), the most of any tier: one token per 28-pixel patch,
-// after scaling to a 2576-pixel long edge, and 4784 at most.
-func Image(img llm.ImageData) int {
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(img.Data))
-	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
-		return UndecodableImage
-	}
-
-	scale := min(1, maxImageEdge/float64(max(cfg.Width, cfg.Height)))
-	patches := func(edge int) int { return int(math.Ceil(float64(edge) * scale / imagePatchEdge)) }
-
-	return min(maxImageTokens, patches(cfg.Width)*patches(cfg.Height))
+// Attachment estimates tokens for one attachment. Omitted or empty attachments
+// cost zero tokens.
+func Attachment(att llm.Attachment) int {
+	return toolimage.EstimateAttachmentTokens(att)
 }
 
 // Message estimates tokens for one message including framing overhead.

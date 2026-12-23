@@ -87,9 +87,9 @@ type CompactionReport struct {
 	// DroppedMessages is how many whole messages were removed.
 	DroppedMessages int `json:"dropped_messages"`
 
-	// DroppedImages is how many tool result images the pass removed from the
-	// session, including those of dropped messages.
-	DroppedImages int `json:"dropped_images"`
+	// DroppedAttachments is how many tool result attachments the pass removed
+	// from the session, including those of dropped messages.
+	DroppedAttachments int `json:"dropped_attachments"`
 
 	// Before and After are the request footprint around the pass.
 	Before ContextUsage `json:"before"`
@@ -102,8 +102,8 @@ func (r CompactionReport) String() string {
 	s := fmt.Sprintf("pruned %d results, dropped %d messages, %dk -> %dk tokens",
 		r.PrunedResults, r.DroppedMessages, r.Before.Total/1000, r.After.Total/1000)
 
-	if r.DroppedImages > 0 {
-		s += fmt.Sprintf(", dropped %d images", r.DroppedImages)
+	if r.DroppedAttachments > 0 {
+		s += fmt.Sprintf(", dropped %d attachments", r.DroppedAttachments)
 	}
 
 	if r.Phase == CompactionPhaseReactive {

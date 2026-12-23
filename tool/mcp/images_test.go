@@ -41,7 +41,7 @@ func noteText(t *testing.T, content sdkmcp.Content) string {
 	return text.Text
 }
 
-func TestExtractImages(t *testing.T) {
+func TestExtractAttachments(t *testing.T) {
 	t.Parallel()
 
 	result := &sdkmcp.CallToolResult{Content: []sdkmcp.Content{
@@ -49,19 +49,65 @@ func TestExtractImages(t *testing.T) {
 		&sdkmcp.ImageContent{MIMEType: "image/png", Data: []byte(pngMagic)},
 	}}
 
-	images := extractImages(result)
+	attachments := extractAttachments(result)
 
-	require.Len(t, images, 1)
-	assert.Equal(t, "image/png", images[0].MIMEType)
-	assert.Equal(t, []byte(pngMagic), images[0].Data)
+	require.Len(t, attachments, 1)
+	assert.Equal(t, "image-1", attachments[0].Name)
+	assert.Equal(t, "image/png", attachments[0].MIMEType)
+	assert.Equal(t, []byte(pngMagic), attachments[0].Data)
 
 	payload, err := json.Marshal(result)
 	require.NoError(t, err)
 	assert.NotContains(t, string(payload), base64.StdEncoding.EncodeToString([]byte(pngMagic)))
-	assert.Contains(t, string(payload), "image 1 (image/png) is attached")
+	assert.Contains(t, string(payload), `attachment \"image-1\" (image/png) is attached`)
 }
 
-func TestExtractImagesAllowList(t *testing.T) {
+func TestExtractAttachmentsEmbeddedResource(t *testing.T) {
+	t.Parallel()
+
+	pdfBytes := []byte("%PDF-1.7\nhello")
+	result := &sdkmcp.CallToolResult{Content: []sdkmcp.Content{
+		&sdkmcp.EmbeddedResource{Resource: &sdkmcp.ResourceContents{
+			URI:      "file:///tmp/before.png",
+			MIMEType: "image/png",
+			Blob:     []byte(pngMagic),
+		}},
+		&sdkmcp.EmbeddedResource{Resource: &sdkmcp.ResourceContents{
+			URI:      "file:///tmp/notes.txt",
+			MIMEType: "text/plain",
+			Text:     "keep text resources verbatim",
+		}},
+		&sdkmcp.EmbeddedResource{Resource: &sdkmcp.ResourceContents{
+			URI:      "file:///tmp/report.pdf",
+			MIMEType: "application/pdf",
+			Blob:     pdfBytes,
+		}},
+	}}
+
+	attachments := extractAttachments(result)
+
+	require.Len(t, attachments, 1)
+	assert.Equal(t, "file:///tmp/before.png", attachments[0].Name)
+	assert.Equal(t, "image/png", attachments[0].MIMEType)
+	assert.Equal(t, []byte(pngMagic), attachments[0].Data)
+
+	assert.Equal(t, `[attachment "file:///tmp/before.png" (image/png) is attached to this tool result]`, noteText(t, result.Content[0]))
+
+	// Text embedded resource stays untouched.
+	textRes, ok := result.Content[1].(*sdkmcp.EmbeddedResource)
+	require.True(t, ok)
+	assert.Equal(t, "keep text resources verbatim", textRes.Resource.Text)
+
+	// Unsupported binary blob is replaced with a note so base64 never enters JSON.
+	assert.Equal(t, `[attachment "file:///tmp/report.pdf" (application/pdf) was not attached: unsupported attachment type]`, noteText(t, result.Content[2]))
+
+	payload, err := json.Marshal(result)
+	require.NoError(t, err)
+	assert.NotContains(t, string(payload), base64.StdEncoding.EncodeToString([]byte(pngMagic)))
+	assert.NotContains(t, string(payload), base64.StdEncoding.EncodeToString(pdfBytes))
+}
+
+func TestExtractAttachmentsAllowList(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -91,24 +137,24 @@ func TestExtractImagesAllowList(t *testing.T) {
 				&sdkmcp.ImageContent{MIMEType: tc.mimeType, Data: []byte(tc.data)},
 			}}
 
-			images := extractImages(result)
+			attachments := extractAttachments(result)
 			text := noteText(t, result.Content[0])
 
 			if tc.want == "" {
-				assert.Empty(t, images)
-				assert.Equal(t, "[image 1 ("+tc.mimeType+") was not attached: unsupported image type]", text)
+				assert.Empty(t, attachments)
+				assert.Equal(t, `[attachment "image-1" (`+tc.mimeType+`) was not attached: unsupported image type]`, text)
 
 				return
 			}
 
-			require.Len(t, images, 1)
-			assert.Equal(t, tc.want, images[0].MIMEType)
-			assert.Equal(t, "[image 1 ("+tc.want+") is attached to this tool result]", text)
+			require.Len(t, attachments, 1)
+			assert.Equal(t, tc.want, attachments[0].MIMEType)
+			assert.Equal(t, `[attachment "image-1" (`+tc.want+`) is attached to this tool result]`, text)
 		})
 	}
 }
 
-func TestExtractImagesUnsupportedNotes(t *testing.T) {
+func TestExtractAttachmentsUnsupportedNotes(t *testing.T) {
 	t.Parallel()
 
 	result := &sdkmcp.CallToolResult{Content: []sdkmcp.Content{
@@ -117,14 +163,14 @@ func TestExtractImagesUnsupportedNotes(t *testing.T) {
 		&sdkmcp.ImageContent{MIMEType: "\x01", Data: []byte("data")},
 	}}
 
-	assert.Empty(t, extractImages(result))
-	assert.Equal(t, "[image 1 was not attached: it is empty]", noteText(t, result.Content[0]))
-	assert.Equal(t, "[image 2 (image/x-evil"+strings.Repeat("a", 64-len("image/x-evil"))+"...) was not attached: unsupported image type]",
+	assert.Empty(t, extractAttachments(result))
+	assert.Equal(t, `[attachment "image-1" was not attached: it is empty]`, noteText(t, result.Content[0]))
+	assert.Equal(t, `[attachment "image-2" (image/x-evil`+strings.Repeat("a", 64-len("image/x-evil"))+`...) was not attached: unsupported image type]`,
 		noteText(t, result.Content[1]))
-	assert.Equal(t, "[image 3 (unknown type) was not attached: unsupported image type]", noteText(t, result.Content[2]))
+	assert.Equal(t, `[attachment "image-3" (unknown type) was not attached: unsupported image type]`, noteText(t, result.Content[2]))
 }
 
-func TestExtractImagesNumbersEveryImage(t *testing.T) {
+func TestExtractAttachmentsNumbersEveryImage(t *testing.T) {
 	t.Parallel()
 
 	result := &sdkmcp.CallToolResult{Content: []sdkmcp.Content{
@@ -132,14 +178,15 @@ func TestExtractImagesNumbersEveryImage(t *testing.T) {
 		&sdkmcp.ImageContent{MIMEType: "image/png", Data: []byte(pngMagic)},
 	}}
 
-	images := extractImages(result)
+	attachments := extractAttachments(result)
 
-	require.Len(t, images, 1)
-	assert.Equal(t, "[image 1 (image/svg+xml) was not attached: unsupported image type]", noteText(t, result.Content[0]))
-	assert.Equal(t, "[image 2 (image/png) is attached to this tool result]", noteText(t, result.Content[1]))
+	require.Len(t, attachments, 1)
+	assert.Equal(t, "image-2", attachments[0].Name)
+	assert.Equal(t, `[attachment "image-1" (image/svg+xml) was not attached: unsupported image type]`, noteText(t, result.Content[0]))
+	assert.Equal(t, `[attachment "image-2" (image/png) is attached to this tool result]`, noteText(t, result.Content[1]))
 }
 
-func TestDropImages(t *testing.T) {
+func TestDropAttachments(t *testing.T) {
 	t.Parallel()
 
 	result := &sdkmcp.CallToolResult{Content: []sdkmcp.Content{
@@ -147,18 +194,18 @@ func TestDropImages(t *testing.T) {
 		&sdkmcp.ImageContent{MIMEType: "image/bmp", Data: []byte("BM")},
 	}}
 
-	dropImages(result)
+	dropAttachments(result)
 
 	payload, err := json.Marshal(result)
 	require.NoError(t, err)
 	assert.NotContains(t, string(payload), base64.StdEncoding.EncodeToString([]byte(pngMagic)))
-	assert.Contains(t, string(payload), "[image 1 (image/png) was not attached to this tool result]")
-	assert.Contains(t, string(payload), "[image 2 (image/bmp) was not attached: unsupported image type]")
+	assert.Contains(t, string(payload), `attachment \"image-1\" (image/png) was not attached to this tool result`)
+	assert.Contains(t, string(payload), `attachment \"image-2\" (image/bmp) was not attached: unsupported image type`)
 }
 
-func TestExtractImagesNone(t *testing.T) {
+func TestExtractAttachmentsNone(t *testing.T) {
 	t.Parallel()
 
-	assert.Nil(t, extractImages(nil))
-	assert.Nil(t, extractImages(&sdkmcp.CallToolResult{Content: []sdkmcp.Content{&sdkmcp.TextContent{Text: "x"}}}))
+	assert.Nil(t, extractAttachments(nil))
+	assert.Nil(t, extractAttachments(&sdkmcp.CallToolResult{Content: []sdkmcp.Content{&sdkmcp.TextContent{Text: "x"}}}))
 }

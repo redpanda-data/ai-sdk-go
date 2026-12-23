@@ -432,8 +432,9 @@ type ToolResponse struct {
 	Result []byte `protobuf:"bytes,3,opt,name=result,proto3" json:"result,omitempty"`
 	// Error information if the tool execution failed
 	Error string `protobuf:"bytes,4,opt,name=error,proto3" json:"error,omitempty"`
-	// Number of images the result carried that are not stored
-	ImagesOmitted int32 `protobuf:"varint,5,opt,name=images_omitted,json=imagesOmitted,proto3" json:"images_omitted,omitempty"`
+	// Attachment metadata for attachments carried by the tool response.
+	// Raw binary bytes are not stored in session state.
+	Attachments   []*Attachment `protobuf:"bytes,5,rep,name=attachments,proto3" json:"attachments,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -496,11 +497,80 @@ func (x *ToolResponse) GetError() string {
 	return ""
 }
 
-func (x *ToolResponse) GetImagesOmitted() int32 {
+func (x *ToolResponse) GetAttachments() []*Attachment {
 	if x != nil {
-		return x.ImagesOmitted
+		return x.Attachments
 	}
-	return 0
+	return nil
+}
+
+// Attachment represents metadata for a binary attachment on a tool response.
+type Attachment struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	MimeType      string                 `protobuf:"bytes,2,opt,name=mime_type,json=mimeType,proto3" json:"mime_type,omitempty"`
+	Omitted       bool                   `protobuf:"varint,3,opt,name=omitted,proto3" json:"omitted,omitempty"`
+	OmittedReason string                 `protobuf:"bytes,4,opt,name=omitted_reason,json=omittedReason,proto3" json:"omitted_reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Attachment) Reset() {
+	*x = Attachment{}
+	mi := &file_redpanda_llm_v1_message_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Attachment) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Attachment) ProtoMessage() {}
+
+func (x *Attachment) ProtoReflect() protoreflect.Message {
+	mi := &file_redpanda_llm_v1_message_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Attachment.ProtoReflect.Descriptor instead.
+func (*Attachment) Descriptor() ([]byte, []int) {
+	return file_redpanda_llm_v1_message_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *Attachment) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Attachment) GetMimeType() string {
+	if x != nil {
+		return x.MimeType
+	}
+	return ""
+}
+
+func (x *Attachment) GetOmitted() bool {
+	if x != nil {
+		return x.Omitted
+	}
+	return false
+}
+
+func (x *Attachment) GetOmittedReason() string {
+	if x != nil {
+		return x.OmittedReason
+	}
+	return ""
 }
 
 // ReasoningTrace represents reasoning thoughts/traces from the model.
@@ -518,7 +588,7 @@ type ReasoningTrace struct {
 
 func (x *ReasoningTrace) Reset() {
 	*x = ReasoningTrace{}
-	mi := &file_redpanda_llm_v1_message_proto_msgTypes[4]
+	mi := &file_redpanda_llm_v1_message_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -530,7 +600,7 @@ func (x *ReasoningTrace) String() string {
 func (*ReasoningTrace) ProtoMessage() {}
 
 func (x *ReasoningTrace) ProtoReflect() protoreflect.Message {
-	mi := &file_redpanda_llm_v1_message_proto_msgTypes[4]
+	mi := &file_redpanda_llm_v1_message_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -543,7 +613,7 @@ func (x *ReasoningTrace) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReasoningTrace.ProtoReflect.Descriptor instead.
 func (*ReasoningTrace) Descriptor() ([]byte, []int) {
-	return file_redpanda_llm_v1_message_proto_rawDescGZIP(), []int{4}
+	return file_redpanda_llm_v1_message_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *ReasoningTrace) GetId() string {
@@ -579,7 +649,7 @@ type ToolSearch struct {
 
 func (x *ToolSearch) Reset() {
 	*x = ToolSearch{}
-	mi := &file_redpanda_llm_v1_message_proto_msgTypes[5]
+	mi := &file_redpanda_llm_v1_message_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -591,7 +661,7 @@ func (x *ToolSearch) String() string {
 func (*ToolSearch) ProtoMessage() {}
 
 func (x *ToolSearch) ProtoReflect() protoreflect.Message {
-	mi := &file_redpanda_llm_v1_message_proto_msgTypes[5]
+	mi := &file_redpanda_llm_v1_message_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -604,7 +674,7 @@ func (x *ToolSearch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolSearch.ProtoReflect.Descriptor instead.
 func (*ToolSearch) Descriptor() ([]byte, []int) {
-	return file_redpanda_llm_v1_message_proto_rawDescGZIP(), []int{5}
+	return file_redpanda_llm_v1_message_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *ToolSearch) GetProvider() string {
@@ -650,13 +720,19 @@ const file_redpanda_llm_v1_message_proto_rawDesc = "" +
 	"\vToolRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1c\n" +
-	"\targuments\x18\x03 \x01(\fR\targuments\"\x87\x01\n" +
+	"\targuments\x18\x03 \x01(\fR\targuments\"\x9f\x01\n" +
 	"\fToolResponse\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
 	"\x06result\x18\x03 \x01(\fR\x06result\x12\x14\n" +
-	"\x05error\x18\x04 \x01(\tR\x05error\x12%\n" +
-	"\x0eimages_omitted\x18\x05 \x01(\x05R\rimagesOmitted\"i\n" +
+	"\x05error\x18\x04 \x01(\tR\x05error\x12=\n" +
+	"\vattachments\x18\x05 \x03(\v2\x1b.redpanda.llm.v1.AttachmentR\vattachments\"~\n" +
+	"\n" +
+	"Attachment\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1b\n" +
+	"\tmime_type\x18\x02 \x01(\tR\bmimeType\x12\x18\n" +
+	"\aomitted\x18\x03 \x01(\bR\aomitted\x12%\n" +
+	"\x0eomitted_reason\x18\x04 \x01(\tR\romittedReason\"i\n" +
 	"\x0eReasoningTrace\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x123\n" +
@@ -693,7 +769,7 @@ func file_redpanda_llm_v1_message_proto_rawDescGZIP() []byte {
 }
 
 var file_redpanda_llm_v1_message_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_redpanda_llm_v1_message_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_redpanda_llm_v1_message_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_redpanda_llm_v1_message_proto_goTypes = []any{
 	(MessageRole)(0),        // 0: redpanda.llm.v1.MessageRole
 	(PartKind)(0),           // 1: redpanda.llm.v1.PartKind
@@ -701,25 +777,27 @@ var file_redpanda_llm_v1_message_proto_goTypes = []any{
 	(*Part)(nil),            // 3: redpanda.llm.v1.Part
 	(*ToolRequest)(nil),     // 4: redpanda.llm.v1.ToolRequest
 	(*ToolResponse)(nil),    // 5: redpanda.llm.v1.ToolResponse
-	(*ReasoningTrace)(nil),  // 6: redpanda.llm.v1.ReasoningTrace
-	(*ToolSearch)(nil),      // 7: redpanda.llm.v1.ToolSearch
-	(*structpb.Struct)(nil), // 8: google.protobuf.Struct
+	(*Attachment)(nil),      // 6: redpanda.llm.v1.Attachment
+	(*ReasoningTrace)(nil),  // 7: redpanda.llm.v1.ReasoningTrace
+	(*ToolSearch)(nil),      // 8: redpanda.llm.v1.ToolSearch
+	(*structpb.Struct)(nil), // 9: google.protobuf.Struct
 }
 var file_redpanda_llm_v1_message_proto_depIdxs = []int32{
-	0, // 0: redpanda.llm.v1.Message.role:type_name -> redpanda.llm.v1.MessageRole
-	3, // 1: redpanda.llm.v1.Message.content:type_name -> redpanda.llm.v1.Part
-	1, // 2: redpanda.llm.v1.Part.kind:type_name -> redpanda.llm.v1.PartKind
-	4, // 3: redpanda.llm.v1.Part.tool_request:type_name -> redpanda.llm.v1.ToolRequest
-	5, // 4: redpanda.llm.v1.Part.tool_response:type_name -> redpanda.llm.v1.ToolResponse
-	6, // 5: redpanda.llm.v1.Part.reasoning_trace:type_name -> redpanda.llm.v1.ReasoningTrace
-	7, // 6: redpanda.llm.v1.Part.tool_search:type_name -> redpanda.llm.v1.ToolSearch
-	8, // 7: redpanda.llm.v1.Part.metadata:type_name -> google.protobuf.Struct
-	8, // 8: redpanda.llm.v1.ReasoningTrace.metadata:type_name -> google.protobuf.Struct
-	9, // [9:9] is the sub-list for method output_type
-	9, // [9:9] is the sub-list for method input_type
-	9, // [9:9] is the sub-list for extension type_name
-	9, // [9:9] is the sub-list for extension extendee
-	0, // [0:9] is the sub-list for field type_name
+	0,  // 0: redpanda.llm.v1.Message.role:type_name -> redpanda.llm.v1.MessageRole
+	3,  // 1: redpanda.llm.v1.Message.content:type_name -> redpanda.llm.v1.Part
+	1,  // 2: redpanda.llm.v1.Part.kind:type_name -> redpanda.llm.v1.PartKind
+	4,  // 3: redpanda.llm.v1.Part.tool_request:type_name -> redpanda.llm.v1.ToolRequest
+	5,  // 4: redpanda.llm.v1.Part.tool_response:type_name -> redpanda.llm.v1.ToolResponse
+	7,  // 5: redpanda.llm.v1.Part.reasoning_trace:type_name -> redpanda.llm.v1.ReasoningTrace
+	8,  // 6: redpanda.llm.v1.Part.tool_search:type_name -> redpanda.llm.v1.ToolSearch
+	9,  // 7: redpanda.llm.v1.Part.metadata:type_name -> google.protobuf.Struct
+	6,  // 8: redpanda.llm.v1.ToolResponse.attachments:type_name -> redpanda.llm.v1.Attachment
+	9,  // 9: redpanda.llm.v1.ReasoningTrace.metadata:type_name -> google.protobuf.Struct
+	10, // [10:10] is the sub-list for method output_type
+	10, // [10:10] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_redpanda_llm_v1_message_proto_init() }
@@ -740,7 +818,7 @@ func file_redpanda_llm_v1_message_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_redpanda_llm_v1_message_proto_rawDesc), len(file_redpanda_llm_v1_message_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   6,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

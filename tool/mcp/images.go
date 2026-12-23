@@ -16,7 +16,6 @@ package mcp
 
 import (
 	"fmt"
-	"strings"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -24,88 +23,111 @@ import (
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
-// extractImages moves result's image blocks out of its content, leaving a
-// text note in each one's place so the JSON result stays small and the model
-// still knows an image was attached. An image whose type is not supported, or
-// whose bytes are not that type, is replaced by a note and not returned.
-func extractImages(result *sdkmcp.CallToolResult) []llm.ImageData {
-	return takeImages(result, true)
+// extractAttachments moves result's image blocks and binary embedded resources
+// out of its content, leaving a named text note in each one's place so the JSON
+// result stays small and the model can correlate attached or later-omitted
+// attachments back to their position.
+func extractAttachments(result *sdkmcp.CallToolResult) []llm.Attachment {
+	return takeAttachments(result, true)
 }
 
-// dropImages replaces result's image blocks with text notes, for callers that
-// cannot carry images beside the JSON result.
-func dropImages(result *sdkmcp.CallToolResult) {
-	takeImages(result, false)
+// dropAttachments replaces result's image blocks and binary embedded resources
+// with text notes, for callers that cannot carry attachments beside the JSON
+// result.
+func dropAttachments(result *sdkmcp.CallToolResult) {
+	takeAttachments(result, false)
 }
 
-func countImages(result *sdkmcp.CallToolResult) int {
+func countAttachments(result *sdkmcp.CallToolResult) int {
+	if result == nil {
+		return 0
+	}
+
 	count := 0
 
 	for _, content := range result.Content {
-		if _, ok := content.(*sdkmcp.ImageContent); ok {
+		switch c := content.(type) {
+		case *sdkmcp.ImageContent:
 			count++
+		case *sdkmcp.EmbeddedResource:
+			if c.Resource != nil && len(c.Resource.Blob) > 0 {
+				count++
+			}
 		}
 	}
 
 	return count
 }
 
-func takeImages(result *sdkmcp.CallToolResult, keep bool) []llm.ImageData {
+func takeAttachments(result *sdkmcp.CallToolResult, keep bool) []llm.Attachment {
 	if result == nil {
 		return nil
 	}
 
 	var (
-		images []llm.ImageData
-		seen   int
+		attachments []llm.Attachment
+		seen        int
 	)
 
 	for i, content := range result.Content {
-		img, ok := content.(*sdkmcp.ImageContent)
-		if !ok {
+		var (
+			name        string
+			declared    string
+			data        []byte
+			unsupported string
+		)
+
+		switch c := content.(type) {
+		case *sdkmcp.ImageContent:
+			seen++
+			name = fmt.Sprintf("image-%d", seen)
+			declared = c.MIMEType
+			data = c.Data
+			unsupported = "unsupported image type"
+		case *sdkmcp.EmbeddedResource:
+			if c.Resource == nil || len(c.Resource.Blob) == 0 {
+				continue
+			}
+
+			seen++
+
+			name = toolimage.SanitizeNoteValue(c.Resource.URI)
+			if name == "" {
+				name = fmt.Sprintf("resource-%d", seen)
+			}
+
+			declared = c.Resource.MIMEType
+			data = c.Resource.Blob
+			unsupported = "unsupported attachment type"
+		default:
 			continue
 		}
 
-		seen++
-
-		mimeType, supported := toolimage.SupportedType(img.MIMEType, img.Data)
+		mimeType, supported := toolimage.SupportedType(declared, data)
 
 		var note string
 
 		switch {
-		case len(img.Data) == 0:
-			note = fmt.Sprintf("[image %d was not attached: it is empty]", seen)
+		case len(data) == 0:
+			note = fmt.Sprintf("[attachment %q was not attached: it is empty]", name)
 		case !supported:
-			note = fmt.Sprintf("[image %d (%s) was not attached: unsupported image type]", seen, noteMIMEType(img.MIMEType))
+			note = fmt.Sprintf("[attachment %q (%s) was not attached: %s]", name, noteMIMEType(declared), unsupported)
 		case !keep:
-			note = fmt.Sprintf("[image %d (%s) was not attached to this tool result]", seen, mimeType)
+			note = fmt.Sprintf("[attachment %q (%s) was not attached to this tool result]", name, mimeType)
 		default:
-			images = append(images, llm.ImageData{MIMEType: mimeType, Data: img.Data})
-			note = fmt.Sprintf("[image %d (%s) is attached to this tool result]", seen, mimeType)
+			attachments = append(attachments, llm.Attachment{Name: name, MIMEType: mimeType, Data: data})
+			note = fmt.Sprintf("[attachment %q (%s) is attached to this tool result]", name, mimeType)
 		}
 
 		result.Content[i] = &sdkmcp.TextContent{Text: note}
 	}
 
-	return images
+	return attachments
 }
-
-const maxNoteMIMETypeLength = 64
 
 // noteMIMEType makes a server's declared type safe to echo in a note.
 func noteMIMEType(mimeType string) string {
-	clean := strings.Map(func(r rune) rune {
-		if r < ' ' || r > '~' || r == '[' || r == ']' {
-			return -1
-		}
-
-		return r
-	}, mimeType)
-
-	if len(clean) > maxNoteMIMETypeLength {
-		clean = clean[:maxNoteMIMETypeLength] + "..."
-	}
-
+	clean := toolimage.SanitizeNoteValue(mimeType)
 	if clean == "" {
 		return "unknown type"
 	}

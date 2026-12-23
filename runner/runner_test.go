@@ -777,7 +777,7 @@ func TestRun_EmptyAttributesAreIgnored(t *testing.T) {
 
 // collectEvents collects all events from an iterator.
 // Fails immediately on any error - use collectEventsWithErrors for tests that expect errors.
-func TestRun_LogsDroppedImages(t *testing.T) {
+func TestRun_LogsDroppedAttachments(t *testing.T) {
 	t.Parallel()
 
 	ag := &mockAgent{
@@ -785,9 +785,16 @@ func TestRun_LogsDroppedImages(t *testing.T) {
 		runFunc: func(context.Context, *agent.InvocationMetadata) iter.Seq2[agent.Event, error] {
 			return func(yield func(agent.Event, error) bool) {
 				_ = yield(agent.ToolResponseEvent{Response: llm.ToolResponsePart{ID: "c1", Name: "page"}}, nil) &&
-					yield(agent.ToolResponseEvent{Response: llm.ToolResponsePart{ID: "c2", Name: "page", ImagesOmitted: 2}}, nil) &&
+					yield(agent.ToolResponseEvent{Response: llm.ToolResponsePart{
+						ID:   "c2",
+						Name: "page",
+						Attachments: []llm.Attachment{
+							{Name: "a.png", MIMEType: "image/png", Omitted: true},
+							{Name: "b.png", MIMEType: "image/png", Omitted: true},
+						},
+					}}, nil) &&
 					yield(agent.CompactionEvent{Report: agent.CompactionReport{PrunedResults: 1}}, nil) &&
-					yield(agent.CompactionEvent{Report: agent.CompactionReport{DroppedImages: 3}}, nil) &&
+					yield(agent.CompactionEvent{Report: agent.CompactionReport{DroppedAttachments: 3}}, nil) &&
 					yield(agent.InvocationEndEvent{FinishReason: agent.FinishReasonStop}, nil)
 			}
 		},
@@ -802,8 +809,8 @@ func TestRun_LogsDroppedImages(t *testing.T) {
 
 	lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
 	require.Len(t, lines, 2)
-	assert.Contains(t, lines[0], `msg="tool result images dropped" sessionID=s1 tool=page toolCallID=c2 images=2`)
-	assert.Contains(t, lines[1], `msg="compaction dropped tool result images" sessionID=s1 images=3`)
+	assert.Contains(t, lines[0], `msg="tool result attachments dropped" sessionID=s1 tool=page toolCallID=c2 attachments=2`)
+	assert.Contains(t, lines[1], `msg="compaction dropped tool result attachments" sessionID=s1 attachments=3`)
 }
 
 func collectEvents(t *testing.T, iter func(func(agent.Event, error) bool)) []agent.Event {

@@ -38,9 +38,26 @@ type Tool interface {
 	Execute(ctx context.Context, args json.RawMessage) (json.RawMessage, error)
 }
 
-// ImageTool is a Tool that can return images beside its JSON result. The
-// registry prefers ExecuteWithImages when a tool implements it.
-type ImageTool interface {
+// Result is the structured output of a tool execution, combining the JSON
+// output with optional binary attachments (such as images) or omission records.
+type Result struct {
+	// Output is the tool's JSON output.
+	Output json.RawMessage
+
+	// Attachments are binary payloads (such as images) returned alongside
+	// Output, or omission records for attachments whose bytes could not be
+	// carried.
+	Attachments []llm.Attachment
+}
+
+// ResultTool is an optional interface implemented by a [Tool] that returns a
+// structured [Result] (for example, JSON output plus binary attachments). When
+// a tool implements ResultTool, the registry calls ExecuteResult instead of
+// Execute.
+type ResultTool interface {
 	Tool
-	ExecuteWithImages(ctx context.Context, args json.RawMessage) (json.RawMessage, []llm.ImageData, error)
+
+	// ExecuteResult performs the tool's operation and returns its JSON output
+	// together with any attachments.
+	ExecuteResult(ctx context.Context, args json.RawMessage) (Result, error)
 }

@@ -22,27 +22,27 @@ import (
 	"go.opentelemetry.io/otel/metric"
 )
 
-// DroppedImagesMetricName counts tool result images removed before the model
-// saw them, or removed from the session by compaction. Its "reason" attribute
-// is "collection" (images turned off, damaged, over a provider, request or
-// result limit, or already omitted by the tool) or "compaction". It does not
-// count images an MCP error result or unsupported type loses, a provider
-// rejects, or a session store does not save.
-const DroppedImagesMetricName = "redpanda.tool_images.dropped"
+// DroppedAttachmentsMetricName counts tool result attachments removed before
+// the model saw them, or removed from the session by compaction. Its "reason"
+// attribute is "collection" (attachments turned off, non-vision model,
+// damaged, over a provider, request or result limit, or already omitted by the
+// tool) or "compaction". It does not count attachments an MCP error result or
+// unsupported type loses, a provider rejects, or a session store does not save.
+const DroppedAttachmentsMetricName = "redpanda.tool_attachments.dropped"
 
 const (
 	droppedAtCollection = "collection"
 	droppedByCompaction = "compaction"
 )
 
-func newDroppedImagesCounter(mp metric.MeterProvider) metric.Int64Counter {
+func newDroppedAttachmentsCounter(mp metric.MeterProvider) metric.Int64Counter {
 	if mp == nil {
 		mp = otel.GetMeterProvider()
 	}
 
-	counter, err := mp.Meter(DefaultTracerName).Int64Counter(DroppedImagesMetricName,
-		metric.WithDescription("Tool result images dropped by the agent."),
-		metric.WithUnit("{image}"))
+	counter, err := mp.Meter(DefaultTracerName).Int64Counter(DroppedAttachmentsMetricName,
+		metric.WithDescription("Tool result attachments dropped by the agent."),
+		metric.WithUnit("{attachment}"))
 	if err != nil {
 		otel.Handle(err)
 	}
@@ -50,8 +50,8 @@ func newDroppedImagesCounter(mp metric.MeterProvider) metric.Int64Counter {
 	return counter
 }
 
-func (t *TracingInterceptor) countDroppedImages(ctx context.Context, count int, reason string) {
+func (t *TracingInterceptor) countDroppedAttachments(ctx context.Context, count int, reason string) {
 	if count > 0 {
-		t.droppedImages.Add(ctx, int64(count), metric.WithAttributes(attribute.String("reason", reason)))
+		t.droppedAttachments.Add(ctx, int64(count), metric.WithAttributes(attribute.String("reason", reason)))
 	}
 }

@@ -72,32 +72,34 @@ func (c *clientImpl) ListTools(context.Context) ([]llm.ToolDefinition, error) {
 // The toolName should be the namespaced name from ListTools() (e.g., "github__create-issue").
 // The client automatically strips the namespace prefix before calling the MCP server.
 //
+type attachmentMode int
+
+const (
+	attachmentsRaw attachmentMode = iota
+	attachmentsDrop
+	attachmentsExtract
+)
+
 // Example:
 //
 //	tools, _ := client.ListTools(ctx)
 //	result, _ := client.ExecuteTool(ctx, tools[0].Name, argsJSON)
 func (c *clientImpl) ExecuteTool(ctx context.Context, toolName string, args json.RawMessage) (json.RawMessage, error) {
-	payload, _, err := c.executeTool(ctx, toolName, args, false)
+	res, err := c.executeTool(ctx, toolName, args, attachmentsRaw)
 
-	return payload, err
+	return res.Output, err
 }
 
-// ExecuteToolWithImages is ExecuteTool, with the result's image blocks
-// returned as images and a text note left in their place.
-func (c *clientImpl) ExecuteToolWithImages(ctx context.Context, toolName string, args json.RawMessage) (json.RawMessage, []llm.ImageData, error) {
-	return c.executeTool(ctx, toolName, args, true)
-}
-
-func (c *clientImpl) executeTool(ctx context.Context, toolName string, args json.RawMessage, keepImages bool) (json.RawMessage, []llm.ImageData, error) {
+func (c *clientImpl) executeTool(ctx context.Context, toolName string, args json.RawMessage, mode attachmentMode) (tool.Result, error) {
 	end, err := c.beginOp()
 	if err != nil {
-		return nil, nil, err
+		return tool.Result{}, err
 	}
 	defer end()
 
 	session, bgCtx, err := c.waitForSession(ctx)
 	if err != nil {
-		return nil, nil, err
+		return tool.Result{}, err
 	}
 
 	// Resolve the server-side tool name. Prefer the stored mapping (required
@@ -117,7 +119,7 @@ func (c *clientImpl) executeTool(ctx context.Context, toolName string, args json
 	case c.readOnly:
 		// The fallback below would forward any name to the server, including
 		// the write tools that WithReadOnly dropped at sync.
-		return nil, nil, fmt.Errorf("tool %q is not a synced read-only tool: %w", toolName, tool.ErrToolNotFound)
+		return tool.Result{}, fmt.Errorf("tool %q is not a synced read-only tool: %w", toolName, tool.ErrToolNotFound)
 	default:
 		// Defensive fallback for callers that hand-construct a namespaced
 		// name instead of taking it from ListTools(). Mangled names cannot
@@ -130,7 +132,7 @@ func (c *clientImpl) executeTool(ctx context.Context, toolName string, args json
 	if len(args) > 0 {
 		err := json.Unmarshal(args, &argsMap)
 		if err != nil {
-			return nil, nil, fmt.Errorf("tool %q arguments must be a JSON object: %w", toolName, err)
+			return tool.Result{}, fmt.Errorf("tool %q arguments must be a JSON object: %w", toolName, err)
 		}
 	}
 
@@ -154,35 +156,37 @@ func (c *clientImpl) executeTool(ctx context.Context, toolName string, args json
 		Arguments: argsMap,
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("tool %q execution failed: %w", toolName, err)
+		return tool.Result{}, fmt.Errorf("tool %q execution failed: %w", toolName, err)
 	}
 
-	// An error result reaches the model without images.
-	var images []llm.ImageData
+	// An error result reaches the model without attachments; direct ExecuteTool
+	// callers (attachmentsRaw) receive the unmodified MCP content array.
+	var attachments []llm.Attachment
 
-	received := countImages(result)
+	received := countAttachments(result)
 
-	if keepImages && !result.IsError {
-		images = extractImages(result)
-	} else {
-		dropImages(result)
+	switch {
+	case mode == attachmentsExtract && !result.IsError:
+		attachments = extractAttachments(result)
+	case mode != attachmentsRaw:
+		dropAttachments(result)
 	}
 
 	content, err := json.Marshal(result.Content)
 	if err != nil {
-		return nil, nil, err
+		return tool.Result{}, err
 	}
 
 	if result.IsError {
 		c.logger.Debug("tool execution returned error",
 			"tool", toolName,
 			"serverID", c.serverID,
-			"imagesDropped", received)
+			"attachmentsDropped", received)
 
-		return content, nil, &tool.ResultError{Result: content}
+		return tool.Result{Output: content}, &tool.ResultError{Result: content}
 	}
 
-	return content, images, nil
+	return tool.Result{Output: content, Attachments: attachments}, nil
 }
 
 // SyncTools fetches tools from the MCP server and reconciles with local state
@@ -513,8 +517,8 @@ type toolWrapper struct {
 	serverToolName string // original name on the MCP server (pre-namespace)
 }
 
-// Ensure toolWrapper implements tool.Tool at compile time.
-var _ tool.Tool = (*toolWrapper)(nil)
+// Ensure toolWrapper implements tool.ResultTool at compile time.
+var _ tool.ResultTool = (*toolWrapper)(nil)
 
 // Definition returns the tool's definition for LLM consumption.
 func (w *toolWrapper) Definition() llm.ToolDefinition {
@@ -524,22 +528,24 @@ func (w *toolWrapper) Definition() llm.ToolDefinition {
 	return w.definition
 }
 
-// Execute forwards the tool execution to the MCP client.
-// Uses the namespaced tool name from the definition.
+// Execute forwards the tool execution to the MCP client, replacing binary
+// attachment blocks with text notes; use ExecuteResult to retain attachments.
 func (w *toolWrapper) Execute(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
 	w.mu.RLock()
 	toolName := w.definition.Name
 	w.mu.RUnlock()
 
-	return w.client.ExecuteTool(ctx, toolName, args)
+	res, err := w.client.executeTool(ctx, toolName, args, attachmentsDrop)
+
+	return res.Output, err
 }
 
-// ExecuteWithImages is Execute, with the result's image blocks returned as
-// images.
-func (w *toolWrapper) ExecuteWithImages(ctx context.Context, args json.RawMessage) (json.RawMessage, []llm.ImageData, error) {
+// ExecuteResult forwards the tool execution to the MCP client and returns any
+// supported binary blocks as attachments beside the JSON output.
+func (w *toolWrapper) ExecuteResult(ctx context.Context, args json.RawMessage) (tool.Result, error) {
 	w.mu.RLock()
 	toolName := w.definition.Name
 	w.mu.RUnlock()
 
-	return w.client.ExecuteToolWithImages(ctx, toolName, args)
+	return w.client.executeTool(ctx, toolName, args, attachmentsExtract)
 }

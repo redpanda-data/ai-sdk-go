@@ -15,7 +15,10 @@
 package llmagent
 
 import (
+	"slices"
+
 	"github.com/redpanda-data/ai-sdk-go/agent/llmagent/internal/tokens"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
@@ -50,48 +53,52 @@ func (a *LLMAgent) effectiveResultCap(countedRequest, numCalls int) int {
 	return max(capTokens, minimumResultCapTokens)
 }
 
-// capToolResult brings a result over the cap under it: images are shed from
-// the end first, and a text result still over the cap becomes a truncation
-// marker. The part's identity and error flag survive, and every shed image is
-// counted in ImagesOmitted; zero cap means uncapped.
+// capToolResult brings a result over the cap under it: live attachments are
+// shed from the end first (marked omitted while preserving each attachment's
+// name and MIME type), and a text result still over the cap becomes a
+// truncation marker. The part's identity and error flag survive; zero cap
+// means uncapped.
 func capToolResult(part *llm.ToolResponsePart, capTokens int) *llm.ToolResponsePart {
 	if capTokens <= 0 || tokens.Part(part) <= capTokens {
 		return part
 	}
 
-	if len(part.Images) > 0 {
+	if toolimage.CountLive(part.Attachments) > 0 {
 		textOnly := *part
-		textOnly.Images = nil
+		textOnly.Attachments = nil
 
-		imageTokens := make([]int, len(part.Images))
+		attTokens := make([]int, len(part.Attachments))
 		total := tokens.Part(&textOnly)
 
-		for i, img := range part.Images {
-			imageTokens[i] = tokens.Image(img)
-			total += imageTokens[i]
+		for i, att := range part.Attachments {
+			attTokens[i] = tokens.Attachment(att)
+			total += attTokens[i]
 		}
 
-		kept := len(part.Images)
-		for kept > 0 && total > capTokens {
-			kept--
-			total -= imageTokens[kept]
+		attachments := slices.Clone(part.Attachments)
+		for i := len(attachments) - 1; i >= 0 && total > capTokens; i-- {
+			if attTokens[i] == 0 {
+				continue
+			}
+
+			attachments[i] = toolimage.Omit(attachments[i], toolimage.ReasonTruncated)
+			total -= attTokens[i]
 		}
 
 		if total <= capTokens {
 			shed := *part
-			shed.Images = part.Images[:kept:kept]
-			shed.ImagesOmitted += len(part.Images) - kept
+			shed.Attachments = attachments
 
 			return &shed
 		}
 	}
 
 	replacement := &llm.ToolResponsePart{
-		ID:            part.ID,
-		Name:          part.Name,
-		Result:        marshalMarker(part, markerTruncated),
-		IsError:       part.IsError,
-		ImagesOmitted: part.ImagesOmitted + len(part.Images),
+		ID:          part.ID,
+		Name:        part.Name,
+		Result:      marshalMarker(part, markerTruncated),
+		IsError:     part.IsError,
+		Attachments: toolimage.OmitAll(part.Attachments, toolimage.ReasonTruncated),
 	}
 	if tokens.Part(replacement) <= capTokens {
 		return replacement

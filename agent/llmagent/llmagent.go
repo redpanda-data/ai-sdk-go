@@ -68,12 +68,11 @@ type LLMAgent struct {
 //	}
 func New(name string, systemPrompt string, model llm.Model, opts ...Option) (*LLMAgent, error) {
 	cfg := &config{
-		name:             name,
-		systemPrompt:     systemPrompt,
-		model:            model,
-		maxTurns:         25, // default
-		toolConcurrency:  3,  // default
-		toolImageHistory: defaultToolImageHistory,
+		name:            name,
+		systemPrompt:    systemPrompt,
+		model:           model,
+		maxTurns:        25, // default
+		toolConcurrency: 3,  // default
 	}
 
 	// Apply options
@@ -802,7 +801,7 @@ func (a *LLMAgent) executeTools(
 		case result = <-results:
 		}
 
-		resp := a.collectImages(toolResponse(toolReqs[result.idx], result.response, result.err))
+		resp := a.collectAttachments(toolResponse(toolReqs[result.idx], result.response, result.err))
 		resp = capToolResult(resp, resultCap)
 		parts[result.idx] = resp
 

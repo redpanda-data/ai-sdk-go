@@ -25,25 +25,32 @@ import (
 
 var testImageBytes = []byte("\x89PNG\r\n\x1a\nsecret-image-bytes")
 
-func imagePart() *ToolResponsePart {
+func attachmentPart() *ToolResponsePart {
 	return &ToolResponsePart{
-		ID: "t1", Name: "read", Result: json.RawMessage(`{}`), ImagesOmitted: 1,
-		Images: []ImageData{{MIMEType: "image/png", Data: testImageBytes}},
+		ID:     "t1",
+		Name:   "read",
+		Result: json.RawMessage(`{}`),
+		Attachments: []Attachment{
+			{Name: "before.png", MIMEType: "image/png", Omitted: true, OmittedReason: "compacted"},
+			{Name: "after.png", MIMEType: "image/png", Data: testImageBytes},
+		},
 	}
 }
 
-func TestToolResponseJSONStoresImageCountNotBytes(t *testing.T) {
+func TestToolResponseJSONPreservesAttachmentMetadataNotBytes(t *testing.T) {
 	t.Parallel()
 
 	encoded := base64.StdEncoding.EncodeToString(testImageBytes)
 
 	encoders := map[string]func() ([]byte, error){
-		"message":     func() ([]byte, error) { return json.Marshal(Message{Role: RoleUser, Content: []Part{imagePart()}}) },
-		"marshalPart": func() ([]byte, error) { return MarshalPart(imagePart()) },
-		"pointer":     func() ([]byte, error) { return json.Marshal(imagePart()) },
-		"value":       func() ([]byte, error) { return json.Marshal(*imagePart()) },
+		"message": func() ([]byte, error) {
+			return json.Marshal(Message{Role: RoleUser, Content: []Part{attachmentPart()}})
+		},
+		"marshalPart": func() ([]byte, error) { return MarshalPart(attachmentPart()) },
+		"pointer":     func() ([]byte, error) { return json.Marshal(attachmentPart()) },
+		"value":       func() ([]byte, error) { return json.Marshal(*attachmentPart()) },
 		"event": func() ([]byte, error) {
-			return json.Marshal(ContentPartEvent{Part: imagePart()})
+			return json.Marshal(ContentPartEvent{Part: attachmentPart()})
 		},
 	}
 
@@ -54,35 +61,41 @@ func TestToolResponseJSONStoresImageCountNotBytes(t *testing.T) {
 			b, err := encode()
 			require.NoError(t, err)
 			assert.NotContains(t, string(b), encoded)
-			assert.NotContains(t, string(b), `"images"`)
-			assert.Contains(t, string(b), `"images_omitted":2`)
+			assert.NotContains(t, string(b), `"data"`)
+			assert.Contains(t, string(b), `"before.png"`)
+			assert.Contains(t, string(b), `"after.png"`)
+			assert.Contains(t, string(b), `"omitted":true`)
+			assert.Contains(t, string(b), `"omitted_reason":"compacted"`)
 		})
 	}
 
-	b, err := json.Marshal(Message{Role: RoleUser, Content: []Part{imagePart()}})
+	b, err := json.Marshal(Message{Role: RoleUser, Content: []Part{attachmentPart()}})
 	require.NoError(t, err)
 
 	var back Message
 	require.NoError(t, json.Unmarshal(b, &back))
 	tr, ok := back.Content[0].(*ToolResponsePart)
 	require.True(t, ok)
-	assert.Equal(t, 2, tr.ImagesOmitted)
-	assert.Empty(t, tr.Images)
+	require.Len(t, tr.Attachments, 2)
+	assert.Equal(t, Attachment{Name: "before.png", MIMEType: "image/png", Omitted: true, OmittedReason: "compacted"}, tr.Attachments[0])
+	assert.Equal(t, Attachment{Name: "after.png", MIMEType: "image/png", Omitted: true}, tr.Attachments[1])
 
 	var plain ToolResponsePart
-	require.NoError(t, json.Unmarshal([]byte(`{"id":"t1","images":[{"mime_type":"image/png","data":"AAAA"}]}`), &plain))
-	assert.Empty(t, plain.Images)
+	require.NoError(t, json.Unmarshal([]byte(`{"id":"t1","attachments":[{"name":"shot.png","mime_type":"image/png","data":"AAAA"}]}`), &plain))
+	require.Len(t, plain.Attachments, 1)
+	assert.Empty(t, plain.Attachments[0].Data)
 }
 
-func TestClonePartCopiesImageBytes(t *testing.T) {
+func TestClonePartCopiesAttachmentBytes(t *testing.T) {
 	t.Parallel()
 
-	original := imagePart()
-	original.Images[0].Data = []byte("abc")
+	original := attachmentPart()
+	original.Attachments[1].Data = []byte("abc")
 
 	clone, ok := ClonePart(original).(*ToolResponsePart)
 	require.True(t, ok)
 
-	clone.Images[0].Data[0] = 'z'
-	assert.Equal(t, []byte("abc"), original.Images[0].Data)
+	clone.Attachments[1].Data[0] = 'z'
+	assert.Equal(t, []byte("abc"), original.Attachments[1].Data)
+	assert.Equal(t, original.Attachments[0], clone.Attachments[0])
 }

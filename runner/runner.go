@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/redpanda-data/ai-sdk-go/agent"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 	"github.com/redpanda-data/ai-sdk-go/store/session"
 )
@@ -236,7 +237,7 @@ func (r *Runner) Run(
 				continue
 			}
 
-			r.logDroppedImages(ctx, sess.ID, evt)
+			r.logDroppedAttachments(ctx, sess.ID, evt)
 
 			// Save session after each assistant message (incremental persistence)
 			// Note: Agent already appended the message to sess.Messages, we just save it
@@ -269,23 +270,23 @@ func (r *Runner) Run(
 	}
 }
 
-// logDroppedImages logs tool result images the model will not see, or will not
-// see again.
-func (r *Runner) logDroppedImages(ctx context.Context, sessionID string, evt agent.Event) {
+// logDroppedAttachments logs tool result attachments the model will not see,
+// or will not see again.
+func (r *Runner) logDroppedAttachments(ctx context.Context, sessionID string, evt agent.Event) {
 	switch e := evt.(type) {
 	case agent.ToolResponseEvent:
-		if e.Response.ImagesOmitted > 0 {
-			r.config.logger.InfoContext(ctx, "tool result images dropped",
+		if dropped := toolimage.CountOmitted(e.Response.Attachments); dropped > 0 {
+			r.config.logger.InfoContext(ctx, "tool result attachments dropped",
 				"sessionID", sessionID,
 				"tool", e.Response.Name,
 				"toolCallID", e.Response.ID,
-				"images", e.Response.ImagesOmitted)
+				"attachments", dropped)
 		}
 	case agent.CompactionEvent:
-		if e.Report.DroppedImages > 0 {
-			r.config.logger.InfoContext(ctx, "compaction dropped tool result images",
+		if e.Report.DroppedAttachments > 0 {
+			r.config.logger.InfoContext(ctx, "compaction dropped tool result attachments",
 				"sessionID", sessionID,
-				"images", e.Report.DroppedImages)
+				"attachments", e.Report.DroppedAttachments)
 		}
 	}
 }
