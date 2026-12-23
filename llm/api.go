@@ -255,3 +255,15 @@ type Model interface {
 	Generator
 	EventsGenerator
 }
+
+// ToolAttachmentSupport optionally narrows Vision support for tool results.
+// The agent passes normalized MIME types such as "image/png".
+type ToolAttachmentSupport interface {
+	SupportsToolAttachment(mimeType string) bool
+}
+
+// ThinkingPrefixChecker reports whether replayed reasoning depends on the
+// exact preceding messages. Agents must discard affected reasoning after edits.
+type ThinkingPrefixChecker interface {
+	ChecksThinkingPrefix() bool
+}

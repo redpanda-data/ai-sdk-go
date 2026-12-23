@@ -159,6 +159,6 @@ func (f fakeTool) Definition() llm.ToolDefinition {
 	}
 }
 
-func (fakeTool) Execute(context.Context, json.RawMessage) (json.RawMessage, error) {
-	return json.RawMessage(`{}`), nil
+func (fakeTool) Execute(context.Context, json.RawMessage) (tool.Result, error) {
+	return tool.Result{Output: json.RawMessage(`{}`)}, nil
 }

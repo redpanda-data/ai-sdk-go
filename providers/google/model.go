@@ -254,3 +254,8 @@ func (m *Model) marshalFunctionArgs(args map[string]any) ([]byte, error) {
 
 	return json.Marshal(args)
 }
+
+// SupportsToolAttachment reports whether this model accepts the given tool result image.
+func (m *Model) SupportsToolAttachment(mimeType string) bool {
+	return m.Capabilities().Vision && slices.Contains(geminiImageTypes, mimeType)
+}

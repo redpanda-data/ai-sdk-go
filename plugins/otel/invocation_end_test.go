@@ -40,8 +40,8 @@ func (loopTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{Name: "loop", Description: "always asks for another turn"}
 }
 
-func (loopTool) Execute(context.Context, json.RawMessage) (json.RawMessage, error) {
-	return json.RawMessage(`{}`), nil
+func (loopTool) Execute(context.Context, json.RawMessage) (tool.Result, error) {
+	return tool.Result{Output: json.RawMessage(`{}`)}, nil
 }
 
 // The loop, not a turn, ends an invocation that exhausts its turn budget. The

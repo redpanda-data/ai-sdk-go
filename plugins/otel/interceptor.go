@@ -22,9 +22,11 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/redpanda-data/ai-sdk-go/agent"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
 	"github.com/redpanda-data/ai-sdk-go/plugins/otel/genai"
 	"github.com/redpanda-data/ai-sdk-go/store/session"
 )
@@ -78,8 +80,9 @@ import (
 //
 // Note: Tool definitions are "NOT RECOMMENDED to populate by default" per the OTel spec due to size.
 type TracingInterceptor struct {
-	tracer trace.Tracer
-	cfg    config
+	tracer             trace.Tracer
+	droppedAttachments metric.Int64Counter
+	cfg                config
 }
 
 // Compile-time interface checks.
@@ -106,8 +109,9 @@ func New(opts ...Option) *TracingInterceptor {
 	}
 
 	return &TracingInterceptor{
-		tracer: tp.Tracer(cfg.tracerName),
-		cfg:    cfg,
+		tracer:             tp.Tracer(cfg.tracerName),
+		droppedAttachments: newDroppedAttachmentsCounter(cfg.meterProvider),
+		cfg:                cfg,
 	}
 }
 
@@ -145,8 +149,14 @@ func (t *TracingInterceptor) InterceptInvocation(
 
 // ObserveEvent implements [agent.EventObserver].
 func (t *TracingInterceptor) ObserveEvent(ctx context.Context, inv *agent.InvocationMetadata, event agent.Event) {
-	if ce, ok := event.(agent.CompactionEvent); ok {
-		t.recordCompaction(ctx, inv, ce)
+	switch e := event.(type) {
+	case agent.CompactionEvent:
+		t.recordCompaction(ctx, inv, e)
+		t.countDroppedAttachments(ctx, e.Report.DroppedAttachments, droppedByCompaction)
+	case agent.StatusEvent:
+		t.countDroppedAttachments(ctx, e.EvictedAttachments, droppedByLimit)
+	case agent.ToolResponseEvent:
+		t.countDroppedAttachments(ctx, toolimage.CountOmitted(e.Response.Attachments), droppedAtCollection)
 	}
 }
 

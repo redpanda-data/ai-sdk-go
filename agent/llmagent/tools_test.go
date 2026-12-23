@@ -475,8 +475,9 @@ type toolsExecutionProbe struct {
 
 func (p toolsExecutionProbe) Definition() llm.ToolDefinition { return p.def }
 
-func (p toolsExecutionProbe) Execute(ctx context.Context, _ json.RawMessage) (json.RawMessage, error) {
-	return p.execute(ctx)
+func (p toolsExecutionProbe) Execute(ctx context.Context, _ json.RawMessage) (tool.Result, error) {
+	out, err := p.execute(ctx)
+	return tool.Result{Output: out}, err
 }
 
 func TestToolsPreserveRegistrationExecutionPolicies(t *testing.T) {

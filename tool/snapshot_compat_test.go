@@ -288,7 +288,7 @@ func TestSnapshotLegacyDispatchIsLive(t *testing.T) {
 
 	result, err := captured.Execute(t.Context(), json.RawMessage(`{}`))
 	require.NoError(t, err)
-	assert.JSONEq(t, `"replacement"`, string(result), "a tool from Get executes through the source")
+	assert.JSONEq(t, `"replacement"`, string(result.Output), "a tool from Get executes through the source")
 
 	resps := compatDispatch(t, frozen, false, "added", "read")
 	assert.True(t, resps["added"].IsError, "membership is fixed at capture")
@@ -377,7 +377,7 @@ func TestSnapshotLegacyCaptureListsOnly(t *testing.T) {
 		require.NoError(t, err)
 		result, err := public.Execute(t.Context(), json.RawMessage(`{}`))
 		require.NoError(t, err)
-		assert.JSONEq(t, `"public"`, string(result))
+		assert.JSONEq(t, `"public"`, string(result.Output))
 
 		assert.Zero(t, calls["secret"].Load())
 		assert.EqualValues(t, 1, calls["public"].Load())
@@ -609,7 +609,10 @@ func (r *compatPlainRegistry) Execute(ctx context.Context, req *llm.ToolRequestP
 		return nil, err
 	}
 
-	return llm.NewToolResponsePart(req.ID, req.Name, result, false), nil
+	resp := llm.NewToolResponsePart(req.ID, req.Name, result.Output, false)
+	resp.Attachments = result.Attachments
+
+	return resp, nil
 }
 
 func (r *compatPlainRegistry) ExecuteAll(ctx context.Context, reqs []*llm.ToolRequestPart, _ ...tool.BatchOption) []*llm.ToolResponsePart {

@@ -21,19 +21,31 @@ import (
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
-// Tool represents any executable tool - MCP tools, custom functions, external APIs, etc.
-// This interface provides the minimum contract that all tools must implement.
-//
-// Tools should focus on their core functionality and delegate streaming,
-// error handling, and lifecycle management to the Registry.
-//
-// Tool defines the interface for LLM-callable tools that can be executed by AI agents.
+// Tool describes an operation a model can request.
 type Tool interface {
-	// Definition returns the tool's schema for LLM consumption
-	// This includes name, description, and parameter JSON schema
+	// Definition returns the tool's name, description and JSON input schema.
 	Definition() llm.ToolDefinition
 
-	// Execute performs the tool's main operation synchronously
-	// Input and output are JSON for maximum flexibility across tool types
-	Execute(ctx context.Context, args json.RawMessage) (json.RawMessage, error)
+	// Execute runs the tool once. Wrappers should forward the entire result,
+	// including attachments. Return a [ResultError] for a tool-reported failure.
+	Execute(ctx context.Context, args json.RawMessage) (Result, error)
+}
+
+// Result is the structured output of a tool execution, combining the JSON
+// output with optional binary attachments (such as images) or omission records.
+type Result struct {
+	// Output is the tool's JSON output.
+	Output json.RawMessage
+
+	// Attachments are binary payloads (such as images) returned alongside
+	// Output, or omission records for attachments whose bytes could not be
+	// carried.
+	Attachments []llm.Attachment
+}
+
+// JSONResult encodes v as a tool result without attachments.
+// For already encoded JSON, use Result{Output: data} directly.
+func JSONResult(v any) (Result, error) {
+	out, err := json.Marshal(v)
+	return Result{Output: out}, err
 }

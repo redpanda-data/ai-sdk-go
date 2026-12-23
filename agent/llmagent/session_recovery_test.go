@@ -268,10 +268,10 @@ func (c *countingTool) Definition() llm.ToolDefinition {
 	}
 }
 
-func (c *countingTool) Execute(context.Context, json.RawMessage) (json.RawMessage, error) {
+func (c *countingTool) Execute(context.Context, json.RawMessage) (tool.Result, error) {
 	c.executed.Add(1)
 
-	return json.RawMessage(`{"status":"ok"}`), nil
+	return tool.Result{Output: json.RawMessage(`{"status":"ok"}`)}, nil
 }
 
 // loadRecoverySession parses a protojson session and extracts incomplete tool requests.

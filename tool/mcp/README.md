@@ -129,11 +129,22 @@ this contextual registry should explicitly implement `Snapshot` and rewrap the c
 preserving its middleware and the captured partition checks. Use `WithTools(staticTools, registry)`
 to compose multiple sources; no separate toolset callback is required.
 
-The new registry returns the complete MCP `CallToolResult` JSON object, including `content`,
-`structuredContent` and metadata; MCP `isError` is also reflected in `ToolResponsePart.IsError`.
-The existing `Client.ExecuteTool` still returns only the content array. Consumers rolling out the new
-registry behind a flag must account for this payload difference. Transport/JSON-RPC failures remain
-errors; no fake batch tools are used for scheduling.
+The contextual registry returns the MCP `CallToolResult` object, including `content`,
+`structuredContent` and metadata. MCP `isError` is also reflected in `ToolResponsePart.IsError`.
+Transport and JSON-RPC failures remain errors.
+
+**Breaking change** — `Client.ExecuteTool` and `Tool.Execute` now return `(tool.Result, error)`.
+Read JSON from `result.Output` and images from `result.Attachments`. Wrappers should forward
+the complete result. `Client.ExecuteTool` still uses the content array for `Output`, while a
+tool from the contextual registry uses the full `CallToolResult` object.
+
+Both paths replace image blocks and binary embedded resources with text notes in the JSON.
+Supported images move to `Attachments`. The SDK discards unsupported blobs and images from
+failed calls. Applications that previously decoded base64 from the content array must migrate.
+`Registry.Execute` still returns `*llm.ToolResponsePart` with `Result` and `Attachments`.
+
+JSON events and the persistent session store retain attachment metadata and omit the bytes.
+An application that needs screenshots across reloads must keep its own copy.
 
 ## Legacy client quick start
 
@@ -408,15 +419,21 @@ client, err := mcp.NewClient(
 Access tools without a registry:
 
 ```go
-// List available tools
+// Use the namespaced name returned by ListTools.
 tools, err := client.ListTools(ctx)
-for _, tool := range tools {
-    fmt.Printf("Tool: %s\n", tool.NamespacedName)
+if err != nil {
+    return err
 }
-
-// Execute a tool
-args := json.RawMessage(`{"query": "example"}`)
-result, err := client.ExecuteTool(ctx, "search", args)
+for _, def := range tools {
+    if def.Name != "github__search" {
+        continue
+    }
+    result, err := client.ExecuteTool(ctx, def.Name, json.RawMessage(`{"query":"example"}`))
+    if err != nil {
+        return err
+    }
+    fmt.Printf("%s (%d attachments)\n", result.Output, len(result.Attachments))
+}
 ```
 
 ## Transport Options
@@ -523,17 +540,17 @@ func main() {
 
     fmt.Printf("Discovered %d tools:\n", len(tools))
     for _, tool := range tools {
-        fmt.Printf("- %s: %s\n", tool.NamespacedName, tool.Description)
+        fmt.Printf("- %s: %s\n", tool.Name, tool.Description)
     }
 
     // Execute a tool
     if len(tools) > 0 {
         args := json.RawMessage(`{}`)
-        result, err := client.ExecuteTool(ctx, tools[0].ServerToolName, args)
+        result, err := client.ExecuteTool(ctx, tools[0].Name, args)
         if err != nil {
             log.Printf("Error executing tool: %v", err)
         } else {
-            fmt.Printf("Result: %s\n", string(result))
+            fmt.Printf("Result: %s\n", string(result.Output))
         }
     }
 }

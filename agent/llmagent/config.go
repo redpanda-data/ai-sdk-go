@@ -122,6 +122,7 @@ type config struct {
 	toolConcurrency      int
 	compaction           *CompactionConfig
 	toolResultLimit      int
+	toolAttachments      ToolAttachmentsConfig
 	toolLoading          ToolLoadingConfig
 }
 
@@ -152,6 +153,10 @@ func (c *config) validate() error {
 	}
 
 	if err := c.validateToolLoading(); err != nil {
+		return err
+	}
+
+	if err := c.toolAttachments.Validate(); err != nil {
 		return err
 	}
 
@@ -244,6 +249,44 @@ func WithCompaction(cfg CompactionConfig) Option {
 func WithToolResultLimit(tokens int) Option {
 	return func(c *config) {
 		c.toolResultLimit = tokens
+	}
+}
+
+// ToolAttachmentsConfig configures how the agent handles binary attachments
+// (such as images) returned by tools. Zero values select defaults (enabled
+// when the model supports vision, bounded by provider and request safety
+// limits).
+type ToolAttachmentsConfig struct {
+	// Disabled drops tool attachments at collection time and removes
+	// attachment bytes from session history when the agent runs.
+	Disabled bool
+
+	// MaxPerRequest caps how many attachments a single model request carries
+	// (newest results first). Zero uses the SDK limit of 20 images. The 6 MB
+	// total byte limit also applies. When attachments no longer fit, the agent
+	// releases already-read ones, oldest first, down to half of both limits,
+	// even when compaction is disabled. Evicting in batches keeps the prompt
+	// cache usable between evictions.
+	MaxPerRequest int
+}
+
+// Validate checks the model-independent invariants of the configuration.
+func (c ToolAttachmentsConfig) Validate() error {
+	if c.MaxPerRequest < 0 {
+		return fmt.Errorf("llmagent: tool attachments MaxPerRequest must not be negative, got %d", c.MaxPerRequest)
+	}
+
+	return nil
+}
+
+// WithToolAttachments configures how tool result attachments (such as images)
+// are collected and sent to the model. Enabled by default when the model
+// supports vision; previously sent attachments remain in history while they fit
+// (preserving prompt-prefix caching) and are evicted during compaction when
+// context pressure builds.
+func WithToolAttachments(cfg ToolAttachmentsConfig) Option {
+	return func(c *config) {
+		c.toolAttachments = cfg
 	}
 }
 

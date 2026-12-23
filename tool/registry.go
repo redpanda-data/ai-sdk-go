@@ -25,6 +25,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
@@ -280,17 +281,16 @@ func (r *registry) Execute(ctx context.Context, req *llm.ToolRequestPart) (*llm.
 		defer cancel()
 	}
 
-	// Execute the tool
-	result, err := registered.tool.Execute(executeCtx, req.Arguments)
+	res, err := registered.tool.Execute(executeCtx, req.Arguments)
 
 	var resultErr *ResultError
 	if errors.As(err, &resultErr) {
-		processedResult, sizeErr := r.enforceResponseSizeLimit(resultErr.Result, &registered.config)
+		processed, sizeErr := r.enforceResponseSizeLimit(Result{Output: resultErr.Result}, &registered.config)
 		if sizeErr != nil {
 			return errorToolResponse(req, fmt.Sprintf("failed to process response: %v", sizeErr)), nil
 		}
 
-		return &llm.ToolResponsePart{ID: req.ID, Name: req.Name, Result: processedResult, IsError: true}, nil
+		return &llm.ToolResponsePart{ID: req.ID, Name: req.Name, Result: processed.Output, IsError: true}, nil
 	}
 
 	// Handle execution errors
@@ -304,17 +304,18 @@ func (r *registry) Execute(ctx context.Context, req *llm.ToolRequestPart) (*llm.
 		return errorToolResponse(req, err.Error()), nil
 	}
 
-	// Check response size and apply limits
-	processedResult, err := r.enforceResponseSizeLimit(result, &registered.config)
+	// Check response size and apply limits across JSON and attachments.
+	processed, err := r.enforceResponseSizeLimit(res, &registered.config)
 	if err != nil {
 		return errorToolResponse(req, fmt.Sprintf("failed to process response: %v", err)), nil
 	}
 
 	// Success
 	return &llm.ToolResponsePart{
-		ID:     req.ID,
-		Name:   req.Name,
-		Result: processedResult,
+		ID:          req.ID,
+		Name:        req.Name,
+		Result:      processed.Output,
+		Attachments: processed.Attachments,
 	}, nil
 }
 
@@ -417,20 +418,20 @@ func (r *registry) checkGroup(group llm.ToolGroup) error {
 	return nil
 }
 
-// enforceResponseSizeLimit checks response size and applies limits/fallbacks.
-func (*registry) enforceResponseSizeLimit(result json.RawMessage, config *Config) (json.RawMessage, error) {
+// enforceResponseSizeLimit checks response size (JSON plus attachments) and
+// applies limits/fallbacks.
+func (*registry) enforceResponseSizeLimit(res Result, config *Config) (Result, error) {
 	if config.MaxResponseTokens <= 0 {
-		return result, nil // No limit configured
+		return res, nil // No limit configured
 	}
 
-	// Rough token estimation: ~4 characters per token for JSON
-	estimatedTokens := len(result) / 4
-
-	if estimatedTokens <= config.MaxResponseTokens {
-		return result, nil // Within limits
+	jsonTokens := (len(res.Output) + 3) / 4
+	if jsonTokens <= config.MaxResponseTokens {
+		res.Attachments = toolimage.Fit(res.Attachments, config.MaxResponseTokens-jsonTokens, llm.OmissionResponseTooLarge)
+		return res, nil
 	}
 
-	// Response too large - create fallback response
+	// JSON output itself is too large - create fallback response and omit attachments.
 	message := config.ResponseTooLargeMessage
 	if message == "" {
 		message = ErrToolResponseTooLarge.Error()
@@ -440,12 +441,23 @@ func (*registry) enforceResponseSizeLimit(result json.RawMessage, config *Config
 		"error":   "response_too_large",
 		"message": message,
 		"details": map[string]any{
-			"estimated_tokens": estimatedTokens,
+			"estimated_tokens": jsonTokens + toolimage.EstimateTokens(res.Attachments),
 			"max_tokens":       config.MaxResponseTokens,
 		},
 	}
 
-	return json.Marshal(fallbackResponse)
+	payload, err := json.Marshal(fallbackResponse)
+	if err != nil {
+		return Result{}, err
+	}
+
+	omitted := toolimage.OmitAll(res.Attachments, llm.OmissionResponseTooLarge)
+	remaining := config.MaxResponseTokens - (len(payload)+3)/4
+
+	return Result{
+		Output:      payload,
+		Attachments: toolimage.Fit(omitted, remaining, llm.OmissionResponseTooLarge),
+	}, nil
 }
 
 // executeOne is a helper that handles nil requests and calls Execute.

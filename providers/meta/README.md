@@ -42,9 +42,9 @@ provider. The default endpoint is https://api.meta.ai/v1.
   the existing Responses mapper. Top-p and sampling penalties are documented
   vendor capabilities but are rejected by this wrapper because the shared
   mapper does not send them; seed is not supported.
-- Binary image/audio/video/document input and encrypted reasoning replay are
-  not exposed by the shared request mapper. Catalog modalities describe
-  vendor capabilities, not transport coverage. Meta warns that 1.3 audio
+- The shared Responses mapper sends image attachments in tool results for
+  vision models. Live acceptance on Meta remains unverified. General binary
+  message input and encrypted reasoning replay are unavailable. Meta warns that 1.3 audio
   understanding quality may be degraded.
 - Only Standard tier is registered. Contributor models permit training on
   submitted data and are intentionally excluded.

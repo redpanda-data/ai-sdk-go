@@ -28,6 +28,7 @@ import (
 	"github.com/openai/openai-go/v3/shared/constant"
 
 	"github.com/redpanda-data/ai-sdk-go/internal/jsonschema"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
@@ -37,6 +38,9 @@ type RequestMapper struct {
 	schemaMapper          *SchemaMapper
 	encryptedReasoning    bool
 	optionalToolArguments bool
+
+	// noImageInput is set for models whose capabilities lack Vision.
+	noImageInput bool
 }
 
 // NewRequestMapper creates a new RequestMapper with the given configuration.
@@ -149,6 +153,11 @@ func (rm *RequestMapper) ToProvider(req *llm.Request) (responses.ResponseNewPara
 func (rm *RequestMapper) mapMessagesToInputItems(messages []llm.Message) ([]responses.ResponseInputItemUnionParam, error) {
 	items := make([]responses.ResponseInputItemUnionParam, 0, len(messages)*2) // Pre-allocate for potential expansion
 
+	var images toolimage.Selection
+	if !rm.noImageInput {
+		images = toolimage.Select(messages)
+	}
+
 	for _, msg := range messages {
 		// Process each part in the message content
 		for _, part := range msg.Content {
@@ -185,7 +194,7 @@ func (rm *RequestMapper) mapMessagesToInputItems(messages []llm.Message) ([]resp
 					return nil, fmt.Errorf("%w: tool response parts require RoleUser, got %s", llm.ErrRequestMapping, msg.Role)
 				}
 
-				item, err := rm.mapToolResponseMessage(p)
+				item, err := mapToolResponseMessage(p, images)
 				if err != nil {
 					return nil, err
 				}
@@ -246,19 +255,41 @@ func (*RequestMapper) mapToolRequestMessage(part *llm.ToolRequestPart) (response
 }
 
 // mapToolResponseMessage converts a tool response part to a function call output input item.
-func (*RequestMapper) mapToolResponseMessage(part *llm.ToolResponsePart) (responses.ResponseInputItemUnionParam, error) {
+func mapToolResponseMessage(part *llm.ToolResponsePart, images toolimage.Selection) (responses.ResponseInputItemUnionParam, error) {
 	if part == nil {
 		return responses.ResponseInputItemUnionParam{}, errors.New("nil ToolResponsePart")
 	}
 
-	output := string(part.Result)
+	sent := images.Images(part)
+	notes := images.Notes(part)
+
+	var output responses.ResponseInputItemFunctionCallOutputOutputUnionParam
+
+	if len(sent) > 0 {
+		items := responses.ResponseFunctionCallOutputItemListParam{
+			{OfInputText: &responses.ResponseInputTextContentParam{Text: string(part.Result)}},
+		}
+		for _, note := range notes {
+			items = append(items, responses.ResponseFunctionCallOutputItemUnionParam{
+				OfInputText: &responses.ResponseInputTextContentParam{Text: note},
+			})
+		}
+
+		for _, img := range sent {
+			items = append(items, responses.ResponseFunctionCallOutputItemUnionParam{
+				OfInputImage: &responses.ResponseInputImageContentParam{ImageURL: param.NewOpt(toolimage.DataURL(img))},
+			})
+		}
+
+		output.OfResponseFunctionCallOutputItemArray = items
+	} else {
+		output.OfString = param.NewOpt(strings.Join(append([]string{string(part.Result)}, notes...), "\n"))
+	}
 
 	functionOutput := &responses.ResponseInputItemFunctionCallOutputParam{
 		CallID: part.ID,
-		Output: responses.ResponseInputItemFunctionCallOutputOutputUnionParam{
-			OfString: param.NewOpt(output),
-		},
-		Type: constant.FunctionCallOutput(""),
+		Output: output,
+		Type:   constant.FunctionCallOutput(""),
 	}
 
 	return responses.ResponseInputItemUnionParam{

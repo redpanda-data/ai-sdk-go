@@ -21,6 +21,7 @@ import (
 
 	"google.golang.org/genai"
 
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
@@ -33,6 +34,11 @@ const (
 type RequestMapper struct {
 	config       *Config
 	schemaMapper *SchemaMapper
+
+	// inlineToolImages is set for Gemini 1.x and 2.x, which reject images
+	// inside a function response; their images follow it as inline parts.
+	inlineToolImages bool
+	noImageInput     bool
 }
 
 // NewRequestMapper creates a new RequestMapper with the given configuration.
@@ -151,11 +157,16 @@ func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]*genai.Content, 
 	var contents []*genai.Content
 	var systemInstruction *genai.Content
 
+	var images toolimage.Selection
+	if !rm.noImageInput {
+		images = toolimage.Select(messages, geminiImageTypes...)
+	}
+
 	for _, msg := range messages {
 		switch msg.Role {
 		case llm.RoleSystem:
 			// System messages go into the system instruction
-			parts, err := rm.mapParts(msg.Content)
+			parts, err := rm.mapParts(msg.Content, images)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -166,7 +177,7 @@ func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]*genai.Content, 
 			}
 
 		case llm.RoleUser:
-			parts, err := rm.mapParts(msg.Content)
+			parts, err := rm.mapParts(msg.Content, images)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -177,7 +188,7 @@ func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]*genai.Content, 
 			})
 
 		case llm.RoleAssistant:
-			parts, err := rm.mapParts(msg.Content)
+			parts, err := rm.mapParts(msg.Content, images)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -212,8 +223,10 @@ func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]*genai.Content, 
 // TODO: only text/tool/reasoning parts are mapped. The catalog
 // advertises image (and on some models audio/video/document) input
 // because the models accept it; llm.Part has no binary part yet.
-func (rm *RequestMapper) mapParts(parts []llm.Part) ([]*genai.Part, error) {
+func (rm *RequestMapper) mapParts(parts []llm.Part, images toolimage.Selection) ([]*genai.Part, error) {
 	geminiParts := make([]*genai.Part, 0, len(parts))
+
+	var trailing []*genai.Part
 
 	for _, part := range parts {
 		switch p := part.(type) {
@@ -248,7 +261,40 @@ func (rm *RequestMapper) mapParts(parts []llm.Part) ([]*genai.Part, error) {
 				}
 			}
 
-			geminiParts = append(geminiParts, genai.NewPartFromFunctionResponse(p.ID, response))
+			sendable := images.Images(p)
+
+			if notes := images.Notes(p); len(notes) > 0 {
+				if _, taken := response[imageNotesKey]; taken {
+					response = map[string]any{"result": response}
+				} else if response == nil {
+					response = map[string]any{}
+				}
+
+				response[imageNotesKey] = notes
+			}
+
+			if len(sendable) == 0 {
+				geminiParts = append(geminiParts, genai.NewPartFromFunctionResponse(p.ID, response))
+				continue
+			}
+
+			if rm.inlineToolImages {
+				geminiParts = append(geminiParts, genai.NewPartFromFunctionResponse(p.ID, response))
+
+				trailing = append(trailing, genai.NewPartFromText(toolimage.CallLabel(p)))
+				for _, img := range sendable {
+					trailing = append(trailing, genai.NewPartFromBytes(img.Data, img.MIMEType))
+				}
+
+				continue
+			}
+
+			images := make([]*genai.FunctionResponsePart, 0, len(sendable))
+			for _, img := range sendable {
+				images = append(images, genai.NewFunctionResponsePartFromBytes(img.Data, img.MIMEType))
+			}
+
+			geminiParts = append(geminiParts, genai.NewPartFromFunctionResponseWithParts(p.ID, response, images))
 
 		case *llm.ToolSearchPart:
 			continue
@@ -265,8 +311,14 @@ func (rm *RequestMapper) mapParts(parts []llm.Part) ([]*genai.Part, error) {
 		}
 	}
 
-	return geminiParts, nil
+	return append(geminiParts, trailing...), nil
 }
+
+// imageNotesKey holds a function response's image notes beside its result.
+const imageNotesKey = "image_notes"
+
+// geminiImageTypes are the tool image types Gemini accepts; it takes no GIF.
+var geminiImageTypes = []string{"image/png", "image/jpeg", "image/webp"}
 
 // mapToolDefinitions converts our tool definitions to Gemini format.
 func (rm *RequestMapper) mapToolDefinitions(tools []llm.ToolDefinition) ([]*genai.Tool, error) {

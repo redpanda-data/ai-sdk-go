@@ -15,6 +15,7 @@
 package anthropic
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/shared/constant"
 
 	"github.com/redpanda-data/ai-sdk-go/internal/jsonschema"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
@@ -42,6 +44,8 @@ type RequestOptions struct {
 type RequestMapper struct {
 	config       *Config
 	schemaMapper *SchemaMapper
+	// noImageInput is set for models whose capabilities lack Vision.
+	noImageInput bool
 }
 
 // NewRequestMapper creates a new RequestMapper with the given configuration.
@@ -241,6 +245,11 @@ func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]anthropic.BetaMe
 
 	var systemBlocks []anthropic.BetaTextBlockParam
 
+	var images toolimage.Selection
+	if !rm.noImageInput {
+		images = toolimage.Select(messages)
+	}
+
 	for _, msg := range messages {
 		switch msg.Role {
 		case llm.RoleSystem:
@@ -255,7 +264,7 @@ func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]anthropic.BetaMe
 			}
 
 		case llm.RoleUser:
-			apiMsg, err := rm.mapUserMessage(msg)
+			apiMsg, err := rm.mapUserMessage(msg, images)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -345,7 +354,7 @@ func markLastCacheableBlock(msg *anthropic.BetaMessageParam) {
 }
 
 // mapUserMessage converts a user message to Anthropic format.
-func (rm *RequestMapper) mapUserMessage(msg llm.Message) (anthropic.BetaMessageParam, error) {
+func (rm *RequestMapper) mapUserMessage(msg llm.Message, images toolimage.Selection) (anthropic.BetaMessageParam, error) {
 	apiMsg := anthropic.BetaMessageParam{
 		Role: anthropic.BetaMessageParamRoleUser,
 	}
@@ -361,7 +370,7 @@ func (rm *RequestMapper) mapUserMessage(msg llm.Message) (anthropic.BetaMessageP
 			})
 
 		case *llm.ToolResponsePart:
-			block, err := rm.mapToolResultBlock(p)
+			block, err := rm.mapToolResultBlock(p, images)
 			if err != nil {
 				return apiMsg, err
 			}
@@ -481,7 +490,7 @@ func (rm *RequestMapper) mapAssistantMessage(msg llm.Message) (anthropic.BetaMes
 }
 
 // mapToolResultBlock converts a tool response to Anthropic's tool_result format.
-func (rm *RequestMapper) mapToolResultBlock(part *llm.ToolResponsePart) (anthropic.BetaContentBlockParamUnion, error) {
+func (rm *RequestMapper) mapToolResultBlock(part *llm.ToolResponsePart, images toolimage.Selection) (anthropic.BetaContentBlockParamUnion, error) {
 	if part == nil {
 		return anthropic.BetaContentBlockParamUnion{}, errors.New("nil ToolResponsePart")
 	}
@@ -491,6 +500,25 @@ func (rm *RequestMapper) mapToolResultBlock(part *llm.ToolResponsePart) (anthrop
 			Type: constant.Text(""),
 			Text: string(part.Result),
 		}},
+	}
+
+	for _, note := range images.Notes(part) {
+		content = append(content, anthropic.BetaToolResultBlockParamContentUnion{
+			OfText: &anthropic.BetaTextBlockParam{Type: constant.Text(""), Text: note},
+		})
+	}
+
+	for _, img := range images.Images(part) {
+		content = append(content, anthropic.BetaToolResultBlockParamContentUnion{
+			OfImage: &anthropic.BetaImageBlockParam{
+				Type: constant.Image(""),
+				Source: anthropic.BetaImageBlockParamSourceUnion{OfBase64: &anthropic.BetaBase64ImageSourceParam{
+					Type:      constant.Base64(""),
+					MediaType: anthropic.BetaBase64ImageSourceMediaType(img.MIMEType),
+					Data:      base64.StdEncoding.EncodeToString(img.Data),
+				}},
+			},
+		})
 	}
 
 	return anthropic.BetaContentBlockParamUnion{

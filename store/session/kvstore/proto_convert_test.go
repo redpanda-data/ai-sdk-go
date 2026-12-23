@@ -19,9 +19,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/redpanda-data/ai-sdk-go/llm"
 	"github.com/redpanda-data/ai-sdk-go/store/session"
+	llmpb "github.com/redpanda-data/ai-sdk-go/store/session/kvstore/proto/gen/go/redpanda/llm/v1"
 )
 
 // TestProtoSessionState_ConversationIDRoundTrip guards the Schema Registry
@@ -89,4 +91,39 @@ func TestProtoPart_ReplayableReasoningRoundTrip(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, part, restored)
 	}
+}
+
+func TestProtoPart_ToolResponseAttachmentsBecomeOmitted(t *testing.T) {
+	t.Parallel()
+
+	resp := llm.NewToolResponsePart("call_1", "read_page", []byte(`{"page":1}`), false)
+	resp.Attachments = []llm.Attachment{
+		{Name: "before.png", MIMEType: "image/png", Omitted: llm.OmissionCompacted},
+		{Name: "after.png", MIMEType: "image/png", Data: []byte("png")},
+		{Name: "thumb.jpg", MIMEType: "image/jpeg", Data: []byte("jpeg")},
+	}
+
+	orig := &session.State{ID: "s", Messages: []llm.Message{llm.NewMessage(llm.RoleUser, resp)}}
+
+	pb, err := toProtoSessionState(orig)
+	require.NoError(t, err)
+
+	wire, err := proto.Marshal(pb)
+	require.NoError(t, err)
+
+	decoded := &llmpb.SessionState{}
+	require.NoError(t, proto.Unmarshal(wire, decoded))
+
+	got, err := FromProtoSessionState(decoded)
+	require.NoError(t, err)
+	require.Len(t, got.Messages, 1)
+
+	parts := got.Messages[0].ToolResponses()
+	require.Len(t, parts, 1)
+	assert.Equal(t, []llm.Attachment{
+		{Name: "before.png", MIMEType: "image/png", Omitted: llm.OmissionCompacted},
+		{Name: "after.png", MIMEType: "image/png", Omitted: llm.OmissionNotPersisted},
+		{Name: "thumb.jpg", MIMEType: "image/jpeg", Omitted: llm.OmissionNotPersisted},
+	}, parts[0].Attachments)
+	assert.JSONEq(t, `{"page":1}`, string(parts[0].Result))
 }

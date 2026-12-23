@@ -154,6 +154,7 @@ func (a *LLMAgent) Run(ctx context.Context, inv *agent.InvocationMetadata) iter.
 		// Answer tool calls a previous invocation left without results before
 		// the first turn executes. They are never re-executed here.
 		repairIncompleteToolCalls(inv.Session())
+		inv.Session().Messages = a.resumeHistory(inv.Session().Messages)
 
 		runTurns := func(ctx context.Context, info *agent.InvocationInfo) (agent.FinishReason, error) {
 			return a.runTurns(ctx, info.Inv, makeEnvelope, consumerYield)
@@ -297,14 +298,14 @@ func (a *LLMAgent) executeSingleTurn(
 
 	if a.config.compaction != nil {
 		started := time.Now()
-		before := measureContext(sysTokens, toolDefTokens, sess.Messages)
+		before := measureContext(sysTokens, toolDefTokens, a.sentHistory(sess.Messages))
 
 		stats, fitErr := a.ensureFits(sess, fixedTokens)
 		if stats.changed() {
 			reqMessages = append([]llm.Message{reqMessages[0]}, sess.Messages...)
 
 			report := compactionReport(started, agent.CompactionPhaseProactive, stats,
-				before, measureContext(sysTokens, toolDefTokens, sess.Messages), a.deriveContextBudget())
+				before, measureContext(sysTokens, toolDefTokens, a.sentHistory(sess.Messages)), a.deriveContextBudget())
 
 			if !yield(agent.CompactionEvent{
 				Envelope: makeEnvelope(),
@@ -325,7 +326,7 @@ func (a *LLMAgent) executeSingleTurn(
 		// nothing was emitted. Force a strictly smaller request - hard
 		// floors, at least 25% below the failed size - and retry once.
 		started := time.Now()
-		before := measureContext(sysTokens, toolDefTokens, sess.Messages)
+		before := measureContext(sysTokens, toolDefTokens, a.sentHistory(sess.Messages))
 
 		stats, reduced := a.reduceAfterOverflow(sess, fixedTokens)
 		if !reduced {
@@ -333,7 +334,7 @@ func (a *LLMAgent) executeSingleTurn(
 		}
 
 		report := compactionReport(started, agent.CompactionPhaseReactive, stats,
-			before, measureContext(sysTokens, toolDefTokens, sess.Messages), a.deriveContextBudget())
+			before, measureContext(sysTokens, toolDefTokens, a.sentHistory(sess.Messages)), a.deriveContextBudget())
 
 		if !yield(agent.CompactionEvent{
 			Envelope: makeEnvelope(),
@@ -471,7 +472,7 @@ func (a *LLMAgent) executeSingleTurn(
 		fixedTokens = sysTokens + tools.loader.Tokens(sentReq.Tools, sess, native)
 	}
 
-	countedRequest := fixedTokens + tokens.History(sess.Messages)
+	countedRequest := fixedTokens + a.historyTokens(sess.Messages)
 	resultCap := a.effectiveResultCap(countedRequest, len(toolReqs))
 
 	toolParts := a.executeTools(ctx, inv, tools, toolReqs, tools.loader.Visible(sentReq.Tools, sess, native), resultCap, a.schemaRoom(fixedTokens), makeEnvelope, yield)
@@ -479,12 +480,17 @@ func (a *LLMAgent) executeSingleTurn(
 	// Build single message with all tool response parts
 	toolMsg := llm.NewMessage(llm.RoleUser, toolParts...)
 	sess.Messages = append(sess.Messages, toolMsg)
+	received := countToolAttachments(sess.Messages)
+	// Release evicted bytes even when compaction is off or this is the last turn.
+	sess.Messages = a.storedHistory(sess.Messages)
 
 	// Emit turn completed
 	if !yield(agent.StatusEvent{
 		Envelope: makeEnvelope(),
 		Stage:    agent.StatusStageTurnCompleted,
 		Details:  fmt.Sprintf("turn %d completed", inv.Turn()),
+
+		EvictedAttachments: received - countToolAttachments(sess.Messages),
 	}, nil) {
 		// Consumer stopped listening
 		return agent.FinishReasonInterrupted, nil
@@ -515,7 +521,7 @@ func (a *LLMAgent) generateAttempt(
 	}
 
 	req := &llm.Request{
-		Messages:   cloneMessages(messages),
+		Messages:   cloneMessages(a.sentHistory(messages)),
 		Tools:      cloneToolDefinitions(toolDefs),
 		ToolSearch: native,
 	}
@@ -801,7 +807,8 @@ func (a *LLMAgent) executeTools(
 		case result = <-results:
 		}
 
-		resp := capToolResult(toolResponse(toolReqs[result.idx], result.response, result.err), resultCap)
+		resp := a.collectAttachments(toolResponse(toolReqs[result.idx], result.response, result.err))
+		resp = capToolResult(resp, resultCap)
 		parts[result.idx] = resp
 
 		tools.loader.Commit(inv.Session(), result.loads)

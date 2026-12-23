@@ -30,8 +30,8 @@ type metadataProbe struct{}
 
 func (metadataProbe) Definition() llm.ToolDefinition { return llm.ToolDefinition{Name: "metadata"} }
 
-func (metadataProbe) Execute(context.Context, json.RawMessage) (json.RawMessage, error) {
-	return nil, nil
+func (metadataProbe) Execute(context.Context, json.RawMessage) (Result, error) {
+	return Result{}, nil
 }
 
 func TestSnapshotCopiesRegistrationConfig(t *testing.T) {

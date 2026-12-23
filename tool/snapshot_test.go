@@ -38,8 +38,9 @@ type snapshotProbe struct {
 
 func (p *snapshotProbe) Definition() llm.ToolDefinition { return p.def }
 
-func (p *snapshotProbe) Execute(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
-	return p.run(ctx, args)
+func (p *snapshotProbe) Execute(ctx context.Context, args json.RawMessage) (tool.Result, error) {
+	out, err := p.run(ctx, args)
+	return tool.Result{Output: out}, err
 }
 
 func TestSnapshotPreservesPolicies(t *testing.T) {

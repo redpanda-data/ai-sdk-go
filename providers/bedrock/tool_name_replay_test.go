@@ -359,8 +359,8 @@ func (e *echoTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{Name: e.name, Description: "Looks up an item.", Parameters: json.RawMessage(`{"type":"object","properties":{}}`)}
 }
 
-func (*echoTool) Execute(context.Context, json.RawMessage) (json.RawMessage, error) {
-	return json.RawMessage(`{"ok":true}`), nil
+func (*echoTool) Execute(context.Context, json.RawMessage) (tool.Result, error) {
+	return tool.Result{Output: json.RawMessage(`{"ok":true}`)}, nil
 }
 
 func runAgent(t *testing.T, ag agent.Agent, sess *session.State) agent.InvocationEndEvent {

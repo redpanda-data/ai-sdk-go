@@ -46,11 +46,11 @@ func TestChartToolReturnsValidatedDataWithoutPNG(t *testing.T) {
 		MimeType   string          `json:"mime_type"`
 		Chart      json.RawMessage `json:"chart"`
 	}
-	require.NoError(t, json.Unmarshal(raw, &output))
+	require.NoError(t, json.Unmarshal(raw.Output, &output))
 	assert.NotEmpty(t, output.ArtifactID)
 	assert.Equal(t, "application/vnd.redpanda.chart+json", output.MimeType)
 	assert.JSONEq(t, `{"type":"bar","title":"Regional requests","data":{"labels":["US","EU"],"datasets":[{"label":"Requests","data":[120,80]}]}}`, string(output.Chart))
-	assert.NotContains(t, string(raw), "png_data")
+	assert.NotContains(t, string(raw.Output), "png_data")
 }
 
 func TestChartToolRejectsDuplicateFields(t *testing.T) {
@@ -150,7 +150,7 @@ func TestChartToolAcceptsStrictProviderArguments(t *testing.T) {
 					raw, err := instance.Execute(t.Context(), args)
 					require.NoError(t, err, "strict-provider optional nulls must be accepted")
 					var output Output
-					require.NoError(t, json.Unmarshal(raw, &output))
+					require.NoError(t, json.Unmarshal(raw.Output, &output))
 					assert.JSONEq(t, input.want, string(output.Chart), "omit absent optional members, not missing array observations")
 
 					if sample == "bar with missing observation" {
@@ -203,7 +203,7 @@ func TestChartToolSupportedTypesPreserveData(t *testing.T) {
 			raw, err := New().Execute(t.Context(), chartArguments(chart))
 			require.NoError(t, err)
 			var output Output
-			require.NoError(t, json.Unmarshal(raw, &output))
+			require.NoError(t, json.Unmarshal(raw.Output, &output))
 			assert.Equal(t, MediaType, output.MimeType)
 			assert.JSONEq(t, chart, string(output.Chart), "the backend must not invent, normalize or rewrite supplied observations")
 		})
@@ -224,7 +224,7 @@ func TestChartToolAcceptsIndependentCoordinateRanges(t *testing.T) {
 			raw, err := New().Execute(t.Context(), chartArguments(chart))
 			require.NoError(t, err, "each axis has a finite range even though the combined x/y range overflows")
 			var output Output
-			require.NoError(t, json.Unmarshal(raw, &output))
+			require.NoError(t, json.Unmarshal(raw.Output, &output))
 			assert.JSONEq(t, chart, string(output.Chart))
 		})
 	}
@@ -242,7 +242,7 @@ func TestChartToolPreservesEmptyCompositionData(t *testing.T) {
 				raw, err := New().Execute(t.Context(), chartArguments(chart))
 				require.NoError(t, err)
 				var output Output
-				require.NoError(t, json.Unmarshal(raw, &output))
+				require.NoError(t, json.Unmarshal(raw.Output, &output))
 				assert.JSONEq(t, chart, string(output.Chart), "empty composition data is preserved, not normalized into percentages")
 			})
 		}
@@ -339,7 +339,7 @@ func TestChartToolBoundsTimelineIntervals(t *testing.T) {
 			if size == 500 {
 				require.NoError(t, err)
 				var output Output
-				require.NoError(t, json.Unmarshal(raw, &output))
+				require.NoError(t, json.Unmarshal(raw.Output, &output))
 				assert.JSONEq(t, string(chart), string(output.Chart))
 			} else {
 				require.Error(t, err)
@@ -509,7 +509,7 @@ func TestChartBulletPreservesTargets(t *testing.T) {
 	raw, err := New().Execute(t.Context(), chartArguments(chart))
 	require.NoError(t, err)
 	var output Output
-	require.NoError(t, json.Unmarshal(raw, &output))
+	require.NoError(t, json.Unmarshal(raw.Output, &output))
 	assert.JSONEq(t, chart, string(output.Chart))
 }
 
@@ -529,7 +529,7 @@ func TestChartComparisonsPreserveSuppliedFacts(t *testing.T) {
 			raw, err := New().Execute(t.Context(), chartArguments(chart))
 			require.NoError(t, err)
 			var out Output
-			require.NoError(t, json.Unmarshal(raw, &out))
+			require.NoError(t, json.Unmarshal(raw.Output, &out))
 			assert.JSONEq(t, chart, string(out.Chart))
 		})
 	}
@@ -580,7 +580,7 @@ func TestChartEncodedOutputSizeBoundary(t *testing.T) {
 	require.NoError(t, registry.Register(New()))
 
 	for _, size := range []int{100_000 - 1, 100_000, 100_000 + 1} {
-		response, err := registry.Execute(t.Context(), &llm.ToolRequestPart{ID: "boundary", Name: "plot", Arguments: makeArgs(strings.Repeat("x", size-len(base)))})
+		response, err := registry.Execute(t.Context(), &llm.ToolRequestPart{ID: "boundary", Name: "plot", Arguments: makeArgs(strings.Repeat("x", size-len(base.Output)))})
 		require.NoError(t, err)
 
 		if size > 100_000 {

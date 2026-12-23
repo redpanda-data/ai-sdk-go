@@ -103,7 +103,7 @@ type Client interface {
 	SyncTools(ctx context.Context) error
 
 	// ListTools returns tool definitions for all available MCP server tools.
-	// Tool names are always namespaced with serverID (e.g., "github/create-issue").
+	// Tool names are always namespaced with serverID (e.g., "github__create-issue").
 	ListTools(ctx context.Context) ([]llm.ToolDefinition, error)
 
 	// ExecuteTool executes a tool using the namespaced name from ListTools().
@@ -112,10 +112,14 @@ type Client interface {
 	// If the client has lost its session, ExecuteTool and SyncTools wait up to
 	// the session wait (WithSessionWait, 5 seconds by default) for a reconnect,
 	// then return an error wrapping ErrNoSession.
-	ExecuteTool(ctx context.Context, toolName string, args json.RawMessage) (json.RawMessage, error)
+	//
+	// Result.Output is the MCP content array with image blocks and binary
+	// embedded resources replaced by text notes. Supported images are in
+	// Result.Attachments. A tool-reported failure returns a [tool.ResultError]
+	// with the same JSON as Output and no attachments.
+	ExecuteTool(ctx context.Context, toolName string, args json.RawMessage) (tool.Result, error)
 }
 
-// Ensure clientImpl implements Client at compile time.
 var _ Client = (*clientImpl)(nil)
 
 // clientImpl is the internal implementation of the Client interface.

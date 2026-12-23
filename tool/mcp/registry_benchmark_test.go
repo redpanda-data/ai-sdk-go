@@ -314,8 +314,8 @@ type registryBenchmarkTool struct{ definition llm.ToolDefinition }
 
 func (t registryBenchmarkTool) Definition() llm.ToolDefinition { return t.definition }
 
-func (registryBenchmarkTool) Execute(context.Context, json.RawMessage) (json.RawMessage, error) {
-	return json.RawMessage(`{}`), nil
+func (registryBenchmarkTool) Execute(context.Context, json.RawMessage) (tool.Result, error) {
+	return tool.Result{Output: json.RawMessage(`{}`)}, nil
 }
 
 func newRegistryBenchmarkNative(b *testing.B, size int) tool.SnapshotRegistry {

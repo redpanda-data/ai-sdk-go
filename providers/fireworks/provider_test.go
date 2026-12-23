@@ -15,6 +15,7 @@
 package fireworks
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"math"
@@ -29,6 +30,8 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/redpanda-data/ai-sdk-go/catalog"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage/toolimagetest"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
@@ -332,6 +335,49 @@ func TestFactoryWireDispatch(t *testing.T) {
 					}
 				})
 			}
+		})
+	}
+}
+
+func TestToolResultImagesAreSentAsNotes(t *testing.T) {
+	t.Parallel()
+
+	resp := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"page":1}`), false)
+	att := llm.Attachment{MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)}
+	resp.Attachments = []llm.Attachment{att}
+
+	for _, protocol := range []catalog.WireProtocol{catalog.WireProtocolAnthropicMessages, catalog.WireProtocolOpenAIResponses, catalog.WireProtocolOpenAIChatCompletions} {
+		t.Run(string(protocol), func(t *testing.T) {
+			t.Parallel()
+
+			offering, ok := Catalog().Resolve(ModelGLM53)
+			require.True(t, ok)
+
+			offering.WireAPIs = []catalog.WireAPI{{Protocol: protocol, Transport: catalog.WireTransportDirect}}
+
+			var body []byte
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ = io.ReadAll(r.Body)
+
+				w.WriteHeader(http.StatusBadRequest)
+			}))
+			defer server.Close()
+
+			provider, err := NewProvider(t.Context(), WithAPIKey("test-key"), WithBaseURL(server.URL+"/v1"), WithHTTPClient(server.Client()))
+			require.NoError(t, err)
+
+			model, err := provider.newModelFromOffering(ModelGLM53, offering)
+			require.NoError(t, err)
+
+			_, err = model.Generate(t.Context(), &llm.Request{Messages: []llm.Message{
+				{Role: llm.RoleUser, Content: []llm.Part{llm.NewTextPart("read it")}},
+				{Role: llm.RoleAssistant, Content: []llm.Part{llm.NewToolRequestPart("call_1", "read_page", json.RawMessage(`{}`))}},
+				{Role: llm.RoleUser, Content: []llm.Part{resp}},
+			}})
+			require.Error(t, err)
+			assert.Contains(t, string(body), toolimage.NotShownNote(att, 1))
+			assert.NotContains(t, string(body), base64.StdEncoding.EncodeToString(att.Data))
 		})
 	}
 }

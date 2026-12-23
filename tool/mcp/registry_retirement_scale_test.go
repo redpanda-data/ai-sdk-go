@@ -346,8 +346,8 @@ func runRetirementScale(t *testing.T, legacy bool, users int) {
 						counters.sample(registry)
 
 						if err == nil {
-							if want := owner + "|Bearer " + owner + ":" + fmt.Sprintf("s%d", index) + "|" + id; !strings.Contains(string(out), want) {
-								counters.failf("%s result %s, want %s", id, out, want)
+							if want := owner + "|Bearer " + owner + ":" + fmt.Sprintf("s%d", index) + "|" + id; !strings.Contains(string(out.Output), want) {
+								counters.failf("%s result %s, want %s", id, out.Output, want)
 							} else {
 								done++
 							}
@@ -538,8 +538,8 @@ func runRetirementContention(t *testing.T, legacy bool, connections, ops int) {
 					counters.sample(registry)
 
 					if err == nil {
-						if !strings.Contains(string(out), "alice|Bearer alice:one|"+id) {
-							counters.failf("%s result %s", id, out)
+						if !strings.Contains(string(out.Output), "alice|Bearer alice:one|"+id) {
+							counters.failf("%s result %s", id, out.Output)
 						} else {
 							completed[index].Store(true)
 						}

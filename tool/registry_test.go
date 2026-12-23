@@ -114,3 +114,17 @@ func TestRegistryExecuteResultError(t *testing.T) {
 	assert.NotContains(t, (&tool.ResultError{Result: payload}).Error(), "missing field q",
 		"the error string must not leak the tool payload into span status")
 }
+
+func TestJSONResult(t *testing.T) {
+	t.Parallel()
+
+	result, err := tool.JSONResult(map[string]int{"total": 42})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"total":42}`, string(result.Output))
+	assert.Empty(t, result.Attachments)
+
+	result, err = tool.JSONResult(make(chan int))
+	var unsupported *json.UnsupportedTypeError
+	require.ErrorAs(t, err, &unsupported)
+	assert.Equal(t, tool.Result{}, result)
+}

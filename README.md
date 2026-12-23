@@ -165,6 +165,37 @@ agent, err := llmagent.New("my-agent", "You are a helpful assistant.", model,
 
 See [`examples/`](examples/) for full working demos.
 
+### Tool result attachments
+
+`tool.Tool.Execute` returns `(tool.Result, error)`. For JSON-only tools, replace
+`return json.Marshal(value)` with `return tool.JSONResult(value)`. If the JSON is
+already encoded, return `tool.Result{Output: data}, nil`. Wrappers should forward
+the entire result so callers receive any attachments.
+
+A screenshot tool can return a named PNG alongside its JSON output in a single call.
+
+```go
+func (t screenshotTool) Execute(ctx context.Context, _ json.RawMessage) (tool.Result, error) {
+    png, err := t.capture(ctx)
+    if err != nil {
+        return tool.Result{}, err
+    }
+    return tool.Result{
+        Output: json.RawMessage(`{"captured":true}`),
+        Attachments: []llm.Attachment{
+            {Name: "checkout.png", MIMEType: "image/png", Data: png},
+        },
+    }, nil
+}
+```
+
+The agent keeps recent images while they fit the request limits. Use
+`llmagent.WithToolAttachments(llmagent.ToolAttachmentsConfig{MaxPerRequest: 4})` to
+lower the limit or set `Disabled: true` to turn images off. When images no longer fit,
+the oldest are dropped down to half the limit, so the prompt cache survives most turns. An unavailable image
+can carry a reason in `Attachment.Omitted`. JSON and the persistent session store
+omit image bytes, so save a separate copy for use after a session reload.
+
 ### Contextual registries
 
 `tool.Registry` resolves tools with `List(ctx)` and `Get(ctx, name)`; both return errors.

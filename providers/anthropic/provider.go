@@ -256,11 +256,14 @@ func (p *Provider) NewModelFromOffering(modelName string, offering catalog.Offer
 		responseMapper.offeringID = offering.ID
 	}
 
+	requestMapper := NewRequestMapper(cfg)
+	requestMapper.noImageInput = !offering.Capabilities.Vision
+
 	return &Model{
 		config:         cfg,
 		offering:       offering,
 		client:         p.client,
-		requestMapper:  NewRequestMapper(cfg),
+		requestMapper:  requestMapper,
 		responseMapper: responseMapper,
 	}, nil
 }

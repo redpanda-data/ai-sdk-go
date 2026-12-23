@@ -70,6 +70,10 @@ type StatusEvent struct {
 	// For multi-turn runs, each StatusStageTurnCompleted event carries that turn's usage.
 	// To get cumulative usage across all turns, see StreamEndEvent.Usage.
 	Usage *llm.TokenUsage `json:"usage,omitempty"`
+	// EvictedAttachments is how many tool result attachments the turn removed
+	// from the session because they no longer fit the per-request limits. Set
+	// on StatusStageTurnCompleted; compaction reports its own removals.
+	EvictedAttachments int `json:"evicted_attachments,omitempty"`
 }
 
 func (StatusEvent) isEvent() {}

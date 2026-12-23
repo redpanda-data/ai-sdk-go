@@ -47,18 +47,18 @@ type wrapperCompatTool struct {
 
 func (w *wrapperCompatTool) Definition() llm.ToolDefinition { return w.def }
 
-func (w *wrapperCompatTool) Execute(ctx context.Context, _ json.RawMessage) (json.RawMessage, error) {
+func (w *wrapperCompatTool) Execute(ctx context.Context, _ json.RawMessage) (tool.Result, error) {
 	w.mu.Lock()
 	w.callers = append(w.callers, compatCaller(ctx))
 	w.mu.Unlock()
 
 	if w.gate != nil {
 		if err := w.gate(ctx); err != nil {
-			return nil, err
+			return tool.Result{}, err
 		}
 	}
 
-	return w.result, nil
+	return tool.Result{Output: w.result}, nil
 }
 
 func (w *wrapperCompatTool) ranFor(caller string) int {

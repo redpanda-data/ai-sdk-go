@@ -32,6 +32,7 @@ import (
 
 	"github.com/redpanda-data/ai-sdk-go/agent"
 	"github.com/redpanda-data/ai-sdk-go/agent/llmagent"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage/toolimagetest"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 	"github.com/redpanda-data/ai-sdk-go/llm/fakellm"
 	"github.com/redpanda-data/ai-sdk-go/store/session"
@@ -55,10 +56,10 @@ func (*legacyCompatStaticTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{Name: legacyCompatStatic, Description: "Local lookup.", Parameters: json.RawMessage(`{"type":"object","properties":{"key":{"type":"string"}}}`)}
 }
 
-func (s *legacyCompatStaticTool) Execute(context.Context, json.RawMessage) (json.RawMessage, error) {
+func (s *legacyCompatStaticTool) Execute(context.Context, json.RawMessage) (tool.Result, error) {
 	s.calls.Add(1)
 
-	return json.RawMessage(`{"source":"static"}`), nil
+	return tool.Result{Output: json.RawMessage(`{"source":"static"}`)}, nil
 }
 
 // legacyCompatSyncLog wakes a waiter after every completed SyncTools, including
@@ -231,7 +232,13 @@ func TestLegacyClientAgentHotReloadKeepsCapturedStep(t *testing.T) {
 
 				var listsAfterReload int
 
-				model := fakellm.NewFakeModel()
+				model := fakellm.NewFakeModel(fakellm.WithCapabilities(llm.ModelCapabilities{
+					Streaming:     true,
+					Tools:         true,
+					Vision:        true,
+					MultiTurn:     true,
+					SystemPrompts: true,
+				}))
 				model.When(fakellm.FirstCall()).ThenRespondWith(func(req *llm.Request, _ *fakellm.CallContext) (*llm.Response, error) {
 					legacyCompatAddRouted(peer, "v2", "Updated route.", "new")
 					peer.servers["alice"].RemoveTools(legacyCompatSharedRaw)
@@ -387,6 +394,22 @@ func TestLegacyClientAgentHotReloadKeepsCapturedStep(t *testing.T) {
 	}
 }
 
+// lifecycleTool models a caller that wraps every registered tool to track
+// in-flight executions and forwards the inner result unchanged.
+type lifecycleTool struct {
+	tool.Tool
+
+	started, finished int
+}
+
+func (w *lifecycleTool) Execute(ctx context.Context, args json.RawMessage) (tool.Result, error) {
+	w.started++
+
+	defer func() { w.finished++ }()
+
+	return w.Tool.Execute(ctx, args)
+}
+
 func TestLegacyClientAgentResultsStayContentArrays(t *testing.T) {
 	t.Parallel()
 
@@ -404,14 +427,14 @@ func TestLegacyClientAgentResultsStayContentArrays(t *testing.T) {
 				func(context.Context, *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
 					return &sdkmcp.CallToolResult{
 						Meta:              sdkmcp.Meta{"trace": "t-1"},
-						Content:           []sdkmcp.Content{&sdkmcp.TextContent{Text: "first"}, &sdkmcp.ImageContent{Data: []byte("\x89PNG"), MIMEType: "image/png"}},
+						Content:           []sdkmcp.Content{&sdkmcp.TextContent{Text: "first"}, &sdkmcp.ImageContent{Data: toolimagetest.PNG(1, 1), MIMEType: "image/png"}},
 						StructuredContent: map[string]any{"answer": 42},
 					}, nil
 				})
 			alice.AddTool(&sdkmcp.Tool{Name: "denied", Description: "Tool error.", InputSchema: object},
 				func(context.Context, *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
 					return &sdkmcp.CallToolResult{
-						Content:           []sdkmcp.Content{&sdkmcp.TextContent{Text: "denied: read-only"}},
+						Content:           []sdkmcp.Content{&sdkmcp.TextContent{Text: "denied: read-only"}, &sdkmcp.ImageContent{Data: []byte(pngMagic), MIMEType: "image/png"}},
 						StructuredContent: map[string]any{"code": 403},
 						IsError:           true,
 					}, nil
@@ -425,7 +448,13 @@ func TestLegacyClientAgentResultsStayContentArrays(t *testing.T) {
 				})
 
 			fx := legacyCompatStart(t, peer)
-			model := fakellm.NewFakeModel()
+			model := fakellm.NewFakeModel(fakellm.WithCapabilities(llm.ModelCapabilities{
+				Streaming:     true,
+				Tools:         true,
+				Vision:        true,
+				MultiTurn:     true,
+				SystemPrompts: true,
+			}))
 			model.When(fakellm.FirstCall()).ThenRespondWith(func(req *llm.Request, _ *fakellm.CallContext) (*llm.Response, error) {
 				def, ok := legacyCompatDefinition(req.Tools, "old__loose")
 				assert.True(t, ok, "the legacy path must not drop a schema with invalid type names: %v", registryNames(req.Tools))
@@ -464,12 +493,16 @@ func TestLegacyClientAgentResultsStayContentArrays(t *testing.T) {
 			rich := registryAgentResults(state, "old__rich")
 			require.Len(t, rich, 1)
 			assert.False(t, rich[0].IsError, string(rich[0].Result))
-			assert.JSONEq(t, `[{"type":"text","text":"first"},{"type":"image","mimeType":"image/png","data":"iVBORw=="}]`, string(rich[0].Result))
+			assert.JSONEq(t, `[{"type":"text","text":"first"},{"type":"text","text":"[attachment \"image-1\" (image/png)]"}]`, string(rich[0].Result))
+			require.Len(t, rich[0].Attachments, 1)
+			assert.Equal(t, "image-1", rich[0].Attachments[0].Name)
+			assert.Equal(t, "image/png", rich[0].Attachments[0].MIMEType)
 
 			denied := registryAgentResults(state, "old__denied")
 			require.Len(t, denied, 1)
 			assert.True(t, denied[0].IsError, "MCP isError must reach the model as a tool error")
-			assert.JSONEq(t, `[{"type":"text","text":"denied: read-only"}]`, string(denied[0].Result))
+			assert.JSONEq(t, `[{"type":"text","text":"denied: read-only"},{"type":"text","text":"[attachment \"image-1\" (image/png) was not attached to this tool result]"}]`, string(denied[0].Result))
+			assert.Empty(t, denied[0].Attachments)
 
 			looseResults := registryAgentResults(state, "old__loose")
 			require.Len(t, looseResults, 1)
@@ -490,6 +523,36 @@ func TestLegacyClientAgentResultsStayContentArrays(t *testing.T) {
 				assert.NotContains(t, string(part.Result), "structuredContent")
 				assert.NotContains(t, string(part.Result), "_meta")
 			}
+
+			// Direct clients and registered tools return the same content and images.
+			result, err := fx.client.ExecuteTool(ctx, "old__rich", nil)
+			require.NoError(t, err)
+			assert.JSONEq(t, string(rich[0].Result), string(result.Output))
+			require.Len(t, result.Attachments, 1)
+			assert.Equal(t, toolimagetest.PNG(1, 1), result.Attachments[0].Data)
+
+			failure, err := fx.client.ExecuteTool(ctx, "old__denied", nil)
+			var resultErr *tool.ResultError
+			require.ErrorAs(t, err, &resultErr)
+			assert.JSONEq(t, string(denied[0].Result), string(failure.Output))
+			assert.Equal(t, failure.Output, resultErr.Result)
+			assert.Empty(t, failure.Attachments)
+			registryAgentReadCalls(t, fx.wire, 2)
+
+			inner, err := fx.registry.Get(ctx, "old__rich")
+			require.NoError(t, err)
+
+			wrapped := &lifecycleTool{Tool: inner}
+			registry := tool.NewRegistry(tool.RegistryConfig{})
+			require.NoError(t, registry.Register(wrapped))
+			resp, err := registry.Execute(ctx, llm.NewToolRequestPart("call", "old__rich", nil))
+			require.NoError(t, err)
+			require.False(t, resp.IsError)
+			assert.Equal(t, 1, wrapped.started)
+			assert.Equal(t, 1, wrapped.finished)
+			assert.Equal(t, result.Output, resp.Result)
+			assert.Equal(t, result.Attachments, resp.Attachments)
+			registryAgentReadCalls(t, fx.wire, 1)
 		})
 	}
 }
@@ -506,7 +569,13 @@ func TestLegacyClientAgentCapturedToolsFailClosedAfterShutdown(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
 
-			model := fakellm.NewFakeModel()
+			model := fakellm.NewFakeModel(fakellm.WithCapabilities(llm.ModelCapabilities{
+				Streaming:     true,
+				Tools:         true,
+				Vision:        true,
+				MultiTurn:     true,
+				SystemPrompts: true,
+			}))
 			model.When(fakellm.FirstCall()).ThenRespondWith(func(req *llm.Request, _ *fakellm.CallContext) (*llm.Response, error) {
 				assert.Equal(t, []string{legacyCompatStatic, legacyCompatOnly, legacyCompatShared}, registryNames(req.Tools))
 

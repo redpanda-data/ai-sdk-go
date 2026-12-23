@@ -76,16 +76,16 @@ func (c *clientImpl) ListTools(context.Context) ([]llm.ToolDefinition, error) {
 //
 //	tools, _ := client.ListTools(ctx)
 //	result, _ := client.ExecuteTool(ctx, tools[0].Name, argsJSON)
-func (c *clientImpl) ExecuteTool(ctx context.Context, toolName string, args json.RawMessage) (json.RawMessage, error) {
+func (c *clientImpl) ExecuteTool(ctx context.Context, toolName string, args json.RawMessage) (tool.Result, error) {
 	end, err := c.beginOp()
 	if err != nil {
-		return nil, err
+		return tool.Result{}, err
 	}
 	defer end()
 
 	session, bgCtx, err := c.waitForSession(ctx)
 	if err != nil {
-		return nil, err
+		return tool.Result{}, err
 	}
 
 	// Resolve the server-side tool name. Prefer the stored mapping (required
@@ -105,7 +105,7 @@ func (c *clientImpl) ExecuteTool(ctx context.Context, toolName string, args json
 	case c.readOnly:
 		// The fallback below would forward any name to the server, including
 		// the write tools that WithReadOnly dropped at sync.
-		return nil, fmt.Errorf("tool %q is not a synced read-only tool: %w", toolName, tool.ErrToolNotFound)
+		return tool.Result{}, fmt.Errorf("tool %q is not a synced read-only tool: %w", toolName, tool.ErrToolNotFound)
 	default:
 		// Defensive fallback for callers that hand-construct a namespaced
 		// name instead of taking it from ListTools(). Mangled names cannot
@@ -118,7 +118,7 @@ func (c *clientImpl) ExecuteTool(ctx context.Context, toolName string, args json
 	if len(args) > 0 {
 		err := json.Unmarshal(args, &argsMap)
 		if err != nil {
-			return nil, fmt.Errorf("tool %q arguments must be a JSON object: %w", toolName, err)
+			return tool.Result{}, fmt.Errorf("tool %q arguments must be a JSON object: %w", toolName, err)
 		}
 	}
 
@@ -142,23 +142,31 @@ func (c *clientImpl) ExecuteTool(ctx context.Context, toolName string, args json
 		Arguments: argsMap,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("tool %q execution failed: %w", toolName, err)
+		return tool.Result{}, fmt.Errorf("tool %q execution failed: %w", toolName, err)
 	}
+
+	var dropped int
+	if result.IsError {
+		dropped = countAttachments(result)
+	}
+
+	attachments := extractAttachments(result)
 
 	content, err := json.Marshal(result.Content)
 	if err != nil {
-		return nil, err
+		return tool.Result{}, err
 	}
 
 	if result.IsError {
 		c.logger.Debug("tool execution returned error",
 			"tool", toolName,
-			"serverID", c.serverID)
+			"serverID", c.serverID,
+			"attachmentsDropped", dropped)
 
-		return content, &tool.ResultError{Result: content}
+		return tool.Result{Output: content}, &tool.ResultError{Result: content}
 	}
 
-	return content, nil
+	return tool.Result{Output: content, Attachments: attachments}, nil
 }
 
 // SyncTools fetches tools from the MCP server and reconciles with local state
@@ -500,9 +508,8 @@ func (w *toolWrapper) Definition() llm.ToolDefinition {
 	return w.definition
 }
 
-// Execute forwards the tool execution to the MCP client.
-// Uses the namespaced tool name from the definition.
-func (w *toolWrapper) Execute(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+// Execute forwards the complete result from the MCP client.
+func (w *toolWrapper) Execute(ctx context.Context, args json.RawMessage) (tool.Result, error) {
 	w.mu.RLock()
 	toolName := w.definition.Name
 	w.mu.RUnlock()

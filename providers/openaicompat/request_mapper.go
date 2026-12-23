@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/openai/openai-go/v3"
@@ -26,6 +27,7 @@ import (
 	"github.com/openai/openai-go/v3/shared/constant"
 
 	"github.com/redpanda-data/ai-sdk-go/internal/jsonschema"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
@@ -33,6 +35,9 @@ import (
 type RequestMapper struct {
 	config       *Config
 	schemaMapper *SchemaMapper
+
+	// noImageInput is set for models whose capabilities lack Vision.
+	noImageInput bool
 }
 
 // NewRequestMapper creates a new RequestMapper with the given configuration.
@@ -138,7 +143,14 @@ func (rm *RequestMapper) ToProvider(req *llm.Request) (openai.ChatCompletionNewP
 func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]openai.ChatCompletionMessageParamUnion, error) {
 	apiMessages := make([]openai.ChatCompletionMessageParamUnion, 0, len(messages))
 
-	for _, msg := range messages {
+	var images toolimage.Selection
+	if !rm.noImageInput {
+		images = toolimage.Select(messages)
+	}
+
+	var imageSources []*llm.ToolResponsePart
+
+	for i, msg := range messages {
 		// Group parts by type for this message
 		var (
 			textParts     []*llm.TextPart
@@ -179,13 +191,27 @@ func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]openai.ChatCompl
 			// Handle tool responses first (takes precedence)
 			if len(toolResponses) > 0 {
 				for _, part := range toolResponses {
-					apiMsg, err := rm.mapToolMessage(part)
+					apiMsg, err := mapToolMessage(part, images)
 					if err != nil {
 						return nil, err
 					}
 
 					apiMessages = append(apiMessages, apiMsg)
 				}
+
+				// Tool messages carry text only, and a user message between them
+				// would split the turn, so images follow the run's last one.
+				imageSources = append(imageSources, toolResponses...)
+
+				if i+1 < len(messages) && carriesToolResponses(messages[i+1]) {
+					continue
+				}
+
+				if imageMsg, ok := mapToolImagesMessage(imageSources, images); ok {
+					apiMessages = append(apiMessages, imageMsg)
+				}
+
+				imageSources = nil
 			} else if len(textParts) > 0 {
 				apiMsg := rm.mapUserMessage(textParts)
 				apiMessages = append(apiMessages, apiMsg)
@@ -358,18 +384,64 @@ func (rm *RequestMapper) mapAssistantMessageWithTools(textParts []*llm.TextPart,
 }
 
 // mapToolMessage converts a tool response to a tool message.
-func (rm *RequestMapper) mapToolMessage(part *llm.ToolResponsePart) (openai.ChatCompletionMessageParamUnion, error) {
+func mapToolMessage(part *llm.ToolResponsePart, images toolimage.Selection) (openai.ChatCompletionMessageParamUnion, error) {
 	if part == nil {
 		return openai.ChatCompletionMessageParamUnion{}, errors.New("nil ToolResponsePart")
 	}
 
+	content := strings.Join(append([]string{string(part.Result)}, images.Notes(part)...), "\n")
+
 	return openai.ChatCompletionMessageParamUnion{
 		OfTool: &openai.ChatCompletionToolMessageParam{
 			Role:       constant.Tool(""),
-			Content:    openai.ChatCompletionToolMessageParamContentUnion{OfString: param.NewOpt(string(part.Result))},
+			Content:    openai.ChatCompletionToolMessageParamContentUnion{OfString: param.NewOpt(content)},
 			ToolCallID: part.ID,
 		},
 	}, nil
+}
+
+func carriesToolResponses(msg llm.Message) bool {
+	return msg.Role == llm.RoleUser && slices.ContainsFunc(msg.Content, func(part llm.Part) bool {
+		_, ok := part.(*llm.ToolResponsePart)
+		return ok
+	})
+}
+
+// mapToolImagesMessage builds a user message holding the images of parts,
+// each group labelled with the tool call it came from.
+func mapToolImagesMessage(parts []*llm.ToolResponsePart, images toolimage.Selection) (openai.ChatCompletionMessageParamUnion, bool) {
+	var contentParts []openai.ChatCompletionContentPartUnionParam
+
+	for _, part := range parts {
+		sent := images.Images(part)
+		if len(sent) == 0 {
+			continue
+		}
+
+		contentParts = append(contentParts, openai.ChatCompletionContentPartUnionParam{
+			OfText: &openai.ChatCompletionContentPartTextParam{Type: constant.Text(""), Text: toolimage.CallLabel(part)},
+		})
+
+		for _, img := range sent {
+			contentParts = append(contentParts, openai.ChatCompletionContentPartUnionParam{
+				OfImageURL: &openai.ChatCompletionContentPartImageParam{
+					Type:     constant.ImageURL(""),
+					ImageURL: openai.ChatCompletionContentPartImageImageURLParam{URL: toolimage.DataURL(img)},
+				},
+			})
+		}
+	}
+
+	if len(contentParts) == 0 {
+		return openai.ChatCompletionMessageParamUnion{}, false
+	}
+
+	return openai.ChatCompletionMessageParamUnion{
+		OfUser: &openai.ChatCompletionUserMessageParam{
+			Role:    constant.User(""),
+			Content: openai.ChatCompletionUserMessageParamContentUnion{OfArrayOfContentParts: contentParts},
+		},
+	}, true
 }
 
 // mapToolDefinitions converts tool definitions to Chat API format.

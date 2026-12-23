@@ -215,12 +215,15 @@ func (p *Provider) newCompatModel(modelName string, def CompatModelDefinition, o
 		}
 	}
 
+	requestMapper := NewRequestMapper(cfg)
+	requestMapper.noImageInput = !def.Capabilities.Vision
+
 	return &Model{
 		provider:       p,
 		config:         cfg,
 		definition:     def,
 		client:         p.client,
-		requestMapper:  NewRequestMapper(cfg),
+		requestMapper:  requestMapper,
 		responseMapper: NewResponseMapper(),
 	}, nil
 }

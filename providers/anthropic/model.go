@@ -423,3 +423,8 @@ func (a *contentBlockAccumulator) searchBlock() (anthropic.BetaContentBlockUnion
 
 	return block, err
 }
+
+// ChecksThinkingPrefix reports whether reasoning is bound to the conversation prefix.
+func (m *Model) ChecksThinkingPrefix() bool {
+	return m.offering.Reasoning.ThinkingPrefixCheck
+}
