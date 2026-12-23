@@ -20,6 +20,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage/toolimagetest"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 	"github.com/redpanda-data/ai-sdk-go/providers/openaicompat"
 )
@@ -68,4 +70,37 @@ func TestToProviderPreservesMixedUserContent(t *testing.T) {
    ]`, string(wire))
 		})
 	}
+}
+
+func TestToProviderPreservesTextInSplitToolReplies(t *testing.T) {
+	t.Parallel()
+
+	png := llm.Attachment{MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)}
+	first := llm.NewToolResponsePart("call_1", "lookup", json.RawMessage(`"first"`), false)
+	first.Attachments = []llm.Attachment{png}
+	second := llm.NewToolResponsePart("call_2", "lookup", json.RawMessage(`"second"`), false)
+
+	req := &llm.Request{Messages: []llm.Message{
+		llm.NewMessage(llm.RoleAssistant,
+			llm.NewToolRequestPart("call_1", "lookup", json.RawMessage(`{}`)),
+			llm.NewToolRequestPart("call_2", "lookup", json.RawMessage(`{}`))),
+		llm.NewMessage(llm.RoleUser, first, llm.NewTextPart("Compare the results.")),
+		llm.NewMessage(llm.RoleUser, second, llm.NewTextPart("Be concise.")),
+		llm.NewMessage(llm.RoleUser, llm.NewTextPart("Thanks.")),
+	}}
+	mapped, err := openaicompat.NewRequestMapper(&openaicompat.Config{ModelName: "test"}).ToProvider(req)
+	require.NoError(t, err)
+	wire, err := json.Marshal(mapped.Messages[1:])
+	require.NoError(t, err)
+	require.JSONEq(t, `[
+		{"role":"tool","tool_call_id":"call_1","content":"\"first\""},
+		{"role":"tool","tool_call_id":"call_2","content":"\"second\""},
+		{"role":"user","content":[
+			{"type":"text","text":"Images from the result of tool call call_1 (lookup):"},
+			{"type":"image_url","image_url":{"url":"`+toolimage.DataURL(png)+`"}}]},
+		{"role":"user","content":[
+			{"type":"text","text":"Compare the results."},
+			{"type":"text","text":"Be concise."}]},
+		{"role":"user","content":"Thanks."}
+	]`, string(wire))
 }
