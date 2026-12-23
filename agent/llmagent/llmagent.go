@@ -46,12 +46,6 @@ var _ agent.Agent = (*LLMAgent)(nil)
 // Events are yielded during execution to provide real-time progress updates.
 type LLMAgent struct {
 	config *config
-
-	// loader is non-nil whenever a tool registry is configured. It owns
-	// everything about deferred tools: which definitions reach the model, the
-	// manifest appended to the system prompt, and the tool_search calls the
-	// model makes. With no deferred tool registered it changes nothing.
-	loader *toolloading.Loader
 }
 
 // New creates a new LLM agent with the given name, system prompt, and model.
@@ -91,16 +85,7 @@ func New(name string, systemPrompt string, model llm.Model, opts ...Option) (*LL
 		return nil, err
 	}
 
-	llmAgent := &LLMAgent{config: cfg}
-
-	if cfg.tools != nil {
-		llmAgent.loader = toolloading.New(cfg.tools, cfg.model, toolloading.Config{
-			ForceLocal:    cfg.toolLoading.ForceLocal,
-			MaxLoadTokens: cfg.toolLoading.MaxLoadTokens,
-		})
-	}
-
-	return llmAgent, nil
+	return &LLMAgent{config: cfg}, nil
 }
 
 // Info returns the agent's identity snapshot.
@@ -169,6 +154,7 @@ func (a *LLMAgent) Run(ctx context.Context, inv *agent.InvocationMetadata) iter.
 		// Answer tool calls a previous invocation left without results before
 		// the first turn executes. They are never re-executed here.
 		repairIncompleteToolCalls(inv.Session())
+		inv.Session().Messages = a.resumeHistory(inv.Session().Messages)
 
 		runTurns := func(ctx context.Context, info *agent.InvocationInfo) (agent.FinishReason, error) {
 			return a.runTurns(ctx, info.Inv, makeEnvelope, consumerYield)
@@ -276,13 +262,13 @@ func (a *LLMAgent) executeSingleTurn(
 		return agent.FinishReasonInterrupted, nil
 	}
 
-	var toolDefs []llm.ToolDefinition
-	if a.config.tools != nil {
-		toolDefs = a.config.tools.List()
+	tools, err := a.resolveTools(ctx)
+	if err != nil {
+		return "", err
 	}
 
 	// Resolve schemas and group instructions together before budgeting the request.
-	plan := a.loader.Prepare(toolDefs, sess)
+	plan := tools.loader.Prepare(tools.definitions, sess)
 	toolDefs, promptSection, native := plan.Tools, plan.Prompt, plan.Native
 
 	// Build working message list with system prompt (not persisted)
@@ -304,22 +290,22 @@ func (a *LLMAgent) executeSingleTurn(
 	toolDefTokens := 0
 
 	// The fixed cost also sets the lazy-loading admission line.
-	if a.config.compaction != nil || a.loader != nil {
+	if a.config.compaction != nil || tools.loader != nil {
 		sysTokens = tokens.Message(reqMessages[0])
-		toolDefTokens = a.loader.Tokens(toolDefs, sess, native)
+		toolDefTokens = tools.loader.Tokens(toolDefs, sess, native)
 		fixedTokens = sysTokens + toolDefTokens
 	}
 
 	if a.config.compaction != nil {
 		started := time.Now()
-		before := measureContext(sysTokens, toolDefTokens, sess.Messages)
+		before := measureContext(sysTokens, toolDefTokens, a.sentHistory(sess.Messages))
 
 		stats, fitErr := a.ensureFits(sess, fixedTokens)
 		if stats.changed() {
 			reqMessages = append([]llm.Message{reqMessages[0]}, sess.Messages...)
 
 			report := compactionReport(started, agent.CompactionPhaseProactive, stats,
-				before, measureContext(sysTokens, toolDefTokens, sess.Messages), a.deriveContextBudget())
+				before, measureContext(sysTokens, toolDefTokens, a.sentHistory(sess.Messages)), a.deriveContextBudget())
 
 			if !yield(agent.CompactionEvent{
 				Envelope: makeEnvelope(),
@@ -334,13 +320,13 @@ func (a *LLMAgent) executeSingleTurn(
 		}
 	}
 
-	resp, sentReq, err := a.generateAttempt(ctx, inv, reqMessages, toolDefs, native, makeEnvelope, yield)
+	resp, sentReq, err := a.generateAttempt(ctx, inv, tools, reqMessages, toolDefs, native, makeEnvelope, yield)
 	if err != nil && a.config.compaction != nil && errors.Is(err, llm.ErrContextOverflow) {
 		// Reactive path: the provider rejected the request pre-flight, so
 		// nothing was emitted. Force a strictly smaller request - hard
 		// floors, at least 25% below the failed size - and retry once.
 		started := time.Now()
-		before := measureContext(sysTokens, toolDefTokens, sess.Messages)
+		before := measureContext(sysTokens, toolDefTokens, a.sentHistory(sess.Messages))
 
 		stats, reduced := a.reduceAfterOverflow(sess, fixedTokens)
 		if !reduced {
@@ -348,7 +334,7 @@ func (a *LLMAgent) executeSingleTurn(
 		}
 
 		report := compactionReport(started, agent.CompactionPhaseReactive, stats,
-			before, measureContext(sysTokens, toolDefTokens, sess.Messages), a.deriveContextBudget())
+			before, measureContext(sysTokens, toolDefTokens, a.sentHistory(sess.Messages)), a.deriveContextBudget())
 
 		if !yield(agent.CompactionEvent{
 			Envelope: makeEnvelope(),
@@ -359,7 +345,7 @@ func (a *LLMAgent) executeSingleTurn(
 
 		retryMessages := append([]llm.Message{reqMessages[0]}, sess.Messages...)
 
-		resp, sentReq, err = a.generateAttempt(ctx, inv, retryMessages, toolDefs, native, makeEnvelope, yield)
+		resp, sentReq, err = a.generateAttempt(ctx, inv, tools, retryMessages, toolDefs, native, makeEnvelope, yield)
 		if err != nil && errors.Is(err, llm.ErrContextOverflow) {
 			return "", fmt.Errorf("llmagent: request still exceeds the context window after forced compaction: %w", err)
 		}
@@ -398,7 +384,7 @@ func (a *LLMAgent) executeSingleTurn(
 
 	// Native discovery may be followed by a real tool call in the same response.
 	// Commit before MessageEvent, where runners persist the session.
-	a.loader.Record(sess, resp.Message)
+	tools.loader.Record(sess, resp.Message)
 
 	// Emit message event
 	if !yield(agent.MessageEvent{
@@ -475,7 +461,7 @@ func (a *LLMAgent) executeSingleTurn(
 	}
 
 	// Execute tools and collect results
-	if a.config.tools == nil {
+	if tools.registry == nil {
 		return "", agent.ErrToolRegistry
 	}
 
@@ -483,23 +469,28 @@ func (a *LLMAgent) executeSingleTurn(
 	// parallel burst cannot assemble an unfittable frontier and runs are
 	// reproducible regardless of completion order.
 	if native {
-		fixedTokens = sysTokens + a.loader.Tokens(sentReq.Tools, sess, native)
+		fixedTokens = sysTokens + tools.loader.Tokens(sentReq.Tools, sess, native)
 	}
 
-	countedRequest := fixedTokens + tokens.History(sess.Messages)
+	countedRequest := fixedTokens + a.historyTokens(sess.Messages)
 	resultCap := a.effectiveResultCap(countedRequest, len(toolReqs))
 
-	toolParts := a.executeTools(ctx, inv, toolReqs, a.loader.Visible(sentReq.Tools, sess, native), resultCap, a.schemaRoom(fixedTokens), makeEnvelope, yield)
+	toolParts := a.executeTools(ctx, inv, tools, toolReqs, tools.loader.Visible(sentReq.Tools, sess, native), resultCap, a.schemaRoom(fixedTokens), makeEnvelope, yield)
 
 	// Build single message with all tool response parts
 	toolMsg := llm.NewMessage(llm.RoleUser, toolParts...)
 	sess.Messages = append(sess.Messages, toolMsg)
+	received := countToolAttachments(sess.Messages)
+	// Release evicted bytes even when compaction is off or this is the last turn.
+	sess.Messages = a.storedHistory(sess.Messages)
 
 	// Emit turn completed
 	if !yield(agent.StatusEvent{
 		Envelope: makeEnvelope(),
 		Stage:    agent.StatusStageTurnCompleted,
 		Details:  fmt.Sprintf("turn %d completed", inv.Turn()),
+
+		EvictedAttachments: received - countToolAttachments(sess.Messages),
 	}, nil) {
 		// Consumer stopped listening
 		return agent.FinishReasonInterrupted, nil
@@ -515,6 +506,7 @@ func (a *LLMAgent) executeSingleTurn(
 func (a *LLMAgent) generateAttempt(
 	ctx context.Context,
 	inv *agent.InvocationMetadata,
+	tools *stepTools,
 	messages []llm.Message,
 	toolDefs []llm.ToolDefinition,
 	native bool,
@@ -525,11 +517,11 @@ func (a *LLMAgent) generateAttempt(
 		// Re-evaluate after either proactive compaction or an overflow retry.
 		// The native prompt depends on the full catalog, not the loaded set,
 		// so changing deferral after compaction leaves the prompt unchanged.
-		toolDefs = a.loader.Prepare(toolDefs, inv.Session()).Tools
+		toolDefs = tools.loader.Prepare(toolDefs, inv.Session()).Tools
 	}
 
 	req := &llm.Request{
-		Messages:   cloneMessages(messages),
+		Messages:   cloneMessages(a.sentHistory(messages)),
 		Tools:      cloneToolDefinitions(toolDefs),
 		ToolSearch: native,
 	}
@@ -568,10 +560,7 @@ func cloneToolDefinitions(defs []llm.ToolDefinition) []llm.ToolDefinition {
 		cloned[i] = def
 
 		cloned[i].Parameters = append(json.RawMessage(nil), def.Parameters...)
-		if def.Metadata != nil {
-			cloned[i].Metadata = make(map[string]any, len(def.Metadata))
-			maps.Copy(cloned[i].Metadata, def.Metadata)
-		}
+		cloned[i].Metadata = cloneToolMetadata(def.Metadata)
 	}
 
 	return cloned
@@ -718,6 +707,7 @@ func (a *LLMAgent) generateWithStreaming(
 func (a *LLMAgent) executeTools(
 	ctx context.Context,
 	inv *agent.InvocationMetadata,
+	tools *stepTools,
 	toolReqs []*llm.ToolRequestPart,
 	toolDefs []llm.ToolDefinition,
 	resultCap int,
@@ -737,18 +727,16 @@ func (a *LLMAgent) executeTools(
 	// toolDefs. Definitions the model saw take precedence.
 	definitions := make(map[string]*llm.ToolDefinition, len(toolDefs))
 
-	if a.config.tools != nil {
-		registered := a.config.tools.List()
-		for i := range registered {
-			definitions[registered[i].Name] = &registered[i]
-		}
+	registered := cloneToolDefinitions(tools.definitions)
+	for i := range registered {
+		definitions[registered[i].Name] = &registered[i]
 	}
 
 	for i := range toolDefs {
 		definitions[toolDefs[i].Name] = &toolDefs[i]
 	}
 
-	batch := a.loader.NewBatch(toolDefs, schemaRoom)
+	batch := tools.loader.NewBatch(toolDefs, schemaRoom)
 
 	var loaderCalls, ordinary []int
 
@@ -773,7 +761,7 @@ func (a *LLMAgent) executeTools(
 	run := func(i int, batch *toolloading.Batch) {
 		req := toolReqs[i]
 
-		resp, loads, err := a.executeTool(ctx, inv, req, definitions[req.Name], batch)
+		resp, loads, err := a.executeTool(ctx, inv, tools, req, definitions[req.Name], batch)
 		results <- toolResult{idx: i, response: resp, loads: loads, err: err}
 	}
 
@@ -819,10 +807,11 @@ func (a *LLMAgent) executeTools(
 		case result = <-results:
 		}
 
-		resp := capToolResult(toolResponse(toolReqs[result.idx], result.response, result.err), resultCap)
+		resp := a.collectAttachments(toolResponse(toolReqs[result.idx], result.response, result.err))
+		resp = capToolResult(resp, resultCap)
 		parts[result.idx] = resp
 
-		a.loader.Commit(inv.Session(), result.loads)
+		tools.loader.Commit(inv.Session(), result.loads)
 
 		if !yield(agent.ToolResponseEvent{Envelope: makeEnvelope(), Response: *resp}, nil) {
 			return interruptedToolParts(parts, toolReqs)
@@ -838,6 +827,7 @@ func (a *LLMAgent) executeTools(
 func (a *LLMAgent) executeTool(
 	ctx context.Context,
 	inv *agent.InvocationMetadata,
+	tools *stepTools,
 	req *llm.ToolRequestPart,
 	definition *llm.ToolDefinition,
 	batch *toolloading.Batch,
@@ -861,14 +851,14 @@ func (a *LLMAgent) executeTool(
 		}
 
 		if batch != nil {
-			if resp, added, owned := a.loader.Resolve(batch, info.Req); owned {
+			if resp, added, owned := tools.loader.Resolve(batch, info.Req); owned {
 				loads = append(loads, added...)
 
 				return resp, nil
 			}
 		}
 
-		return a.config.tools.Execute(ctx, info.Req)
+		return tools.registry.Execute(ctx, info.Req)
 	}
 	executor := agent.ApplyToolInterceptors(a.config.interceptors, base)
 

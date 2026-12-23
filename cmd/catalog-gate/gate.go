@@ -155,7 +155,7 @@ func newFetcher(opts ...webfetch.Option) fetcher {
 			Body       string `json:"body"`
 		}
 
-		if err := json.Unmarshal(raw, &result); err != nil {
+		if err := json.Unmarshal(raw.Output, &result); err != nil {
 			return nil, "", err
 		}
 

@@ -16,6 +16,7 @@ package llmagent
 
 import (
 	"github.com/redpanda-data/ai-sdk-go/agent/llmagent/internal/tokens"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
@@ -50,27 +51,27 @@ func (a *LLMAgent) effectiveResultCap(countedRequest, numCalls int) int {
 	return max(capTokens, minimumResultCapTokens)
 }
 
-// capToolResult replaces a result over the cap with a truncation marker.
-// The part's identity and error flag survive; zero cap means uncapped.
+// capToolResult prioritizes JSON, then usable attachments and their notes.
+// Oversized JSON becomes a truncation marker. A zero cap means uncapped.
 func capToolResult(part *llm.ToolResponsePart, capTokens int) *llm.ToolResponsePart {
 	if capTokens <= 0 || tokens.Part(part) <= capTokens {
 		return part
 	}
 
-	replacement := &llm.ToolResponsePart{
-		ID:      part.ID,
-		Name:    part.Name,
-		Result:  marshalMarker(part, markerTruncated),
-		IsError: part.IsError,
-	}
-	if tokens.Part(replacement) <= capTokens {
-		return replacement
+	out := *part
+	out.Attachments = nil
+
+	attachments := part.Attachments
+	if tokens.Part(&out) > capTokens {
+		out.Result = marshalMarker(part, markerTruncated)
+		if tokens.Part(&out) > capTokens {
+			out.Result = []byte(`{"truncated":true}`)
+		}
+
+		attachments = toolimage.OmitAll(attachments, llm.OmissionTruncated)
 	}
 
-	// The descriptive marker may itself be too large for depleted headroom.
-	// Keep valid JSON and the tool pairing while using the smallest useful
-	// signal. ID, name and IsError remain on the part outside this payload.
-	replacement.Result = []byte(`{"truncated":true}`)
+	out.Attachments = toolimage.Fit(attachments, capTokens-tokens.Part(&out), llm.OmissionTruncated)
 
-	return replacement
+	return &out
 }

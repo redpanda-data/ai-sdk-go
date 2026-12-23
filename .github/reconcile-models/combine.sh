@@ -31,6 +31,8 @@ trap 'rm -rf "$inputs"' EXIT
 cp .github/reconcile-models/named-sources.json .github/reconcile-models/RULES.md .github/reconcile-models/decisions.yaml "$inputs/"
 codes="$inputs/code-files.txt"
 : >"$codes"
+lives="$inputs/live-models.txt"
+: >"$lives"
 : >"$out/files.txt"
 
 args=()
@@ -61,6 +63,7 @@ for vendor in $(jq -r '.[]' <<<"$RUN"); do
     recorded+=("$vendor")
     cat "$dir/files.txt" >>"$out/files.txt"
     cat "$dir/code-files.txt" >>"$codes"
+    cat "$dir/live-models.txt" >>"$lives"
   fi
 done
 
@@ -102,7 +105,7 @@ if [[ "$changed" == "true" ]]; then
   for sha in $(jq -r '.[]' <<<"${CARRIED:-[]}"); do
     args+=(-carried "$(git log -1 --format='%H%x09%an%x09%s' "$sha")")
   done
-  args+=(-diff "$out/snapshot.diff" -code-files "$codes")
+  args+=(-diff "$out/snapshot.diff" -code-files "$codes" -live-models "$lives")
   if [[ -n "$first" ]]; then
     args+=(-base-routes "$first/base-routes.txt" -routes "$last/routes.txt")
   fi
@@ -122,6 +125,7 @@ fi
 
 sort -u -o "$out/files.txt" "$out/files.txt"
 sort -u -o "$codes" "$codes"
+sort -u -o "$lives" "$lives"
 
 # The PR body links repo files at the run's commit.
 base_url=""

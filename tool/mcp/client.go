@@ -39,6 +39,15 @@ var (
 
 	// ErrClosed indicates the client has been closed.
 	ErrClosed = errors.New("mcp client closed")
+
+	// ErrNoSession indicates the client had no live MCP session and none
+	// came within the session wait (see WithSessionWait): it lost its
+	// session and is reconnecting, or Start is still connecting. The error
+	// text names the last reconnect attempt's error when an attempt has
+	// failed; that error is not wrapped, so errors.Is never matches it. The
+	// client keeps reconnecting in the background, so a later call can
+	// succeed.
+	ErrNoSession = errors.New("mcp client has no live session")
 )
 
 const (
@@ -94,15 +103,23 @@ type Client interface {
 	SyncTools(ctx context.Context) error
 
 	// ListTools returns tool definitions for all available MCP server tools.
-	// Tool names are always namespaced with serverID (e.g., "github/create-issue").
+	// Tool names are always namespaced with serverID (e.g., "github__create-issue").
 	ListTools(ctx context.Context) ([]llm.ToolDefinition, error)
 
 	// ExecuteTool executes a tool using the namespaced name from ListTools().
 	// The client automatically strips the namespace prefix before calling the MCP server.
-	ExecuteTool(ctx context.Context, toolName string, args json.RawMessage) (json.RawMessage, error)
+	//
+	// If the client has lost its session, ExecuteTool and SyncTools wait up to
+	// the session wait (WithSessionWait, 5 seconds by default) for a reconnect,
+	// then return an error wrapping ErrNoSession.
+	//
+	// Result.Output is the MCP content array with image blocks and binary
+	// embedded resources replaced by text notes. Supported images are in
+	// Result.Attachments. A tool-reported failure returns a [tool.ResultError]
+	// with the same JSON as Output and no attachments.
+	ExecuteTool(ctx context.Context, toolName string, args json.RawMessage) (tool.Result, error)
 }
 
-// Ensure clientImpl implements Client at compile time.
 var _ Client = (*clientImpl)(nil)
 
 // clientImpl is the internal implementation of the Client interface.
@@ -144,8 +161,10 @@ type clientImpl struct {
 	// reconnectTimeout bounds one reconnect handshake; defaults to
 	// reconnectAttemptTimeout (overridden only in tests).
 	reconnectTimeout time.Duration
+	sessionWait      time.Duration // bounds the wait for a lost session; see WithSessionWait
 	logger           *slog.Logger
 	toolFilter       ToolFilterFunc
+	readOnly         bool
 	deferTools       bool
 	alwaysLoad       map[string]bool
 	toolGroup        llm.ToolGroup
@@ -173,6 +192,12 @@ type clientImpl struct {
 	// sessionChanged is closed and replaced whenever the session pointer is updated,
 	// allowing waitForSession to wake up and check for a new session.
 	sessionChanged chan struct{}
+	// sessionLostAt is when the reconnect loop lost the session, zero while a
+	// session is live. lastReconnectErr is the error of the latest failed
+	// reconnect attempt since then. Both are guarded by mu and only describe
+	// the outage in ErrNoSession errors.
+	sessionLostAt    time.Time
+	lastReconnectErr error
 }
 
 // NewClient creates a new MCP client. The client must be started with Start()
@@ -202,6 +227,7 @@ func NewClient(serverID string, transportFactory TransportFactory, opts ...Clien
 		serverID:         serverID,
 		transportFactory: transportFactory,
 		reconnectTimeout: reconnectAttemptTimeout,
+		sessionWait:      defaultSessionWait,
 		logger:           slog.Default(),
 		tools:            make(map[string]*toolWrapper),
 		notifyCh:         make(chan struct{}, 1),
@@ -450,12 +476,19 @@ func (c *clientImpl) connect(ctx context.Context) (*sdkmcp.ClientSession, *sdkmc
 		},
 	})
 
-	transport, err := c.transportFactory()
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to create transport: %w", err)
-	}
+	mcpClient.AddSendingMiddleware(func(next sdkmcp.MethodHandler) sdkmcp.MethodHandler {
+		return func(ctx context.Context, method string, req sdkmcp.Request) (sdkmcp.Result, error) {
+			result, err := next(ctx, method, req)
+			if listed, ok := result.(*sdkmcp.ListToolsResult); ok && err == nil {
+				// SyncTools has always requested a fresh catalog, regardless of TTL.
+				listed.TTLMs = 0
+			}
 
-	session, err := mcpClient.Connect(ctx, transport, nil)
+			return result, err
+		}
+	})
+
+	session, err := connectWithDiscoverFallback(ctx, mcpClient, c.transportFactory, c.logger, c.serverID)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to connect to MCP server: %w", err)
 	}
@@ -529,42 +562,6 @@ func (c *clientImpl) replaceSessionLocked(session *sdkmcp.ClientSession, client 
 	}
 }
 
-// waitForSession blocks until a live MCP session is available or the provided
-// context (or client) is cancelled. Returns ErrClosed if the client is shutting
-// down.
-func (c *clientImpl) waitForSession(ctx context.Context) (*sdkmcp.ClientSession, context.Context, error) {
-	for {
-		ctxErr := ctx.Err()
-		if ctxErr != nil {
-			return nil, nil, ctxErr
-		}
-
-		c.mu.RLock()
-		session := c.session
-		ch := c.sessionChanged
-		bgCtx := c.bgCtx
-		closing := c.closing.Load()
-		c.mu.RUnlock()
-
-		if closing || bgCtx == nil {
-			return nil, nil, ErrClosed
-		}
-
-		if session != nil {
-			return session, bgCtx, nil
-		}
-
-		select {
-		case <-ctx.Done():
-			return nil, nil, ctx.Err()
-		case <-bgCtx.Done():
-			return nil, nil, ErrClosed
-		case <-ch:
-			// Session state changed; re-check.
-		}
-	}
-}
-
 // sessionManagerLoop monitors the active session and automatically reconnects when lost.
 // Runs for the client's lifetime, exiting only on shutdown.
 //
@@ -604,6 +601,8 @@ func (c *clientImpl) sessionManagerLoop() {
 		// Clear disconnected session
 		c.mu.Lock()
 		c.replaceSessionLocked(nil, nil)
+		c.sessionLostAt = time.Now()
+		c.lastReconnectErr = nil
 		c.mu.Unlock()
 
 		// Perform blocking reconnect with exponential backoff
@@ -627,6 +626,8 @@ func (c *clientImpl) sessionManagerLoop() {
 		}
 
 		c.replaceSessionLocked(newSession, newClient)
+		c.sessionLostAt = time.Time{}
+		c.lastReconnectErr = nil
 		c.mu.Unlock()
 
 		c.logger.Info("reconnected to MCP server", "serverID", c.serverID)
@@ -674,6 +675,11 @@ func (c *clientImpl) performReconnect(ctx context.Context) (*sdkmcp.ClientSessio
 		}
 
 		c.logger.Warn("reconnect attempt failed", "serverID", c.serverID, "attempt", attempt, "err", err)
+
+		// Callers that find no session report this error (ErrNoSession).
+		c.mu.Lock()
+		c.lastReconnectErr = err
+		c.mu.Unlock()
 
 		// Apply exponential backoff with cap
 		wait := min(delay, reconnectMaxDelay)

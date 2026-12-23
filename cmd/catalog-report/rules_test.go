@@ -40,7 +40,13 @@ func TestRulesFile(t *testing.T) {
 	assert.NotEmpty(t, rules.Lines, "RULES.md lists no rules")
 	assert.Contains(t, rules.Questions, reconcile.JudgmentRule, "rows with no rule need a question too")
 	assert.Contains(t, rules.Lines, regionRule, "the waiting section links this rule")
-	assert.Equal(t, map[string]bool{"fireworks-contract-qualification": true, "profile-beside-bare-id": true}, rules.OneQuestion,
+	assert.Contains(t, rules.Lines, roundingRule, "the page-rounding list links this rule")
+
+	for _, id := range roundingPreempts {
+		assert.Contains(t, rules.Lines, id, "the page-rounding list takes this rule's rows, so a rename must reach roundingPreempts")
+	}
+
+	assert.Equal(t, map[string]bool{"profile-beside-bare-id": true}, rules.OneQuestion,
 		"RULES.md marks these Asks One question; marking another means one answer settles all its rows, so change this list with it")
 
 	// RULES.md and the validator must list the same values; the schema is
@@ -75,6 +81,10 @@ func TestRulesFile(t *testing.T) {
 	// No check compares a location-follow row's old and new lists, so the
 	// keep must be listed as something only the agent does.
 	assert.Contains(t, string(raw), "kept every Vertex location the model page or the locations table still lists", "Not checked by code must name location-follow's keep")
+
+	// A hold on a field answers one rule's question. If it stopped another
+	// rule's change, a closed SDK gap would stay out of the catalogue.
+	assert.Contains(t, string(raw), "never stops a change another rule makes", "principle 8 must keep a hold on a field to its rule")
 
 	unlisted := Report{NeedsHuman: []NeedsHuman{{
 		Offering: "vertex:claude-sonnet-5", Field: "location", Page: "us-east5",

@@ -15,10 +15,13 @@
 package runner_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"iter"
+	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -774,6 +777,45 @@ func TestRun_EmptyAttributesAreIgnored(t *testing.T) {
 
 // collectEvents collects all events from an iterator.
 // Fails immediately on any error - use collectEventsWithErrors for tests that expect errors.
+func TestRun_LogsDroppedAttachments(t *testing.T) {
+	t.Parallel()
+
+	ag := &mockAgent{
+		name: "test-agent",
+		runFunc: func(context.Context, *agent.InvocationMetadata) iter.Seq2[agent.Event, error] {
+			return func(yield func(agent.Event, error) bool) {
+				_ = yield(agent.ToolResponseEvent{Response: llm.ToolResponsePart{ID: "c1", Name: "page"}}, nil) &&
+					yield(agent.ToolResponseEvent{Response: llm.ToolResponsePart{
+						ID:   "c2",
+						Name: "page",
+						Attachments: []llm.Attachment{
+							{Name: "a.png", MIMEType: "image/png", Omitted: llm.OmissionNotPersisted},
+							{Name: "b.png", MIMEType: "image/png", Omitted: llm.OmissionNotPersisted},
+						},
+					}}, nil) &&
+					yield(agent.CompactionEvent{Report: agent.CompactionReport{PrunedResults: 1}}, nil) &&
+					yield(agent.CompactionEvent{Report: agent.CompactionReport{DroppedAttachments: 3}}, nil) &&
+					yield(agent.StatusEvent{Stage: agent.StatusStageTurnCompleted}, nil) &&
+					yield(agent.StatusEvent{Stage: agent.StatusStageTurnCompleted, EvictedAttachments: 4}, nil) &&
+					yield(agent.InvocationEndEvent{FinishReason: agent.FinishReasonStop}, nil)
+			}
+		},
+	}
+
+	var logs bytes.Buffer
+
+	r, err := runner.New(ag, session.NewInMemoryStore(), runner.WithLogger(slog.New(slog.NewTextHandler(&logs, nil))))
+	require.NoError(t, err)
+
+	collectEvents(t, r.Run(t.Context(), "s1", llm.NewMessage(llm.RoleUser, llm.NewTextPart("hi"))))
+
+	lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
+	require.Len(t, lines, 3)
+	assert.Contains(t, lines[2], `msg="request limits evicted tool result attachments" sessionID=s1 attachments=4`)
+	assert.Contains(t, lines[0], `msg="tool result attachments dropped" sessionID=s1 tool=page toolCallID=c2 attachments=2`)
+	assert.Contains(t, lines[1], `msg="compaction dropped tool result attachments" sessionID=s1 attachments=3`)
+}
+
 func collectEvents(t *testing.T, iter func(func(agent.Event, error) bool)) []agent.Event {
 	t.Helper()
 

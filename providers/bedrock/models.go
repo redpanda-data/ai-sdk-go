@@ -33,6 +33,9 @@ const (
 	regionJakarta   = "ap-southeast-3"
 	regionStockholm = "eu-north-1"
 	regionLondon    = "eu-west-2"
+	regionIreland   = "eu-west-1"
+	regionMilan     = "eu-south-1"
+	regionGovWest   = "us-gov-west-1"
 )
 
 // Model ID constants for Claude models on Bedrock.
@@ -81,13 +84,15 @@ const (
 
 	// ModelClaudeSonnet55 is the bare Bedrock ID for Claude Sonnet 5.5
 	// (inference-profile-only — invoke via one of the prefixed variants).
-	// AWS publishes the global, us., eu., and au. profiles:
+	// AWS publishes the global, us., eu., au. and jp. profiles (jp. added to
+	// the card by 2026-12-21; its ca. profile is not an offered region):
 	// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5-5.html
 	ModelClaudeSonnet55       = "anthropic.claude-sonnet-5-5"
 	ModelClaudeSonnet55Global = "global." + ModelClaudeSonnet55
 	ModelClaudeSonnet55US     = "us." + ModelClaudeSonnet55
 	ModelClaudeSonnet55EU     = "eu." + ModelClaudeSonnet55
 	ModelClaudeSonnet55AU     = "au." + ModelClaudeSonnet55
+	ModelClaudeSonnet55JP     = "jp." + ModelClaudeSonnet55
 
 	// ModelClaudeSonnet5 is the bare Bedrock ID for Claude Sonnet 5
 	// (inference-profile-only — invoke via one of the prefixed variants).
@@ -193,6 +198,10 @@ const (
 
 	// ModelClaudeOpus45 is the bare Bedrock ID for Claude Opus 4.5
 	// (inference-profile-only — invoke via one of the prefixed variants).
+	//
+	// Deprecated: AWS moved Claude Opus 4.5 to Legacy on 2026-11-23; it
+	// reaches end of life on Bedrock on 2027-05-23. Use
+	// [ModelClaudeOpus55Global].
 	ModelClaudeOpus45       = "anthropic.claude-opus-4-5-20251101-v1:0"
 	ModelClaudeOpus45Global = "global." + ModelClaudeOpus45
 	ModelClaudeOpus45US     = "us." + ModelClaudeOpus45
@@ -223,6 +232,18 @@ const (
 	ModelNova2LiteUS     = "us." + ModelNova2Lite
 	ModelNova2LiteEU     = "eu." + ModelNova2Lite
 	ModelNova2LiteJP     = "jp." + ModelNova2Lite
+)
+
+// Model ID constants for Amazon Ergo-1.0 on Bedrock. The card publishes US
+// geo and global profiles only; In-Region inference is not supported, so the
+// bare ID is registered only as a building block for the prefixed variants.
+// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html
+const (
+	// ModelErgo10 is the bare Bedrock ID for Amazon Ergo-1.0
+	// (inference-profile-only — invoke via one of the prefixed variants).
+	ModelErgo10       = "amazon.ergo-1.0"
+	ModelErgo10Global = "global." + ModelErgo10
+	ModelErgo10US     = "us." + ModelErgo10
 )
 
 // Model ID constants for Mistral AI models on Bedrock.
@@ -336,6 +357,25 @@ const (
 	ModelGPT6Sol       = "openai.gpt-6-sol"
 	ModelGPT6SolGlobal = "global." + ModelGPT6Sol
 	ModelGPT6SolUS     = "us." + ModelGPT6Sol
+
+	// ModelGPT62Astra is GPT-6.2 Astra's bare ID. On bedrock-runtime it only
+	// builds the US and global profile IDs; its bedrock-mantle copy has
+	// profiles beside it, so the bare ID is not registered.
+	ModelGPT62Astra       = "openai.gpt-6.2-astra"
+	ModelGPT62AstraGlobal = "global." + ModelGPT62Astra
+	ModelGPT62AstraUS     = "us." + ModelGPT62Astra
+
+	// ModelGPT62Sol is GPT-6.2 Sol's bare ID, split the same way as GPT-6.2
+	// Astra's.
+	ModelGPT62Sol       = "openai.gpt-6.2-sol"
+	ModelGPT62SolGlobal = "global." + ModelGPT62Sol
+	ModelGPT62SolUS     = "us." + ModelGPT62Sol
+
+	// ModelGPT63Astra is GPT-6.3 Astra's bare ID, split the same way as
+	// GPT-6.2 Astra's.
+	ModelGPT63Astra       = "openai.gpt-6.3-astra"
+	ModelGPT63AstraGlobal = "global." + ModelGPT63Astra
+	ModelGPT63AstraUS     = "us." + ModelGPT63Astra
 
 	// ModelGPT55 is GPT-5.5's bare ID. On bedrock-runtime it only builds the
 	// US and global profile IDs; the bare ID is not registered.
@@ -476,6 +516,19 @@ var (
 		Efforts:  []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh, ReasoningEffortXHigh, ReasoningEffortMax},
 		Adaptive: true,
 	}
+
+	// preservedClaudeThinking is frontierClaudeThinking plus the prefix check:
+	// the Fable 5.2, Fable 5.1, Opus 5.5, Sonnet 5.5 and Haiku 5.5 model cards
+	// list "Preserved thinking" under Model Details (thinking blocks are bound
+	// to the conversation prefix; a changed prefix returns 400), read
+	// 2026-11-16, e.g.
+	// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-fable-5-2.html
+	preservedClaudeThinking = func() catalog.ReasoningSupport {
+		r := frontierClaudeThinking
+		r.ThinkingPrefixCheck = true
+
+		return r
+	}()
 
 	claudeOpus46Thinking = catalog.ReasoningSupport{
 		Efforts:  []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh, ReasoningEffortMax},
@@ -818,6 +871,54 @@ var (
 		},
 	}}
 
+	// GPT-6.2 Astra Ultrafast: the card's promotional 3x Standard rate
+	// through 2027-02-28, moving to 6x on 2027-03-01. 30-minute cache
+	// writes sit in the unknown-TTL bucket. Rates from
+	// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-2-astra.html
+	// (read 2026-11-18; the price list has no GPT-6.2 rows yet).
+	gpt62AstraUltrafast = []pricing.Override{{
+		Match: pricing.Selector{ServiceTier: llm.ServiceTierUltrafast},
+		RateCard: pricing.RateCard{
+			Base: pricing.NewRates(26.40, 132.00, 1.32).WithCacheCreation(0, 0, 33.00),
+			Brackets: []pricing.Bracket{{
+				MinContextTokens: 272_001,
+				Rates:            pricing.NewRates(52.80, 198.00, 2.64).WithCacheCreation(0, 0, 66.00),
+			}},
+		},
+	}}
+	gpt62AstraUltrafastGlobal = []pricing.Override{{
+		Match: pricing.Selector{ServiceTier: llm.ServiceTierUltrafast},
+		RateCard: pricing.RateCard{
+			Base: pricing.NewRates(24.00, 120.00, 1.20).WithCacheCreation(0, 0, 30.00),
+			Brackets: []pricing.Bracket{{
+				MinContextTokens: 272_001,
+				Rates:            pricing.NewRates(48.00, 180.00, 2.40).WithCacheCreation(0, 0, 60.00),
+			}},
+		},
+	}}
+
+	// Amazon Ergo-1.0 on bedrock-runtime: text in, text out, with response
+	// streaming, client-side tool use, structured outputs, system prompts
+	// and summarized reasoning listed as supported, and Count tokens as not
+	// supported. Context window 1M with no separate input cap; max output
+	// 131,072. The card names no sampling parameters, so only max_tokens is
+	// advertised (unprobed).
+	// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.md (read 2026-12-07)
+	ergo10Caps = llm.ModelCapabilities{
+		Streaming:        true,
+		Tools:            true,
+		StructuredOutput: true,
+		MultiTurn:        true,
+		SystemPrompts:    true,
+		Reasoning:        true,
+	}
+
+	ergo10Constraints = llm.ModelConstraints{
+		MaxInputTokens:  1000000,
+		MaxOutputTokens: 131072,
+		SupportedParams: []string{"max_tokens"},
+	}
+
 	gpt56Constraints = llm.ModelConstraints{
 		TemperatureRange: [2]float64{0.0, 2.0},
 		MaxInputTokens:   922000,
@@ -972,7 +1073,7 @@ var bedrockFamilies = []family{
 		Capabilities:   claudeStandardCaps,
 		Modalities:     claudeModalities,
 		Constraints:    claudeNoSampling1MConstraints,
-		Reasoning:      frontierClaudeThinking,
+		Reasoning:      preservedClaudeThinking,
 		GlobalRates:    &pricing.RateCard{Base: pricing.NewRates(8.00, 40.00, 0.20).WithCacheCreation(10.00, 16.00, 0)},
 		Rates:          pricing.RateCard{Base: pricing.NewRates(8.80, 44.00, 0.22).WithCacheCreation(11.00, 17.60, 0)},
 		ProfileRegions: claudeFable52ProfileRegions,
@@ -993,7 +1094,7 @@ var bedrockFamilies = []family{
 		Capabilities:   claudeStandardCaps,
 		Modalities:     claudeModalities,
 		Constraints:    claudeNoSampling1MConstraints,
-		Reasoning:      frontierClaudeThinking,
+		Reasoning:      preservedClaudeThinking,
 		GlobalRates:    &pricing.RateCard{Base: pricing.NewRates(10.00, 50.00, 0.25).WithCacheCreation(12.50, 20.00, 0)},
 		Rates:          pricing.RateCard{Base: pricing.NewRates(11.00, 55.00, 0.275).WithCacheCreation(13.75, 22.00, 0)},
 		ProfileRegions: claudeFable51ProfileRegions,
@@ -1036,7 +1137,7 @@ var bedrockFamilies = []family{
 		Capabilities:   claudeStandardCaps,
 		Modalities:     claudeModalities,
 		Constraints:    claudeNoSampling1MConstraints,
-		Reasoning:      frontierClaudeThinking,
+		Reasoning:      preservedClaudeThinking,
 		GlobalRates:    &pricing.RateCard{Base: pricing.NewRates(4.00, 20.00, 0.20).WithCacheCreation(5.00, 8.00, 0)},
 		Rates:          pricing.RateCard{Base: pricing.NewRates(4.40, 22.00, 0.22).WithCacheCreation(5.50, 8.80, 0)},
 		ProfileRegions: claudeOpus55ProfileRegions,
@@ -1122,14 +1223,27 @@ var bedrockFamilies = []family{
 		Modalities:    claudeModalities,
 		Constraints:   claudeContext200kConstraints,
 		Reasoning:     claude45Thinking,
-		GlobalRates:   &pricing.RateCard{Base: pricing.NewRates(5.00, 25.00, 0.50).WithCacheCreation(6.25, 10.00, 0)},
-		Rates:         pricing.RateCard{Base: pricing.NewRates(5.50, 27.50, 0.55).WithCacheCreation(6.875, 11.00, 0)},
+		// Legacy date and EOL date from
+		// https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html
+		// (read 2026-11-30). AWS names no replacement; claude-opus-5-5 is
+		// Anthropic's pick on its model-deprecations page.
+		Life: catalog.Lifecycle{
+			Deprecated: catalog.MustDate("2026-11-23"),
+			Retires:    catalog.MustDate("2027-05-23"),
+			ReplacedBy: ModelClaudeOpus55Global,
+		},
+		GlobalRates: &pricing.RateCard{Base: pricing.NewRates(5.00, 25.00, 0.50).WithCacheCreation(6.25, 10.00, 0)},
+		Rates:       pricing.RateCard{Base: pricing.NewRates(5.50, 27.50, 0.55).WithCacheCreation(6.875, 11.00, 0)},
 	},
 	{
 		// Claude Sonnet 5.5 — inference-profile-only on bedrock-runtime. AWS
-		// publishes global, US, EU, and AU profiles (the geo IDs were added to
-		// the model card after launch):
+		// publishes global, US, EU, AU and JP profiles (the geo IDs were added
+		// to the model card after launch; JP read 2026-12-21, and its CA
+		// profile is not an offered region):
 		// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5-5.html
+		// The JP profile's Tokyo rates equal the other geo profiles' (read
+		// 2026-12-21):
+		// https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrockFoundationModels/current/ap-northeast-1/index.json
 		// Standard cache hits: $0.10 global/$0.11 geo, verified 2026-10-16.
 		// Current rates only; historical usage is not effective-dated. AWS
 		// dates its 50% cache-read reduction to 2026-10-07; that date is not
@@ -1140,11 +1254,11 @@ var bedrockFamilies = []family{
 		TokenCounting:  claudeMantleTokenCounting,
 		Model:          catalog.ModelClaudeSonnet55,
 		DisplayName:    "Claude Sonnet 5.5",
-		Profiles:       []string{"global", "us", "eu", "au"},
+		Profiles:       []string{"global", "us", "eu", "au", "jp"},
 		Capabilities:   claudeStandardCaps,
 		Modalities:     claudeModalities,
 		Constraints:    claudeNoSampling1MConstraints,
-		Reasoning:      frontierClaudeThinking,
+		Reasoning:      preservedClaudeThinking,
 		GlobalRates:    &pricing.RateCard{Base: pricing.NewRates(2.00, 10.00, 0.10).WithCacheCreation(2.50, 4.00, 0)},
 		Rates:          pricing.RateCard{Base: pricing.NewRates(2.20, 11.00, 0.11).WithCacheCreation(2.75, 4.40, 0)},
 		ProfileRegions: claudeSonnet55ProfileRegions,
@@ -1230,7 +1344,7 @@ var bedrockFamilies = []family{
 		Capabilities:  claudeStandardCaps,
 		Modalities:    claudeModalities,
 		Constraints:   claudeNoSampling1MConstraints,
-		Reasoning:     frontierClaudeThinking,
+		Reasoning:     preservedClaudeThinking,
 		GlobalRates: &pricing.RateCard{
 			Base: pricing.NewRates(0.10, 0.50, 0.01).WithCacheCreation(0.125, 0.20, 0),
 			Brackets: []pricing.Bracket{{
@@ -1274,12 +1388,54 @@ var bedrockFamilies = []family{
 		WireAPIs:     converseWireAPIs,
 		Model:        catalog.ModelNova2Lite,
 		DisplayName:  "Amazon Nova 2 Lite",
-		Profiles:     []string{"global", "us", "eu", "jp"},
+		Profiles:     []string{"global", "us", "eu"},
 		Capabilities: nova2LiteCaps,
 		Modalities:   nova2LiteModalities,
 		Constraints:  nova2LiteConstraints,
 		GlobalRates:  &pricing.RateCard{Base: pricing.NewRates(0.30, 2.50, 0.075)},
 		Rates:        pricing.RateCard{Base: pricing.NewRates(0.33, 2.75, 0.0825)},
+	},
+	{
+		// Amazon Nova 2 Lite, JP profile. Its only source region is Tokyo
+		// (the card's Geo: JP table), which AWS prices above us-east-1, so
+		// it gets its own family and rates. Rates from
+		// https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrock/current/ap-northeast-1/index.json
+		// (APN1-Nova2.0Lite-input-tokens, -output-tokens,
+		// -cache-read-input-token-count; read 2026-11-30).
+		BareID:       ModelNova2Lite,
+		WireAPIs:     converseWireAPIs,
+		Model:        catalog.ModelNova2Lite,
+		DisplayName:  "Amazon Nova 2 Lite",
+		Profiles:     []string{"jp"},
+		Capabilities: nova2LiteCaps,
+		Modalities:   nova2LiteModalities,
+		Constraints:  nova2LiteConstraints,
+		Rates:        pricing.RateCard{Base: pricing.NewRates(0.396, 3.311, 0.099)},
+	},
+	{
+		// Amazon Ergo-1.0 — inference-profile-only on bedrock-runtime, US geo
+		// and global profiles (launched 2026-12-01; no EOL announced). The
+		// card lists Responses, Chat Completions, Converse and InvokeModel on
+		// bedrock-runtime; its InvokeModel body is vendor-specific. Reasoning
+		// effort (low through max) goes in Chat Completions' reasoning_effort,
+		// which the Converse mapper can't send, so no effort control is
+		// offered. Flex bills at the Standard rate per the card.
+		// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.md
+		// Standard rates from
+		// https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrock/current/us-east-1/index.json
+		// (amazon.ergo-1.0-mantle-{input,output,cache-read,cache-write-30m}-tokens-[global-]standard;
+		// read 2026-12-07). 30-minute cache writes sit in the unknown-TTL bucket.
+		BareID:         ModelErgo10,
+		WireAPIs:       openAIRuntimeWireAPIs,
+		Model:          catalog.ModelErgo10,
+		DisplayName:    "Amazon Ergo-1.0",
+		Profiles:       []string{"global", "us"},
+		ProfileRegions: ergo10ProfileRegions,
+		Capabilities:   ergo10Caps,
+		Constraints:    ergo10Constraints,
+		Reasoning:      converseReasoningNoControls,
+		GlobalRates:    &pricing.RateCard{Base: pricing.NewRates(1.00, 3.00, 0.03).WithCacheCreation(0, 0, 1.25)},
+		Rates:          pricing.RateCard{Base: pricing.NewRates(1.10, 3.30, 0.033).WithCacheCreation(0, 0, 1.375)},
 	},
 	{
 		// Mistral Large 3 — on-demand / in-region, BARE ID only (no
@@ -1319,6 +1475,12 @@ var bedrockFamilies = []family{
 			{Match: pricing.Selector{Region: regionJakarta}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.60, 1.80, 0)}},
 			{Match: pricing.Selector{Region: regionStockholm}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.60, 1.80, 0)}},
 			{Match: pricing.Selector{Region: regionLondon}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.775, 2.325, 0)}},
+			// Frankfurt, Ireland and Milan Standard rates from the AmazonBedrock
+			// price list (<region>/index.json, read 2026-11-23):
+			// https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrock/current/eu-central-1/index.json
+			{Match: pricing.Selector{Region: regionFrankfurt}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.60, 1.80, 0)}},
+			{Match: pricing.Selector{Region: regionIreland}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.60, 1.80, 0)}},
+			{Match: pricing.Selector{Region: regionMilan}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.60, 1.80, 0)}},
 		},
 	},
 	{
@@ -1674,6 +1836,127 @@ var bedrockFamilies = []family{
 		},
 	},
 	{
+		// OpenAI GPT-6.2 Astra — inference-profile-only on bedrock-runtime:
+		// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-2-astra.html
+		// (read 2026-11-18; launched 2026-11-17, EOL no sooner than
+		// 2027-11-17, a floor, so Retires stays unset). Standard rates from the
+		// card, as the price list has no GPT-6.2 rows yet: global matches
+		// OpenAI's rates and US CRIS adds 10%, with a long-context card above
+		// 272K input tokens; 30-minute cache writes sit in the unknown-TTL
+		// bucket. Ultrafast runs on both profiles. Explicit caching isn't
+		// supported with Converse, and JSON Schema output is non-streaming
+		// only. The card documents Astra's Converse surface and limits
+		// (1,050,000 window, 128,000 max output), so the family reuses
+		// Astra's capabilities and constraints. Its source-region table is
+		// GPT-6 Sol's. The bedrock-mantle bare ID (us-east-1) has profiles
+		// beside it, so it isn't registered.
+		BareID:            ModelGPT62Astra,
+		NoStreamingSchema: true,
+		WireAPIs:          openAIRuntimeWireAPIs,
+		Model:             catalog.ModelGPT6_2Astra,
+		DisplayName:       "OpenAI GPT-6.2 Astra",
+		Profiles:          []string{"global", "us"},
+		ProfileRegions:    gpt6SolProfileRegions,
+		NoCachePoints:     true,
+		Capabilities:      gpt6AstraCaps,
+		Modalities:        gpt56Modalities,
+		Constraints:       gpt6AstraConstraints,
+		Reasoning:         converseReasoningNoControls,
+		GlobalRates: &pricing.RateCard{
+			Base: pricing.NewRates(8.00, 40.00, 0.40).WithCacheCreation(0, 0, 10.00),
+			Brackets: []pricing.Bracket{{
+				MinContextTokens: 272_001,
+				Rates:            pricing.NewRates(16.00, 60.00, 0.80).WithCacheCreation(0, 0, 20.00),
+			}},
+		},
+		Rates: pricing.RateCard{
+			Base: pricing.NewRates(8.80, 44.00, 0.44).WithCacheCreation(0, 0, 11.00),
+			Brackets: []pricing.Bracket{{
+				MinContextTokens: 272_001,
+				Rates:            pricing.NewRates(17.60, 66.00, 0.88).WithCacheCreation(0, 0, 22.00),
+			}},
+		},
+		Overrides:       gpt62AstraUltrafast,
+		GlobalOverrides: gpt62AstraUltrafastGlobal,
+	},
+	{
+		// OpenAI GPT-6.2 Sol — inference-profile-only on bedrock-runtime:
+		// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-2-sol.html
+		// (read 2026-11-18; launched 2026-11-17, EOL not announced). Standard
+		// tier only, at the card's rates, as the price list has no GPT-6.2
+		// rows yet: global matches OpenAI's rates and US CRIS adds 10%, with a
+		// long-context card above 272K input tokens; 30-minute cache writes
+		// sit in the unknown-TTL bucket. Converse caching is implicit only.
+		// Unlike GPT-6.2 Astra's, the card supports JSON Schema output on
+		// streaming requests too. Otherwise as GPT-6.2 Astra.
+		BareID:         ModelGPT62Sol,
+		WireAPIs:       openAIRuntimeWireAPIs,
+		Model:          catalog.ModelGPT6_2Sol,
+		DisplayName:    "OpenAI GPT-6.2 Sol",
+		Profiles:       []string{"global", "us"},
+		ProfileRegions: gpt6SolProfileRegions,
+		NoCachePoints:  true,
+		Capabilities:   gpt6AstraCaps,
+		Modalities:     gpt56Modalities,
+		Constraints:    gpt6AstraConstraints,
+		Reasoning:      converseReasoningNoControls,
+		GlobalRates: &pricing.RateCard{
+			Base: pricing.NewRates(2.00, 10.00, 0.10).WithCacheCreation(0, 0, 2.50),
+			Brackets: []pricing.Bracket{{
+				MinContextTokens: 272_001,
+				Rates:            pricing.NewRates(4.00, 15.00, 0.20).WithCacheCreation(0, 0, 5.00),
+			}},
+		},
+		Rates: pricing.RateCard{
+			Base: pricing.NewRates(2.20, 11.00, 0.11).WithCacheCreation(0, 0, 2.75),
+			Brackets: []pricing.Bracket{{
+				MinContextTokens: 272_001,
+				Rates:            pricing.NewRates(4.40, 16.50, 0.22).WithCacheCreation(0, 0, 5.50),
+			}},
+		},
+	},
+	{
+		// OpenAI GPT-6.3 Astra — inference-profile-only on bedrock-runtime:
+		// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-3-astra.html
+		// (read 2026-12-14; launched 2026-12-11, EOL no sooner than
+		// 2027-12-11, a floor, so Retires stays unset). Standard tier only.
+		// Explicit caching isn't supported with Converse, and JSON Schema
+		// output is non-streaming only. The card lists text and image input
+		// only, and its 130,000 max output tokens exceeds OpenAI's documented
+		// 128,000, so the family reuses Astra's capabilities and constraints
+		// (capped at the vendor's limit). Its source-region table is GPT-6
+		// Sol's. The bedrock-mantle bare ID (us-east-1) has profiles beside
+		// it, so it isn't registered.
+		BareID:            ModelGPT63Astra,
+		NoStreamingSchema: true,
+		WireAPIs:          openAIRuntimeWireAPIs,
+		Model:             catalog.ModelGPT6_3Astra,
+		DisplayName:       "OpenAI GPT-6.3 Astra",
+		Profiles:          []string{"global", "us"},
+		ProfileRegions:    gpt6SolProfileRegions,
+		NoCachePoints:     true,
+		Capabilities:      gpt6AstraCaps,
+		Modalities:        gpt56Modalities,
+		Constraints:       gpt6AstraConstraints,
+		Reasoning:         converseReasoningNoControls,
+		// Rates from the AWS price list (read 2026-12-14), matching the card:
+		// https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrockFoundationModels/current/us-east-1/index.json
+		GlobalRates: &pricing.RateCard{
+			Base: pricing.NewRates(8.00, 40.00, 0.40).WithCacheCreation(0, 0, 10.00),
+			Brackets: []pricing.Bracket{{
+				MinContextTokens: 272_001,
+				Rates:            pricing.NewRates(16.00, 60.00, 0.80).WithCacheCreation(0, 0, 20.00),
+			}},
+		},
+		Rates: pricing.RateCard{
+			Base: pricing.NewRates(8.80, 44.00, 0.44).WithCacheCreation(0, 0, 11.00),
+			Brackets: []pricing.Bracket{{
+				MinContextTokens: 272_001,
+				Rates:            pricing.NewRates(17.60, 66.00, 0.88).WithCacheCreation(0, 0, 22.00),
+			}},
+		},
+	},
+	{
 		// OpenAI GPT-5.5 — US and global profiles on bedrock-runtime:
 		// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-55.html
 		// (read 2026-11-04). Card launched 2026-06-01; EOL no sooner than
@@ -1776,11 +2059,16 @@ var bedrockFamilies = []family{
 		Reasoning:     gpt56Reasoning,
 		// Model launch date on the card (read 2026-11-04).
 		Life: catalog.Lifecycle{Available: catalog.MustDate("2026-07-13")},
+		// In-region rates from the AWS price list
+		// (https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrockFoundationModels/current/us-east-1/index.json,
+		// read 2026-12-07), after OpenAI's promotional pricing ended on
+		// November 30, 2026. The model card still prints the promotional
+		// $4.40 / $22.00 / $0.44 / $5.50 (read 2026-12-07).
 		Rates: pricing.RateCard{
-			Base: pricing.NewRates(4.40, 22.00, 0.44).WithCacheCreation(0, 0, 5.50),
+			Base: pricing.NewRates(5.50, 33.00, 0.55).WithCacheCreation(0, 0, 6.875),
 			Brackets: []pricing.Bracket{{
 				MinContextTokens: 272_001,
-				Rates:            pricing.NewRates(8.80, 33.00, 0.88).WithCacheCreation(0, 0, 11.00),
+				Rates:            pricing.NewRates(11.00, 49.50, 1.10).WithCacheCreation(0, 0, 13.75),
 			}},
 		},
 	},
@@ -1856,6 +2144,13 @@ var bedrockFamilies = []family{
 			{Match: pricing.Selector{ServiceTier: llm.ServiceTierPriority}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.245, 0.70, 0)}},
 			{Match: pricing.Selector{Region: regionFrankfurt, ServiceTier: llm.ServiceTierFlex}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.084, 0.24, 0)}},
 			{Match: pricing.Selector{Region: regionFrankfurt, ServiceTier: llm.ServiceTierPriority}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.294, 0.84, 0)}},
+			// GovCloud West, which the card now lists, from the us-gov-west-1
+			// price list file
+			// (https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrock/current/us-gov-west-1/index.json,
+			// read 2026-12-21).
+			{Match: pricing.Selector{Region: regionGovWest}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.168, 0.48, 0)}},
+			{Match: pricing.Selector{Region: regionGovWest, ServiceTier: llm.ServiceTierFlex}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.084, 0.24, 0)}},
+			{Match: pricing.Selector{Region: regionGovWest, ServiceTier: llm.ServiceTierPriority}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.294, 0.84, 0)}},
 		},
 	},
 	{
@@ -1881,6 +2176,11 @@ var bedrockFamilies = []family{
 			{Match: pricing.Selector{ServiceTier: llm.ServiceTierPriority}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.2275, 0.70, 0)}},
 			{Match: pricing.Selector{Region: regionFrankfurt, ServiceTier: llm.ServiceTierFlex}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.078, 0.24, 0)}},
 			{Match: pricing.Selector{Region: regionFrankfurt, ServiceTier: llm.ServiceTierPriority}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.273, 0.84, 0)}},
+			// GovCloud West from the us-gov-west-1 price list file, as for
+			// Gemma 4 31B (read 2026-12-21).
+			{Match: pricing.Selector{Region: regionGovWest}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.156, 0.48, 0)}},
+			{Match: pricing.Selector{Region: regionGovWest, ServiceTier: llm.ServiceTierFlex}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.078, 0.24, 0)}},
+			{Match: pricing.Selector{Region: regionGovWest, ServiceTier: llm.ServiceTierPriority}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.273, 0.84, 0)}},
 		},
 	},
 	{
@@ -1906,6 +2206,11 @@ var bedrockFamilies = []family{
 			{Match: pricing.Selector{ServiceTier: llm.ServiceTierPriority}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.07, 0.14, 0)}},
 			{Match: pricing.Selector{Region: regionFrankfurt, ServiceTier: llm.ServiceTierFlex}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.024, 0.048, 0)}},
 			{Match: pricing.Selector{Region: regionFrankfurt, ServiceTier: llm.ServiceTierPriority}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.084, 0.168, 0)}},
+			// GovCloud West from the us-gov-west-1 price list file, as for
+			// Gemma 4 31B (read 2026-12-21).
+			{Match: pricing.Selector{Region: regionGovWest}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.048, 0.096, 0)}},
+			{Match: pricing.Selector{Region: regionGovWest, ServiceTier: llm.ServiceTierFlex}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.024, 0.048, 0)}},
+			{Match: pricing.Selector{Region: regionGovWest, ServiceTier: llm.ServiceTierPriority}, RateCard: pricing.RateCard{Base: pricing.NewRates(0.084, 0.168, 0)}},
 		},
 	},
 }

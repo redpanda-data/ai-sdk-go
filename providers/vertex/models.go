@@ -32,13 +32,14 @@ const ProviderName = "gcp.vertex"
 // Vertex model IDs are exactly the model segment of a Vertex resource path,
 // publishers/{publisher}/models/{model}.
 const (
-	ModelGemini4Argon  = "gemini-4-argon"
-	ModelGemini38Flash = "gemini-3.8-flash"
+	ModelGemini4Hydrogen = "gemini-4-hydrogen"
+	ModelGemini4Argon    = "gemini-4-argon"
+	ModelGemini38Flash   = "gemini-3.8-flash"
 	// Deprecated: Google retires Gemini 3.7 Flash on 2027-01-28. Use
-	// [ModelGemini38Flash].
+	// [ModelGemini4Hydrogen].
 	ModelGemini37Flash = "gemini-3.7-flash"
 	// Deprecated: Google retires Gemini 3.6 Flash on 2026-11-19. Use
-	// [ModelGemini38Flash].
+	// [ModelGemini4Hydrogen].
 	ModelGemini36Flash       = "gemini-3.6-flash"
 	ModelGemini35Flash       = "gemini-3.5-flash"
 	ModelGemini35FlashLite   = "gemini-3.5-flash-lite"
@@ -63,15 +64,19 @@ const (
 	ModelClaudeOpus48      = "claude-opus-4-8"
 	ModelClaudeOpus47      = "claude-opus-4-7"
 	ModelClaudeOpus46      = "claude-opus-4-6"
-	ModelClaudeOpus45      = "claude-opus-4-5@20251101"
-	ModelClaudeSonnet55    = "claude-sonnet-5-5"
+	// Deprecated: Google retires Claude Opus 4.5 on 2027-01-22. Use
+	// [ModelClaudeOpus55].
+	ModelClaudeOpus45   = "claude-opus-4-5@20251101"
+	ModelClaudeSonnet55 = "claude-sonnet-5-5"
 	ModelClaudeSonnet5     = "claude-sonnet-5"
 	ModelClaudeSonnet46    = "claude-sonnet-4-6"
 	// Deprecated: Google retires Claude Sonnet 4.5 on 2026-11-30. Use
 	// [ModelClaudeSonnet55].
 	ModelClaudeSonnet45 = "claude-sonnet-4-5@20250929"
 	ModelClaudeHaiku55  = "claude-haiku-5-5"
-	ModelClaudeHaiku45     = "claude-haiku-4-5"
+	// Deprecated: Google retires Claude Haiku 4.5 on 2027-02-28. Use
+	// [ModelClaudeHaiku55].
+	ModelClaudeHaiku45 = "claude-haiku-4-5"
 )
 
 // ReasoningEffort controls how much work a model spends on reasoning before
@@ -95,7 +100,8 @@ const (
 	// ReasoningEffortHigh biases the model toward deep reasoning. Gemini and
 	// Claude.
 	ReasoningEffortHigh ReasoningEffort = "high"
-	// ReasoningEffortXHigh spends very high effort. Claude only.
+	// ReasoningEffortXHigh spends very high effort. Gemini 4 Hydrogen and
+	// Claude.
 	ReasoningEffortXHigh ReasoningEffort = "xhigh"
 	// ReasoningEffortMax removes all effort ceilings. Claude only.
 	ReasoningEffortMax ReasoningEffort = "max"
@@ -112,6 +118,12 @@ var geminiReasoningEfforts = []llm.ReasoningEffort{
 // Flash, and 4 Argon model pages say an explicit MINIMAL returns an error.
 var geminiNoMinimalReasoningEfforts = []llm.ReasoningEffort{
 	ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh,
+}
+
+// geminiXHighReasoningEfforts adds XHIGH: the Gemini 4 Hydrogen model page
+// lists LOW, MEDIUM, HIGH and XHIGH, and MINIMAL returns HTTP 400.
+var geminiXHighReasoningEfforts = []llm.ReasoningEffort{
+	ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh, ReasoningEffortXHigh,
 }
 
 // geminiCaps is the capability set shared by every catalogued Gemini
@@ -241,6 +253,35 @@ var (
 func entries() []catalog.Entry {
 	return []catalog.Entry{
 		{
+			ID:           ModelGemini4Hydrogen,
+			Model:        catalog.ModelGemini4Hydrogen,
+			WireAPIs:     geminiWireAPIs,
+			Capabilities: geminiCaps,
+			Modalities:   geminiModalities,
+			// The 1M window is shared by input and output. 65536 is the
+			// foreground output cap, streaming or non-streaming; long decode
+			// (v1beta1 only) extends it to the full window. Custom temperature,
+			// top_p, and top_k are ignored (docs.cloud.google.com/gemini-
+			// enterprise-agent-platform/models/gemini/4-hydrogen, read
+			// 2026-11-16).
+			Constraints: llm.ModelConstraints{
+				TemperatureRange: [2]float64{0.0, 2.0},
+				MaxInputTokens:   1048576, // 1M input tokens
+				MaxOutputTokens:  65536,   // 64K output tokens
+				SupportedParams:  geminiNoPenaltyParams,
+			},
+			// The model page lists LOW, MEDIUM, HIGH (default) and XHIGH;
+			// thinking_budget and MINIMAL return HTTP 400
+			// (docs.cloud.google.com/gemini-enterprise-agent-platform/models/
+			// gemini/4-hydrogen, read 2026-11-23).
+			Reasoning: catalog.ReasoningSupport{Efforts: geminiXHighReasoningEfforts},
+			// Release date November 12, 2026, "No retirement date announced"
+			// (docs.cloud.google.com/gemini-enterprise-agent-platform/models/
+			// model-versions, read 2026-11-16).
+			Life:    catalog.Lifecycle{Available: catalog.MustDate("2026-11-12")},
+			Pricing: gemini4HydrogenPricing(),
+		},
+		{
 			ID:           ModelGemini4Argon,
 			Model:        catalog.ModelGemini4Argon,
 			WireAPIs:     geminiWireAPIs,
@@ -301,10 +342,12 @@ func entries() []catalog.Entry {
 			// Gemini 3.7 Flash retires on January 28, 2027, a bare date on
 			// model-versions and the model page (docs.cloud.google.com/gemini-
 			// enterprise-agent-platform/models/model-versions, read 2026-11-04).
+			// model-versions now names gemini-4-hydrogen as the replacement
+			// (read 2026-12-07).
 			Life: catalog.Lifecycle{
 				Available:  catalog.MustDate("2026-08-13"),
 				Retires:    catalog.MustDate("2027-01-28"),
-				ReplacedBy: ModelGemini38Flash,
+				ReplacedBy: ModelGemini4Hydrogen,
 			},
 			Pricing: geminiFlashPricing("us", "eu"),
 		},
@@ -324,11 +367,12 @@ func entries() []catalog.Entry {
 			// Gemini 3.6 Flash retires on November 19, 2026, a bare date on
 			// model-versions and the model page (docs.cloud.google.com/gemini-
 			// enterprise-agent-platform/models/model-versions, read 2026-11-04).
-			// model-versions names gemini-3.8-flash as the replacement.
+			// model-versions now names gemini-4-hydrogen as the replacement
+			// (read 2026-12-07).
 			Life: catalog.Lifecycle{
 				Available:  catalog.MustDate("2026-07-21"),
 				Retires:    catalog.MustDate("2026-11-19"),
-				ReplacedBy: ModelGemini38Flash,
+				ReplacedBy: ModelGemini4Hydrogen,
 			},
 			Pricing: geminiFlashPricing("us", "eu"),
 		},
@@ -754,11 +798,20 @@ func entries() []catalog.Entry {
 				Efforts: []llm.ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh},
 				Budget:  true,
 			},
-			// Claude Opus 4.5 GA on the model page (docs.cloud.google.com/
-			// gemini-enterprise-agent-platform/models/partner-models/claude/
-			// opus-4-5, read 2026-09-28); retirement floor "not sooner than:
-			// November 24, 2026".
-			Life:    catalog.Lifecycle{Available: catalog.MustDate("2025-11-24")},
+			// Google's partner-model deprecations page says it is "deprecated
+			// as of November 23, 2026" and will "be shut down on January 22,
+			// 2027", both exact dates
+			// (https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/deprecations/partner-models,
+			// read 2026-11-30); the model page gives launch stage deprecated
+			// and the same retirement date. ReplacedBy is Anthropic's pick on
+			// https://platform.claude.com/docs/en/about-claude/model-deprecations
+			// (read 2026-11-30).
+			Life: catalog.Lifecycle{
+				Available:  catalog.MustDate("2025-11-24"),
+				Deprecated: catalog.MustDate("2026-11-23"),
+				Retires:    catalog.MustDate("2027-01-22"),
+				ReplacedBy: ModelClaudeOpus55,
+			},
 			Pricing: claudeOpusPricing("us-east5", "europe-west1", "asia-southeast1"),
 		},
 		{
@@ -913,11 +966,20 @@ func entries() []catalog.Entry {
 			// A thinking.type of adaptive returns 400 (Anthropic's
 			// thinking-troubleshooting page, and rawPredict at global, 2026-09-28).
 			Reasoning: catalog.ReasoningSupport{Budget: true},
-			// Claude Haiku 4.5 GA, retirement floor "not sooner than: December 7,
-			// 2026" on the model page (docs.cloud.google.com/gemini-enterprise-
-			// agent-platform/models/partner-models/claude/haiku-4-5, read
-			// 2026-11-05).
-			Life:    catalog.Lifecycle{Available: catalog.MustDate("2025-10-15")},
+			// Claude Haiku 4.5 GA, with "Retirement Date: February 28, 2027", an
+			// exact date that replaced the earlier "not sooner than" floor, on
+			// the model page
+			// (https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/partner-models/claude/haiku-4-5,
+			// read 2026-12-07). Neither it nor the partner-model deprecations
+			// page gives a deprecation date, so Deprecated stays unset.
+			// ReplacedBy is the model Anthropic tells Haiku 4.5 callers to
+			// migrate to on https://platform.claude.com/docs/en/models/haiku-4-5/overview
+			// (read 2026-12-07).
+			Life: catalog.Lifecycle{
+				Available:  catalog.MustDate("2025-10-15"),
+				Retires:    catalog.MustDate("2027-02-28"),
+				ReplacedBy: ModelClaudeHaiku55,
+			},
 			Pricing: claudeHaiku45Pricing(),
 		},
 	}
@@ -1019,12 +1081,25 @@ func claudeSonnet55Pricing() pricing.Info {
 // geminiFlashPricing returns the Gemini 3.6, 3.7 and 3.8 Flash rate card.
 // gemini4ArgonPricing returns the Gemini 4 Argon rate card: the global
 // rate as default and the non-global rate as a us and eu override.
+// gemini4HydrogenPricing returns the Gemini 4 Hydrogen rate card: the
+// Standard table's Global and Non-global rows, the latter at each served
+// non-global location (https://cloud.google.com/model-garden/pricing,
+// read 2026-11-16). The page's $1.875 global and $2.0625 non-global cache
+// write rates take effect on 2027-01-12, so they are not set yet.
+func gemini4HydrogenPricing() pricing.Info {
+	return regionalPricing(
+		pricing.NewRates(1.50, 7.50, 0.075),
+		pricing.NewRates(1.65, 8.25, 0.0825),
+		"us", "eu",
+	)
+}
+
 func gemini4ArgonPricing() pricing.Info {
-	// Promotional net rate through 2026-11-30 (pricing page footnote, read
-	// 2026-10-14): 50% credits back on net spend. The $4/$20/$0.20 global
-	// and $4.40/$22/$0.22 non-global rate applies from 2026-12-01.
-	global := pricing.NewRates(2.00, 10.00, 0.10)
-	nonGlobal := pricing.NewRates(2.20, 11.00, 0.11)
+	// The Standard table's "Gemini 4 Argon (Starting December 1, 2026)"
+	// rows, now that the promotional rate has ended
+	// (https://cloud.google.com/model-garden/pricing, read 2026-12-07).
+	global := pricing.NewRates(4.00, 20.00, 0.20)
+	nonGlobal := pricing.NewRates(4.40, 22.00, 0.22)
 
 	info := pricing.FlatInfoFromRates(global)
 	// An empty-Region selector is a wildcard that also matches global. The

@@ -66,7 +66,7 @@ func TestExecute_TruncationFlag_Integration(t *testing.T) {
 	require.NoError(t, err)
 
 	var output agenttool.Result
-	require.NoError(t, json.Unmarshal(raw, &output))
+	require.NoError(t, json.Unmarshal(raw.Output, &output))
 
 	assert.Equal(t, true, output.Metadata["truncated"],
 		"a 16-token cap on a long-essay prompt must surface as a truncated sub-agent result")

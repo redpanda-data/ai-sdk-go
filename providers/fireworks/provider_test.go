@@ -15,18 +15,23 @@
 package fireworks
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 
 	"github.com/redpanda-data/ai-sdk-go/catalog"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage/toolimagetest"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
@@ -62,17 +67,22 @@ func TestRuntimeMetadataIsSelectedAndNotCatalogMutation(t *testing.T) {
 		t.Run(offering.ID, func(t *testing.T) {
 			t.Parallel()
 
-			runtime, err := provider.NewModel(offering.ID)
-			require.NoError(t, err)
 			require.NotEmpty(t, offering.WireAPIs)
-			assert.Equal(t, catalog.WireProtocolAnthropicMessages, offering.WireAPIs[0].Protocol)
-			support, ok := offering.SupportForWireAPI(offering.WireAPIs[0])
+			api := offering.WireAPIs[0]
+			runtime, err := provider.NewModel(offering.ID)
+			if api.Transport != catalog.WireTransportDirect || !slices.Contains([]catalog.WireProtocol{catalog.WireProtocolAnthropicMessages, catalog.WireProtocolOpenAIResponses, catalog.WireProtocolOpenAIChatCompletions}, api.Protocol) {
+				require.ErrorContains(t, err, "unsupported first Fireworks wire API")
+				return
+			}
+
+			require.NoError(t, err)
+
+			support, ok := offering.SupportForWireAPI(api)
 			require.True(t, ok)
 
 			expected := support.Capabilities
 			expected.Vision = false
 			assert.Equal(t, expected, runtime.Capabilities())
-			assert.False(t, runtime.Capabilities().JSONMode, "offering-wide JSON support must not leak into Messages")
 			assert.Equal(t, offering.ID, runtime.Name())
 			assert.Equal(t, llm.ProviderID(ProviderName), runtime.Provider())
 			lister, ok := runtime.(llm.ReasoningEffortLister)
@@ -80,6 +90,17 @@ func TestRuntimeMetadataIsSelectedAndNotCatalogMutation(t *testing.T) {
 			assert.Equal(t, support.Reasoning.Efforts, lister.SupportedReasoningEfforts())
 
 			constraints := runtime.Constraints()
+			params := []string{"max_tokens", "temperature"}
+
+			if len(support.Reasoning.Efforts) > 0 {
+				params = append(params, "reasoning_effort")
+			}
+
+			if support.Reasoning.Adaptive {
+				params = append(params, "thinking")
+			}
+
+			assert.ElementsMatch(t, params, constraints.SupportedParams)
 			assert.NoError(t, constraints.ValidateParameterSupport("max_tokens"))
 			assert.NoError(t, constraints.ValidateParameterSupport("temperature"))
 			require.Error(t, constraints.ValidateParameterSupport("top_p"))
@@ -89,7 +110,7 @@ func TestRuntimeMetadataIsSelectedAndNotCatalogMutation(t *testing.T) {
 			fresh, ok := Catalog().Resolve(offering.ID)
 			require.True(t, ok)
 			assert.Empty(t, fresh.Constraints.SupportedParams)
-			assert.Equal(t, support.Capabilities.Vision, fresh.Capabilities.Vision)
+			assert.Equal(t, offering.Capabilities, fresh.Capabilities)
 		})
 	}
 }
@@ -249,7 +270,14 @@ func TestFactoryWireDispatch(t *testing.T) {
 
 					runtime, err := provider.newModelFromOffering(id, offering, opts...)
 					require.NoError(t, err)
-					response, err := runtime.Generate(t.Context(), &llm.Request{Messages: []llm.Message{llm.NewMessage(llm.RoleSystem, llm.NewTextPart("Be concise.")), llm.NewMessage(llm.RoleUser, llm.NewTextPart("Reply OK."))}})
+					const schema = `{"type":"object","properties":{"id":{"type":"string"}}}`
+
+					request := &llm.Request{Messages: []llm.Message{llm.NewMessage(llm.RoleSystem, llm.NewTextPart("Be concise.")), llm.NewMessage(llm.RoleUser, llm.NewTextPart("Reply OK."))}}
+					if protocol != catalog.WireProtocolAnthropicMessages {
+						request.Tools = []llm.ToolDefinition{{Name: "lookup", Parameters: json.RawMessage(schema)}}
+					}
+
+					response, err := runtime.Generate(t.Context(), request)
 					require.NoError(t, err)
 					assert.Equal(t, "OK", response.TextContent())
 					assert.Equal(t, id, response.InvokedModelID)
@@ -263,6 +291,17 @@ func TestFactoryWireDispatch(t *testing.T) {
 					assert.NotContains(t, string(encodedBody), "cache_control")
 					assert.NotContains(t, string(encodedBody), "budget_tokens")
 					assert.NotContains(t, string(encodedBody), "display")
+
+					if protocol != catalog.WireProtocolAnthropicMessages {
+						path := "tools.0"
+						if protocol == catalog.WireProtocolOpenAIChatCompletions {
+							path = "tools.0.function"
+						}
+
+						function := gjson.GetBytes(encodedBody, path)
+						assert.Equal(t, "false", function.Get("strict").Raw)
+						assert.JSONEq(t, schema, function.Get("parameters").Raw)
+					}
 
 					if protocol == catalog.WireProtocolOpenAIResponses {
 						switch id {
@@ -296,6 +335,49 @@ func TestFactoryWireDispatch(t *testing.T) {
 					}
 				})
 			}
+		})
+	}
+}
+
+func TestToolResultImagesAreSentAsNotes(t *testing.T) {
+	t.Parallel()
+
+	resp := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"page":1}`), false)
+	att := llm.Attachment{MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)}
+	resp.Attachments = []llm.Attachment{att}
+
+	for _, protocol := range []catalog.WireProtocol{catalog.WireProtocolAnthropicMessages, catalog.WireProtocolOpenAIResponses, catalog.WireProtocolOpenAIChatCompletions} {
+		t.Run(string(protocol), func(t *testing.T) {
+			t.Parallel()
+
+			offering, ok := Catalog().Resolve(ModelGLM53)
+			require.True(t, ok)
+
+			offering.WireAPIs = []catalog.WireAPI{{Protocol: protocol, Transport: catalog.WireTransportDirect}}
+
+			var body []byte
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ = io.ReadAll(r.Body)
+
+				w.WriteHeader(http.StatusBadRequest)
+			}))
+			defer server.Close()
+
+			provider, err := NewProvider(t.Context(), WithAPIKey("test-key"), WithBaseURL(server.URL+"/v1"), WithHTTPClient(server.Client()))
+			require.NoError(t, err)
+
+			model, err := provider.newModelFromOffering(ModelGLM53, offering)
+			require.NoError(t, err)
+
+			_, err = model.Generate(t.Context(), &llm.Request{Messages: []llm.Message{
+				{Role: llm.RoleUser, Content: []llm.Part{llm.NewTextPart("read it")}},
+				{Role: llm.RoleAssistant, Content: []llm.Part{llm.NewToolRequestPart("call_1", "read_page", json.RawMessage(`{}`))}},
+				{Role: llm.RoleUser, Content: []llm.Part{resp}},
+			}})
+			require.Error(t, err)
+			assert.Contains(t, string(body), toolimage.NotShownNote(att, 1))
+			assert.NotContains(t, string(body), base64.StdEncoding.EncodeToString(att.Data))
 		})
 	}
 }

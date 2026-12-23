@@ -79,6 +79,91 @@ type ToolResponsePart struct {
 	// IsError indicates the tool reported a failure.
 	// When true, Result typically contains an error payload.
 	IsError bool `json:"is_error,omitempty"`
+
+	// Attachments are binary payloads (such as images) returned beside Result,
+	// or omission records for attachments whose bytes are unavailable.
+	Attachments []Attachment `json:"attachments,omitempty"`
+}
+
+// OmissionReason describes why an attachment has no usable payload.
+// The empty value means no omission has been recorded.
+type OmissionReason string
+
+// Standard attachment omission reasons.
+const (
+	OmissionEmpty            OmissionReason = "empty"
+	OmissionUnsupportedType  OmissionReason = "unsupported_type"
+	OmissionTooLarge         OmissionReason = "too_large"
+	OmissionDamaged          OmissionReason = "damaged"
+	OmissionLimitExceeded    OmissionReason = "limit_exceeded"
+	OmissionDisabled         OmissionReason = "disabled"
+	OmissionNoVision         OmissionReason = "model_no_vision"
+	OmissionTruncated        OmissionReason = "truncated"
+	OmissionCompacted        OmissionReason = "compacted"
+	OmissionResponseTooLarge OmissionReason = "response_too_large"
+	OmissionNotPersisted     OmissionReason = "not_persisted"
+
+	// OmissionNotRestored is OmissionNotPersisted once an agent has resumed the
+	// session and discarded the reasoning that depended on the lost bytes.
+	OmissionNotRestored OmissionReason = "not_restored"
+)
+
+// Attachment is one binary attachment (such as an image) returned beside a
+// tool result. JSON serialization never emits raw Data bytes; instead, any
+// attachment carrying Data is serialized as Omitted so logs, events, and JSON
+// session stores preserve attachment identity without leaking binary blobs.
+type Attachment struct { //nolint:recvcheck // MarshalJSON must cover values in interfaces. UnmarshalJSON must replace the receiver.
+	// Name identifies this attachment within the tool result (e.g. a filename,
+	// MCP resource URI, or logical label such as "before.png" or "image-1").
+	Name string `json:"name,omitempty"`
+
+	// MIMEType is the media type of the attachment (e.g. "image/png").
+	MIMEType string `json:"mime_type"`
+
+	// Data holds the raw attachment bytes. Never marshaled to JSON.
+	Data []byte `json:"-"`
+
+	// Omitted is the reason Data is unavailable. Leave it empty when providing Data.
+	Omitted OmissionReason `json:"omitted,omitempty"`
+}
+
+// HasData reports whether a carries usable bytes.
+func (a Attachment) HasData() bool {
+	return a.Omitted == "" && len(a.Data) > 0
+}
+
+// WithoutData returns a metadata-only copy, preserving an earlier omission.
+func (a Attachment) WithoutData(reason OmissionReason) Attachment {
+	if a.Omitted == "" {
+		a.Omitted = reason
+		if len(a.Data) == 0 || reason == "" {
+			a.Omitted = OmissionEmpty
+		}
+	}
+
+	a.Data = nil
+
+	return a
+}
+
+// MarshalJSON preserves attachment metadata without serializing the bytes.
+func (a Attachment) MarshalJSON() ([]byte, error) {
+	type plain Attachment
+	return json.Marshal(plain(a.WithoutData(OmissionNotPersisted)))
+}
+
+// UnmarshalJSON resets any existing bytes when a decoder reuses an attachment.
+func (a *Attachment) UnmarshalJSON(data []byte) error {
+	type plain Attachment
+
+	var decoded plain
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+
+	*a = Attachment(decoded).WithoutData(OmissionNotPersisted)
+
+	return nil
 }
 
 // ToolSearchPart preserves one provider-hosted discovery call or result in
@@ -207,12 +292,13 @@ func MarshalPart(p Part) ([]byte, error) {
 		}
 
 		return json.Marshal(struct {
-			Type    string          `json:"type"`
-			ID      string          `json:"id"`
-			Name    string          `json:"name"`
-			Result  json.RawMessage `json:"result,omitempty"`
-			IsError bool            `json:"is_error,omitempty"`
-		}{partTypeToolResponse, v.ID, v.Name, v.Result, v.IsError})
+			Type        string          `json:"type"`
+			ID          string          `json:"id"`
+			Name        string          `json:"name"`
+			Result      json.RawMessage `json:"result,omitempty"`
+			IsError     bool            `json:"is_error,omitempty"`
+			Attachments []Attachment    `json:"attachments,omitempty"`
+		}{partTypeToolResponse, v.ID, v.Name, v.Result, v.IsError, v.Attachments})
 
 	case *ReasoningPart:
 		if v == nil {
@@ -353,6 +439,7 @@ func ClonePart(p Part) Part {
 
 		out := *v
 		out.Result = cloneRawMessage(v.Result)
+		out.Attachments = cloneAttachments(v.Attachments)
 
 		return &out
 
@@ -377,6 +464,20 @@ func ClonePart(p Part) Part {
 		// in practice.
 		return p
 	}
+}
+
+func cloneAttachments(in []Attachment) []Attachment {
+	if in == nil {
+		return nil
+	}
+
+	out := make([]Attachment, len(in))
+	for i, att := range in {
+		out[i] = att
+		out[i].Data = slices.Clone(att.Data)
+	}
+
+	return out
 }
 
 func cloneRawMessage(in json.RawMessage) json.RawMessage {

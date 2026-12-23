@@ -121,7 +121,7 @@ func TestServiceTierPricesFromResponse(t *testing.T) {
 	}{
 		{"GPT-6.1 Sol fast", ModelGPT6_1Sol, "fast", llm.ServiceTierPriority, 400_000, 2_000_000},
 		{"GPT-6.1 Sol priority", ModelGPT6_1Sol, responses.ResponseServiceTierPriority, llm.ServiceTierPriority, 400_000, 2_000_000},
-		{"GPT-5.6 Sol priority", ModelGPT5_6Sol, responses.ResponseServiceTierPriority, llm.ServiceTierPriority, 800_000, 4_000_000},
+		{"GPT-5.6 Sol priority", ModelGPT5_6Sol, responses.ResponseServiceTierPriority, llm.ServiceTierPriority, 1_000_000, 6_000_000},
 		{"GPT-6 Astra flex", ModelGPT6Astra, responses.ResponseServiceTierFlex, llm.ServiceTierFlex, 500_000, 2_500_000},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

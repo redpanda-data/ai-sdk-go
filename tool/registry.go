@@ -25,6 +25,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
@@ -44,10 +45,10 @@ type Registry interface {
 
 	// List returns tool definitions for use in llm.Request.Tools.
 	// Every member of a group carries the same resolved group metadata.
-	List() []llm.ToolDefinition
+	List(ctx context.Context) ([]llm.ToolDefinition, error)
 
-	// Get retrieves a registered tool by name
-	Get(name string) (Tool, error)
+	// Get retrieves a registered tool by name.
+	Get(ctx context.Context, name string) (Tool, error)
 
 	// Execute runs a tool synchronously and returns the complete result.
 	// Returns (nil, error) for validation errors; otherwise returns a ToolResponse with
@@ -59,6 +60,22 @@ type Registry interface {
 	// timeouts, cancellation) are encoded in ToolResponse.Error, never as a top-level error.
 	// This ensures callers get a uniform response shape regardless of failure mode.
 	ExecuteAll(ctx context.Context, reqs []*llm.ToolRequestPart, opts ...BatchOption) []*llm.ToolResponsePart
+}
+
+// SnapshotRegistry is a Registry with the optional capability to capture the
+// calling context's tools. Snapshot uses it when an input's dynamic type has it.
+//
+// Snapshot resolves ctx into an immutable registry. The captured definitions,
+// membership, and execution policies must stay fixed, and the returned registry
+// executes every tool it captured. A type that embeds a SnapshotRegistry, or a
+// concrete registry that has Snapshot, inherits the method: if it overrides
+// Execute, List, or Get, it must override Snapshot as well and apply its policy
+// to the captured registry, or the capture bypasses that policy. Embedding the
+// base Registry interface does not inherit Snapshot.
+type SnapshotRegistry interface {
+	Registry
+
+	Snapshot(ctx context.Context) (Registry, error)
 }
 
 // RegistryConfig configures the overall registry behavior.
@@ -83,16 +100,19 @@ type registry struct {
 	mu     sync.RWMutex
 	tools  map[string]*registeredTool
 	config RegistryConfig
+	frozen bool
 }
 
 // registeredTool wraps a tool with its configuration.
 type registeredTool struct {
-	tool   Tool
-	config Config
+	tool       Tool
+	config     Config
+	definition *llm.ToolDefinition
+	executor   Registry
 }
 
 // NewRegistry creates a new tool registry with the given configuration.
-func NewRegistry(config RegistryConfig) Registry {
+func NewRegistry(config RegistryConfig) SnapshotRegistry {
 	return &registry{
 		tools:  make(map[string]*registeredTool),
 		config: config,
@@ -101,6 +121,10 @@ func NewRegistry(config RegistryConfig) Registry {
 
 // Register adds a tool to the registry with optional configuration.
 func (r *registry) Register(tool Tool, opts ...Option) error {
+	if r.frozen {
+		return ErrRegistryReadOnly
+	}
+
 	if tool == nil {
 		return ErrToolNil
 	}
@@ -141,6 +165,10 @@ func (r *registry) Register(tool Tool, opts ...Option) error {
 
 // Unregister removes a tool by name.
 func (r *registry) Unregister(name string) error {
+	if r.frozen {
+		return ErrRegistryReadOnly
+	}
+
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -154,16 +182,20 @@ func (r *registry) Unregister(name string) error {
 }
 
 // List returns tool definitions for use in llm.Request.Tools.
-func (r *registry) List() []llm.ToolDefinition {
+func (r *registry) List(ctx context.Context) ([]llm.ToolDefinition, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
+
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
 	definitions := make([]llm.ToolDefinition, 0, len(r.tools))
 	groups := make(map[string]llm.ToolGroup)
 
 	for _, registered := range r.tools {
 		// The tool describes itself; registration decides deferral and grouping.
-		definition := registered.tool.Definition()
+		definition := registered.toolDefinition()
 		definition.Deferred = registered.config.Deferred
 		definition.Group = registered.config.Group
 
@@ -192,17 +224,29 @@ func (r *registry) List() []llm.ToolDefinition {
 		return cmp.Compare(a.Name, b.Name)
 	})
 
-	return definitions
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	return definitions, nil
 }
 
 // Get retrieves a registered tool by name.
-func (r *registry) Get(name string) (Tool, error) {
+func (r *registry) Get(ctx context.Context, name string) (Tool, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
+
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
 	registered, exists := r.tools[name]
 	if !exists {
 		return nil, fmt.Errorf("%w: %q", ErrToolNotFound, name)
+	}
+
+	if registered.definition != nil {
+		return &snapshotTool{Tool: registered.tool, definition: *registered.definition}, nil
 	}
 
 	return registered.tool, nil
@@ -223,6 +267,10 @@ func (r *registry) Execute(ctx context.Context, req *llm.ToolRequestPart) (*llm.
 		return errorToolResponse(req, fmt.Sprintf("%v: %q", ErrToolNotFound, req.Name)), nil
 	}
 
+	if registered.executor != nil {
+		return registered.executor.Execute(ctx, req)
+	}
+
 	// Apply timeout if configured
 	executeCtx := ctx
 
@@ -233,17 +281,16 @@ func (r *registry) Execute(ctx context.Context, req *llm.ToolRequestPart) (*llm.
 		defer cancel()
 	}
 
-	// Execute the tool
-	result, err := registered.tool.Execute(executeCtx, req.Arguments)
+	res, err := registered.tool.Execute(executeCtx, req.Arguments)
 
 	var resultErr *ResultError
 	if errors.As(err, &resultErr) {
-		processedResult, sizeErr := r.enforceResponseSizeLimit(resultErr.Result, &registered.config)
+		processed, sizeErr := r.enforceResponseSizeLimit(Result{Output: resultErr.Result}, &registered.config)
 		if sizeErr != nil {
 			return errorToolResponse(req, fmt.Sprintf("failed to process response: %v", sizeErr)), nil
 		}
 
-		return &llm.ToolResponsePart{ID: req.ID, Name: req.Name, Result: processedResult, IsError: true}, nil
+		return &llm.ToolResponsePart{ID: req.ID, Name: req.Name, Result: processed.Output, IsError: true}, nil
 	}
 
 	// Handle execution errors
@@ -257,17 +304,18 @@ func (r *registry) Execute(ctx context.Context, req *llm.ToolRequestPart) (*llm.
 		return errorToolResponse(req, err.Error()), nil
 	}
 
-	// Check response size and apply limits
-	processedResult, err := r.enforceResponseSizeLimit(result, &registered.config)
+	// Check response size and apply limits across JSON and attachments.
+	processed, err := r.enforceResponseSizeLimit(res, &registered.config)
 	if err != nil {
 		return errorToolResponse(req, fmt.Sprintf("failed to process response: %v", err)), nil
 	}
 
 	// Success
 	return &llm.ToolResponsePart{
-		ID:     req.ID,
-		Name:   req.Name,
-		Result: processedResult,
+		ID:          req.ID,
+		Name:        req.Name,
+		Result:      processed.Output,
+		Attachments: processed.Attachments,
 	}, nil
 }
 
@@ -370,20 +418,20 @@ func (r *registry) checkGroup(group llm.ToolGroup) error {
 	return nil
 }
 
-// enforceResponseSizeLimit checks response size and applies limits/fallbacks.
-func (*registry) enforceResponseSizeLimit(result json.RawMessage, config *Config) (json.RawMessage, error) {
+// enforceResponseSizeLimit checks response size (JSON plus attachments) and
+// applies limits/fallbacks.
+func (*registry) enforceResponseSizeLimit(res Result, config *Config) (Result, error) {
 	if config.MaxResponseTokens <= 0 {
-		return result, nil // No limit configured
+		return res, nil // No limit configured
 	}
 
-	// Rough token estimation: ~4 characters per token for JSON
-	estimatedTokens := len(result) / 4
-
-	if estimatedTokens <= config.MaxResponseTokens {
-		return result, nil // Within limits
+	jsonTokens := (len(res.Output) + 3) / 4
+	if jsonTokens <= config.MaxResponseTokens {
+		res.Attachments = toolimage.Fit(res.Attachments, config.MaxResponseTokens-jsonTokens, llm.OmissionResponseTooLarge)
+		return res, nil
 	}
 
-	// Response too large - create fallback response
+	// JSON output itself is too large - create fallback response and omit attachments.
 	message := config.ResponseTooLargeMessage
 	if message == "" {
 		message = ErrToolResponseTooLarge.Error()
@@ -393,12 +441,23 @@ func (*registry) enforceResponseSizeLimit(result json.RawMessage, config *Config
 		"error":   "response_too_large",
 		"message": message,
 		"details": map[string]any{
-			"estimated_tokens": estimatedTokens,
+			"estimated_tokens": jsonTokens + toolimage.EstimateTokens(res.Attachments),
 			"max_tokens":       config.MaxResponseTokens,
 		},
 	}
 
-	return json.Marshal(fallbackResponse)
+	payload, err := json.Marshal(fallbackResponse)
+	if err != nil {
+		return Result{}, err
+	}
+
+	omitted := toolimage.OmitAll(res.Attachments, llm.OmissionResponseTooLarge)
+	remaining := config.MaxResponseTokens - (len(payload)+3)/4
+
+	return Result{
+		Output:      payload,
+		Attachments: toolimage.Fit(omitted, remaining, llm.OmissionResponseTooLarge),
+	}, nil
 }
 
 // executeOne is a helper that handles nil requests and calls Execute.

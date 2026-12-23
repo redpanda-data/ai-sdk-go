@@ -158,13 +158,15 @@ var claudeFable52ProfileRegions = map[string]string{
 }
 
 // claudeSonnet55ProfileRegions maps every published source region to its
-// preferred profile. Sonnet 5.5 publishes US, EU, AU, and global profiles: the
-// US geo covers the US and Canada regions, the EU geo the EU regions, and
-// AU covers Sydney/Melbourne. Other published commercial regions use global. GovCloud
-// (us-gov-*) is intentionally omitted, so bare and geo-prefixed calls from
-// it fail fast rather than reaching AWS.
+// preferred profile. Sonnet 5.5 publishes US, EU, AU, JP, and global profiles:
+// the US geo covers the US and Canada regions, the EU geo the EU regions, AU
+// covers Sydney/Melbourne, and JP Tokyo/Osaka. Other published commercial
+// regions use global. The card's CA profile is not an offered region, so
+// Canada stays on US. GovCloud (us-gov-*) is intentionally omitted, so bare
+// and geo-prefixed calls from it fail fast rather than reaching AWS.
 //
 // Source: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5-5.html
+// (JP source regions read 2026-12-21).
 var claudeSonnet55ProfileRegions = map[string]string{
 	"us-east-1":    "us",
 	"us-east-2":    "us",
@@ -183,9 +185,9 @@ var claudeSonnet55ProfileRegions = map[string]string{
 	"eu-west-3":    "eu",
 
 	"ap-east-2":      globalProfileRegion,
-	"ap-northeast-1": globalProfileRegion,
+	"ap-northeast-1": "jp",
 	"ap-northeast-2": globalProfileRegion,
-	"ap-northeast-3": globalProfileRegion,
+	"ap-northeast-3": "jp",
 	"ap-south-1":     globalProfileRegion,
 	"ap-south-2":     globalProfileRegion,
 	"ap-southeast-1": globalProfileRegion,
@@ -415,7 +417,9 @@ var gpt6AstraProfileRegions = map[string]string{
 
 // gpt6SolProfileRegions maps every published bedrock-runtime source region
 // for GPT-6 Sol to its preferred profile: the US and Canada regions use the
-// US profile, the rest global.
+// US profile, the rest global. The GPT-6 Luna, GPT-6.2 Astra, GPT-6.2 Sol and
+// GPT-6.3 Astra cards publish the same table (GPT-6.2 read 2026-11-18,
+// GPT-6.3 read 2026-12-14).
 //
 // Source: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-sol.html
 var gpt6SolProfileRegions = map[string]string{
@@ -536,6 +540,50 @@ var gpt55ProfileRegions = map[string]string{
 	"il-central-1":   globalProfileRegion,
 	"me-central-1":   globalProfileRegion,
 	"me-south-1":     globalProfileRegion,
+	"af-south-1":     globalProfileRegion,
+	"sa-east-1":      globalProfileRegion,
+	"mx-central-1":   globalProfileRegion,
+}
+
+// ergo10ProfileRegions maps every published bedrock-runtime source region
+// for Amazon Ergo-1.0 to its preferred profile: the four US regions use the
+// US profile, and every other region the card marks for Global uses the
+// global profile. Unlike the Claude and GPT cards, Ergo's US geo has no
+// Canada source regions, so Canada routes to global (read 2026-12-07).
+//
+// Source: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html
+var ergo10ProfileRegions = map[string]string{
+	"us-east-1": "us",
+	"us-east-2": "us",
+	"us-west-1": "us",
+	"us-west-2": "us",
+
+	"ca-central-1": globalProfileRegion,
+	"ca-west-1":    globalProfileRegion,
+
+	"eu-central-1": globalProfileRegion,
+	"eu-central-2": globalProfileRegion,
+	"eu-north-1":   globalProfileRegion,
+	"eu-south-1":   globalProfileRegion,
+	"eu-south-2":   globalProfileRegion,
+	"eu-west-1":    globalProfileRegion,
+	"eu-west-2":    globalProfileRegion,
+	"eu-west-3":    globalProfileRegion,
+
+	"ap-east-2":      globalProfileRegion,
+	"ap-northeast-1": globalProfileRegion,
+	"ap-northeast-2": globalProfileRegion,
+	"ap-northeast-3": globalProfileRegion,
+	"ap-south-1":     globalProfileRegion,
+	"ap-south-2":     globalProfileRegion,
+	"ap-southeast-1": globalProfileRegion,
+	"ap-southeast-2": globalProfileRegion,
+	"ap-southeast-3": globalProfileRegion,
+	"ap-southeast-4": globalProfileRegion,
+	"ap-southeast-5": globalProfileRegion,
+	"ap-southeast-6": globalProfileRegion,
+	"ap-southeast-7": globalProfileRegion,
+	"il-central-1":   globalProfileRegion,
 	"af-south-1":     globalProfileRegion,
 	"sa-east-1":      globalProfileRegion,
 	"mx-central-1":   globalProfileRegion,

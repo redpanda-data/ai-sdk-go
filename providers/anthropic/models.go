@@ -45,7 +45,12 @@ const (
 	ModelClaudeOpus48   = "claude-opus-4-8"
 	ModelClaudeOpus47   = "claude-opus-4-7"
 	ModelClaudeOpus46   = "claude-opus-4-6"
-	ModelClaudeOpus45   = "claude-opus-4-5"
+
+	// ModelClaudeOpus45 is Claude Opus 4.5.
+	//
+	// Deprecated: Anthropic deprecated Claude Opus 4.5 on 2026-11-23; it
+	// retires 2027-01-22. Use [ModelClaudeOpus55].
+	ModelClaudeOpus45 = "claude-opus-4-5"
 
 	// ModelClaudeOpus41 is Claude Opus 4.1.
 	//
@@ -392,31 +397,26 @@ func entries() []catalog.Entry {
 				// user-controllable — and returns 400 for non-default sampling
 				// parameters (Claude 4.7 and later, per the model-deprecations
 				// API parameter table). Use adaptive thinking + effort to bias
-				// reasoning depth.
-				SupportedParams: []string{"max_tokens", "reasoning_effort", "speed"},
+				// reasoning depth. Fast mode was removed on November 30, 2026:
+				// speed:"fast" now returns an error, per
+				// https://platform.claude.com/docs/en/release-notes/overview and
+				// https://platform.claude.com/docs/en/build-with-claude/fast-mode
+				// (read 2026-12-07).
+				SupportedParams: []string{"max_tokens", "reasoning_effort"},
 			},
 			Reasoning: catalog.ReasoningSupport{
 				Efforts:  []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh, ReasoningEffortXHigh, ReasoningEffortMax},
 				Adaptive: true,
 			},
-			Speeds: []Speed{SpeedStandard, SpeedFast},
 			Life: catalog.Lifecycle{
 				Available: catalog.MustDate("2026-05-28"),
 			},
+			// Rates from https://platform.claude.com/docs/en/about-claude/pricing
+			// (read 2026-12-07); its fast mode table no longer lists Opus 4.8.
 			Pricing: pricing.FlatInfoFromRates(
 				pricing.NewRates(5.00, 25.00, 0.50).WithCacheCreation(6.25, 10.00, 0),
-			).WithOverride(
-				pricing.Selector{Speed: SpeedFast},
-				pricing.RateCard{
-					// Fast mode is flat across the full window, including
-					// requests over 200K input tokens.
-					Base: pricing.NewRates(10.00, 50.00, 1.00).
-						WithCacheCreation(12.50, 20.00, 0),
-				},
 			).WithOverride(usInferenceGeo, pricing.RateCard{
 				Base: pricing.NewRates(5.50, 27.50, 0.55).WithCacheCreation(6.875, 11.00, 0),
-			}).WithOverride(fastUSInferenceGeo, pricing.RateCard{
-				Base: pricing.NewRates(11.00, 55.00, 1.10).WithCacheCreation(13.75, 22.00, 0),
 			}),
 		},
 		{
@@ -433,8 +433,12 @@ func entries() []catalog.Entry {
 				// user-controllable — and returns 400 for non-default sampling
 				// parameters (Claude 4.7 and later, per the model-deprecations
 				// API parameter table). Use adaptive thinking + effort to bias
-				// reasoning depth.
-				SupportedParams: []string{"max_tokens", "reasoning_effort", "speed"},
+				// reasoning depth. Fast mode is not offered: the fast-mode page
+				// lists only Fable 5.2, Mythos 5.2, Opus 5.5 and Opus 5, and a
+				// request to any other model returns an error, per
+				// https://platform.claude.com/docs/en/build-with-claude/fast-mode
+				// (read 2026-12-14).
+				SupportedParams: []string{"max_tokens", "reasoning_effort"},
 			},
 			Reasoning: catalog.ReasoningSupport{
 				Efforts:  []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh, ReasoningEffortXHigh, ReasoningEffortMax},
@@ -656,16 +660,17 @@ func entries() []catalog.Entry {
 				TemperatureRange: [2]float64{0.0, 1.0},
 				MaxInputTokens:   1000000, // 1M context window
 				MaxOutputTokens:  128000,  // 128K output tokens
-				SupportedParams:  []string{"temperature", "top_p", "top_k", "max_tokens", "reasoning_effort", "thinking_budget", "speed"},
+				// "Claude Opus 4.6 doesn't support fast mode": a request with the
+				// fast-mode beta header runs at standard speed, per
+				// https://platform.claude.com/docs/en/build-with-claude/fast-mode
+				// (read 2026-12-14), so speed is not offered.
+				SupportedParams: []string{"temperature", "top_p", "top_k", "max_tokens", "reasoning_effort", "thinking_budget"},
 			},
 			Reasoning: catalog.ReasoningSupport{
 				Efforts:  []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh, ReasoningEffortMax},
 				Adaptive: true,
 				Budget:   true,
 			},
-			// Opus 4.6 accepts speed:"fast" but runs at standard speed and
-			// bills at standard rates, so there is no fast-mode override.
-			Speeds: []Speed{SpeedStandard, SpeedFast},
 			Life: catalog.Lifecycle{
 				Available: catalog.MustDate("2026-02-05"),
 			},
@@ -695,8 +700,17 @@ func entries() []catalog.Entry {
 				Efforts: []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh},
 				Budget:  true,
 			},
+			// The model-deprecations page deprecates claude-opus-4-5-20251101,
+			// the snapshot this alias resolves to, on November 23, 2026 and
+			// retires it on an exact date, January 22, 2027, with
+			// claude-opus-5-5 as the recommended replacement
+			// (https://platform.claude.com/docs/en/about-claude/model-deprecations,
+			// read 2026-11-30).
 			Life: catalog.Lifecycle{
-				Available: catalog.MustDate("2025-11-24"),
+				Available:  catalog.MustDate("2025-11-24"),
+				Deprecated: catalog.MustDate("2026-11-23"),
+				Retires:    catalog.MustDate("2027-01-22"),
+				ReplacedBy: ModelClaudeOpus55,
 			},
 			Pricing: pricing.FlatInfoFromRates(
 				pricing.NewRates(5.00, 25.00, 0.50).

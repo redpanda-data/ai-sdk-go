@@ -84,6 +84,7 @@ func main() {
 	diffPath := flag.String("diff", "", "optional snapshot diff; the body only says whether the catalogue changed, as the diff is under Files changed")
 	outPath := flag.String("out", "", "where to write the PR body")
 	codeFilesPath := flag.String("code-files", "", "optional file listing the non-data files the patch changes, one per line")
+	liveModelsPath := flag.String("live-models", "", "optional file listing the problems TestLiveTestModelsAreCurrent printed on the patched catalogue, one per line")
 	rulesPath := flag.String("rules", "", "RULES.md, for the rule each row names")
 	decisionsPath := flag.String("decisions", "", "optional decisions.yaml, for the held table")
 	baseURL := flag.String("base-url", "", "optional link prefix for repo files at the base commit, e.g. https://github.com/OWNER/REPO/blob/SHA")
@@ -94,7 +95,7 @@ func main() {
 	flag.Parse()
 
 	if len(vendorDirs)+len(failed) == 0 || *sourcesPath == "" || *rulesPath == "" || *outPath == "" || (*routesBeforePath == "") != (*routesAfterPath == "") {
-		fmt.Fprintln(os.Stderr, "usage: catalog-report -vendor NAME=DIR [-vendor ...] [-failed NAME ...] -sources FILE -rules FILE [-diff FILE] [-code-files FILE] [-decisions FILE] [-base-url URL] [-base-routes FILE -routes FILE] [-base-branch B] -out FILE")
+		fmt.Fprintln(os.Stderr, "usage: catalog-report -vendor NAME=DIR [-vendor ...] [-failed NAME ...] -sources FILE -rules FILE [-diff FILE] [-code-files FILE] [-live-models FILE] [-decisions FILE] [-base-url URL] [-base-routes FILE -routes FILE] [-base-branch B] -out FILE")
 		os.Exit(2)
 	}
 
@@ -142,6 +143,17 @@ func main() {
 	}
 
 	base := Base{URL: *baseURL, Rules: rules, Today: time.Now().UTC().Format(time.DateOnly), Branch: *baseBranch}
+
+	if *liveModelsPath != "" {
+		raw, err := os.ReadFile(*liveModelsPath)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "catalog-report:", err)
+			os.Exit(1)
+		}
+
+		base.LiveModels = strings.FieldsFunc(string(raw), func(r rune) bool { return r == '\n' })
+		exitOn("catalog-report:", ValidateLiveModels(base.LiveModels))
+	}
 
 	if *decisionsPath != "" {
 		raw, err := os.ReadFile(*decisionsPath)

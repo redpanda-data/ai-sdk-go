@@ -420,6 +420,8 @@ func testGenerateWithReasoning(t *testing.T, fixture Fixture) { //nolint:thelper
 		t.Skip("Model does not support reasoning")
 	}
 
+	tracesOptional := reasoningTracesOptional(fixture)
+
 	t.Run("complex reasoning question", func(t *testing.T) {
 		request := &llm.Request{
 			Messages: []llm.Message{
@@ -432,12 +434,12 @@ func testGenerateWithReasoning(t *testing.T, fixture Fixture) { //nolint:thelper
 			},
 		}
 
-		// Reasoning traces may not appear on every attempt (provider-dependent), so retry.
+		// Reasoning traces may not appear on every attempt (provider-dependent), so retry unless the fixture's traces are optional.
 		const maxAttempts = 3
 
 		var (
 			response     *llm.Response
-			hasReasoning bool
+			allReasoning string
 		)
 
 		for attempt := 1; attempt <= maxAttempts; attempt++ {
@@ -461,19 +463,31 @@ func testGenerateWithReasoning(t *testing.T, fixture Fixture) { //nolint:thelper
 			require.NotNil(t, response)
 			require.NotEmpty(t, response.Message.Content)
 
-			hasReasoning = false
+			// Check the length on the joined text, not on each part, as the streaming variant does.
+			// A provider can split one trace into several parts: OpenAI emits one part per summary
+			// item, and a concise summary item can be short. A part can also carry no text at all:
+			// Anthropic and Bedrock keep signature-only parts, and redacted parts hold a short
+			// placeholder. So each part must carry text or a signature, and only the total must be long.
+			var allReasoningSb strings.Builder
 
 			for _, part := range response.Message.Content {
 				if rp, ok := part.(*llm.ReasoningPart); ok {
-					hasReasoning = true
-
-					assert.NotEmpty(t, rp.Text)
-					assert.Greater(t, len(rp.Text), 30, "Should show detailed reasoning process")
+					assert.True(t, rp.Text != "" || rp.Signature != "",
+						"Reasoning part should carry text or a signature")
+					allReasoningSb.WriteString(rp.Text)
 				}
 			}
 
-			if hasReasoning {
+			allReasoning = allReasoningSb.String()
+
+			if allReasoning != "" {
 				t.Logf("Received reasoning traces on attempt %d/%d", attempt, maxAttempts)
+
+				break
+			}
+
+			if tracesOptional {
+				t.Log("No reasoning traces; the fixture's model thinks adaptively, so traces are optional")
 
 				break
 			}
@@ -481,6 +495,10 @@ func testGenerateWithReasoning(t *testing.T, fixture Fixture) { //nolint:thelper
 			if attempt == maxAttempts {
 				t.Fatalf("Complex technical question should trigger reasoning after %d attempts", maxAttempts)
 			}
+		}
+
+		if allReasoning != "" || !tracesOptional {
+			assert.Greater(t, len(allReasoning), 50, "Should show detailed reasoning process")
 		}
 
 		text := response.TextContent()
@@ -513,6 +531,8 @@ func testGenerateEventsWithReasoning(t *testing.T, fixture Fixture) { //nolint:t
 		t.Skip("Model does not support streaming")
 	}
 
+	tracesOptional := reasoningTracesOptional(fixture)
+
 	t.Run("streaming with reasoning traces", func(t *testing.T) {
 		request := &llm.Request{
 			Messages: []llm.Message{
@@ -525,7 +545,7 @@ func testGenerateEventsWithReasoning(t *testing.T, fixture Fixture) { //nolint:t
 			},
 		}
 
-		// Retry up to 3 times to handle flaky reasoning trace streaming
+		// Retry up to 3 times to handle flaky reasoning trace streaming, unless the fixture's traces are optional
 		// Some providers (e.g., OpenAI) don't consistently stream reasoning traces
 		const maxAttempts = 3
 		var (
@@ -609,6 +629,11 @@ func testGenerateEventsWithReasoning(t *testing.T, fixture Fixture) { //nolint:t
 				break
 			}
 
+			if tracesOptional {
+				t.Log("No reasoning traces; the fixture's model thinks adaptively, so traces are optional")
+				break
+			}
+
 			// If this is the last attempt, fail
 			if attempt == maxAttempts {
 				t.Fatalf("Should receive reasoning traces for complex question after %d attempts", maxAttempts)
@@ -616,8 +641,10 @@ func testGenerateEventsWithReasoning(t *testing.T, fixture Fixture) { //nolint:t
 		}
 
 		// Verify reasoning content
-		assert.NotEmpty(t, allReasoning, "Should receive reasoning traces for complex question")
-		assert.Greater(t, len(allReasoning), 50, "Should have substantial reasoning content")
+		if allReasoning != "" || !tracesOptional {
+			assert.NotEmpty(t, allReasoning, "Should receive reasoning traces for complex question")
+			assert.Greater(t, len(allReasoning), 50, "Should have substantial reasoning content")
+		}
 
 		// Verify we got an end event
 		require.True(t, hasEndEvent, "Should receive stream end event")
@@ -651,9 +678,10 @@ func testGenerateEventsWithReasoning(t *testing.T, fixture Fixture) { //nolint:t
 		assert.Equal(t, streamedTextSb.String(), finalText,
 			"StreamEndEvent aggregated text should match all streamed text chunks")
 
-		// Verify reasoning traces are present in final response
 		streamedReasoning := streamedReasoningSb.String()
-		assert.NotEmpty(t, streamedReasoning, "Should have streamed reasoning content")
+		if !tracesOptional {
+			assert.NotEmpty(t, streamedReasoning, "Should have streamed reasoning content")
+		}
 
 		var finalReasoningSb strings.Builder
 

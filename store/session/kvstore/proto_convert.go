@@ -15,6 +15,7 @@
 package kvstore
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 
@@ -214,12 +215,28 @@ func toProtoPart(p llm.Part) (*llmpb.Part, error) {
 			errStr = string(v.Result)
 		}
 
+		// Attachment bytes are not persisted; retain per-attachment metadata
+		// marked omitted so reloaded sessions know which attachments existed.
+		var pbAttachments []*llmpb.Attachment
+		if len(v.Attachments) > 0 {
+			pbAttachments = make([]*llmpb.Attachment, len(v.Attachments))
+			for i, att := range v.Attachments {
+				pbAttachments[i] = &llmpb.Attachment{
+					Name:          att.Name,
+					MimeType:      att.MIMEType,
+					Omitted:       true,
+					OmittedReason: string(att.WithoutData(llm.OmissionNotPersisted).Omitted),
+				}
+			}
+		}
+
 		pbPart.Data = &llmpb.Part_ToolResponse{
 			ToolResponse: &llmpb.ToolResponse{
-				Id:     v.ID,
-				Name:   v.Name,
-				Result: []byte(v.Result),
-				Error:  errStr,
+				Id:          v.ID,
+				Name:        v.Name,
+				Result:      []byte(v.Result),
+				Error:       errStr,
+				Attachments: pbAttachments,
 			},
 		}
 
@@ -299,10 +316,27 @@ func fromProtoPart(pb *llmpb.Part) (llm.Part, error) {
 			return nil, errors.New("Part_ToolResponse has nil ToolResponse")
 		}
 
+		var attachments []llm.Attachment
+		if len(data.ToolResponse.Attachments) > 0 {
+			attachments = make([]llm.Attachment, len(data.ToolResponse.Attachments))
+			for i, att := range data.ToolResponse.Attachments {
+				if att == nil {
+					continue
+				}
+
+				attachments[i] = llm.Attachment{
+					Name:     att.Name,
+					MIMEType: att.MimeType,
+					Omitted:  cmp.Or(llm.OmissionReason(att.OmittedReason), llm.OmissionNotPersisted),
+				}
+			}
+		}
+
 		out := &llm.ToolResponsePart{
-			ID:     data.ToolResponse.Id,
-			Name:   data.ToolResponse.Name,
-			Result: data.ToolResponse.Result,
+			ID:          data.ToolResponse.Id,
+			Name:        data.ToolResponse.Name,
+			Result:      data.ToolResponse.Result,
+			Attachments: attachments,
 		}
 
 		// Older payloads stored error text in Error and result in Result; rehydrate as IsError.

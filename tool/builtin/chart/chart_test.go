@@ -12,16 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package plot
+package chart
 
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
-	"image/png"
-	"maps"
-	"slices"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"testing"
@@ -40,7 +37,7 @@ func TestChartToolReturnsValidatedDataWithoutPNG(t *testing.T) {
 	t.Parallel()
 
 	input := json.RawMessage(`{"name":"Requests","description":"Supplied regional request counts","chart":{"type":"bar","title":"Regional requests","data":{"labels":["US","EU"],"datasets":[{"label":"Requests","data":[120,80]}]}}}`)
-	instance := NewChart()
+	instance := New()
 	assert.Equal(t, "plot", instance.Definition().Name)
 	raw, err := instance.Execute(t.Context(), input)
 	require.NoError(t, err)
@@ -49,16 +46,16 @@ func TestChartToolReturnsValidatedDataWithoutPNG(t *testing.T) {
 		MimeType   string          `json:"mime_type"`
 		Chart      json.RawMessage `json:"chart"`
 	}
-	require.NoError(t, json.Unmarshal(raw, &output))
+	require.NoError(t, json.Unmarshal(raw.Output, &output))
 	assert.NotEmpty(t, output.ArtifactID)
 	assert.Equal(t, "application/vnd.redpanda.chart+json", output.MimeType)
 	assert.JSONEq(t, `{"type":"bar","title":"Regional requests","data":{"labels":["US","EU"],"datasets":[{"label":"Requests","data":[120,80]}]}}`, string(output.Chart))
-	assert.NotContains(t, string(raw), "png_data")
+	assert.NotContains(t, string(raw.Output), "png_data")
 }
 
 func TestChartToolRejectsDuplicateFields(t *testing.T) {
 	t.Parallel()
-	_, err := NewChart().Execute(t.Context(), json.RawMessage(`{"name":"Gauge","description":"Supplied values","chart":{"type":"gauge","data":{"value":50,"min":40,"min":0,"max":100}}}`))
+	_, err := New().Execute(t.Context(), json.RawMessage(`{"name":"Gauge","description":"Supplied values","chart":{"type":"gauge","data":{"value":50,"min":40,"min":0,"max":100}}}`))
 	require.Error(t, err, "duplicate fields must not silently change chart values")
 }
 
@@ -133,7 +130,7 @@ func TestChartToolAcceptsStrictProviderArguments(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			instance := NewChart()
+			instance := New()
 			parameters := mapper(t, &llm.Request{Tools: []llm.ToolDefinition{instance.Definition()}})
 			schemaJSON, err := json.Marshal(parameters)
 			require.NoError(t, err)
@@ -152,8 +149,8 @@ func TestChartToolAcceptsStrictProviderArguments(t *testing.T) {
 					require.NoError(t, resolved.Validate(value), "arguments must satisfy the provider's strict schema")
 					raw, err := instance.Execute(t.Context(), args)
 					require.NoError(t, err, "strict-provider optional nulls must be accepted")
-					var output ChartOutput
-					require.NoError(t, json.Unmarshal(raw, &output))
+					var output Output
+					require.NoError(t, json.Unmarshal(raw.Output, &output))
 					assert.JSONEq(t, input.want, string(output.Chart), "omit absent optional members, not missing array observations")
 
 					if sample == "bar with missing observation" {
@@ -203,11 +200,11 @@ func TestChartToolSupportedTypesPreserveData(t *testing.T) {
 			t.Parallel()
 
 			chart := `{"type":"` + kind + `","data":` + data + `}`
-			raw, err := NewChart().Execute(t.Context(), chartArguments(chart))
+			raw, err := New().Execute(t.Context(), chartArguments(chart))
 			require.NoError(t, err)
-			var output ChartOutput
-			require.NoError(t, json.Unmarshal(raw, &output))
-			assert.Equal(t, ChartMediaType, output.MimeType)
+			var output Output
+			require.NoError(t, json.Unmarshal(raw.Output, &output))
+			assert.Equal(t, MediaType, output.MimeType)
 			assert.JSONEq(t, chart, string(output.Chart), "the backend must not invent, normalize or rewrite supplied observations")
 		})
 	}
@@ -224,10 +221,10 @@ func TestChartToolAcceptsIndependentCoordinateRanges(t *testing.T) {
 			t.Parallel()
 
 			chart := `{"type":"` + kind + `","data":{"datasets":[{"label":"Coordinates","data":[` + point + `]}]}}`
-			raw, err := NewChart().Execute(t.Context(), chartArguments(chart))
+			raw, err := New().Execute(t.Context(), chartArguments(chart))
 			require.NoError(t, err, "each axis has a finite range even though the combined x/y range overflows")
-			var output ChartOutput
-			require.NoError(t, json.Unmarshal(raw, &output))
+			var output Output
+			require.NoError(t, json.Unmarshal(raw.Output, &output))
 			assert.JSONEq(t, chart, string(output.Chart))
 		})
 	}
@@ -242,10 +239,10 @@ func TestChartToolPreservesEmptyCompositionData(t *testing.T) {
 				t.Parallel()
 
 				chart := `{"type":"` + kind + `","data":{"labels":["A","B"],"datasets":[{"label":"Count","data":` + values + `}]}}`
-				raw, err := NewChart().Execute(t.Context(), chartArguments(chart))
+				raw, err := New().Execute(t.Context(), chartArguments(chart))
 				require.NoError(t, err)
-				var output ChartOutput
-				require.NoError(t, json.Unmarshal(raw, &output))
+				var output Output
+				require.NoError(t, json.Unmarshal(raw.Output, &output))
 				assert.JSONEq(t, chart, string(output.Chart), "empty composition data is preserved, not normalized into percentages")
 			})
 		}
@@ -316,7 +313,7 @@ func TestChartToolRejectsInvalidCharts(t *testing.T) {
 	for name, chart := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			raw, err := NewChart().Execute(t.Context(), chartArguments(chart))
+			raw, err := New().Execute(t.Context(), chartArguments(chart))
 			require.Error(t, err)
 			assert.Empty(t, raw, "invalid input must not create a partial artifact")
 		})
@@ -338,11 +335,11 @@ func TestChartToolBoundsTimelineIntervals(t *testing.T) {
 			chart, err := json.Marshal(map[string]any{"type": "timeline", "data": map[string]any{"unit": "ms", "intervals": intervals}})
 			require.NoError(t, err)
 
-			raw, err := NewChart().Execute(t.Context(), chartArguments(string(chart)))
+			raw, err := New().Execute(t.Context(), chartArguments(string(chart)))
 			if size == 500 {
 				require.NoError(t, err)
-				var output ChartOutput
-				require.NoError(t, json.Unmarshal(raw, &output))
+				var output Output
+				require.NoError(t, json.Unmarshal(raw.Output, &output))
 				assert.JSONEq(t, string(chart), string(output.Chart))
 			} else {
 				require.Error(t, err)
@@ -356,7 +353,7 @@ func TestChartToolBoundsAndCancellation(t *testing.T) {
 	t.Parallel()
 	t.Run("payload", func(t *testing.T) {
 		t.Parallel()
-		_, err := NewChart().Execute(t.Context(), json.RawMessage(strings.Repeat(" ", MaxChartInputBytes+1)))
+		_, err := New().Execute(t.Context(), json.RawMessage(strings.Repeat(" ", MaxInputBytes+1)))
 		require.Error(t, err)
 	})
 	t.Run("cancellation", func(t *testing.T) {
@@ -364,7 +361,7 @@ func TestChartToolBoundsAndCancellation(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 
-		_, err := NewChart().Execute(ctx, chartArguments(`{"type":"gauge","data":{"value":1,"min":0,"max":10}}`))
+		_, err := New().Execute(ctx, chartArguments(`{"type":"gauge","data":{"value":1,"min":0,"max":10}}`))
 		require.ErrorIs(t, err, context.Canceled)
 	})
 
@@ -388,7 +385,7 @@ func TestChartToolBoundsAndCancellation(t *testing.T) {
 			chart, err := json.Marshal(map[string]any{"type": "bar", "data": map[string]any{"labels": labels, "datasets": datasets}})
 			require.NoError(t, err)
 
-			_, err = NewChart().Execute(t.Context(), chartArguments(string(chart)))
+			_, err = New().Execute(t.Context(), chartArguments(string(chart)))
 			if size == 100 {
 				require.NoError(t, err, "100 labels × 20 series is the supported 2000-cell boundary")
 			} else {
@@ -402,7 +399,7 @@ func TestChartErrorsReachTheToolCallerAndAllowCorrection(t *testing.T) {
 	t.Parallel()
 
 	registry := tool.NewRegistry(tool.RegistryConfig{})
-	require.NoError(t, registry.Register(NewChart()))
+	require.NoError(t, registry.Register(New()))
 	failed, err := registry.Execute(t.Context(), &llm.ToolRequestPart{ID: "bad", Name: "plot", Arguments: chartArguments(`{"type":"gauge","data":{"value":65,"max":100}}`)})
 	require.NoError(t, err)
 	require.True(t, failed.IsError)
@@ -415,51 +412,7 @@ func TestChartErrorsReachTheToolCallerAndAllowCorrection(t *testing.T) {
 	corrected, err := registry.Execute(t.Context(), &llm.ToolRequestPart{ID: "good", Name: "plot", Arguments: chartArguments(`{"type":"gauge","data":{"value":65,"min":0,"max":100}}`)})
 	require.NoError(t, err)
 	require.False(t, corrected.IsError)
-	assert.Contains(t, string(corrected.Result), ChartMediaType)
-}
-
-func TestLegacyPNGContract(t *testing.T) {
-	t.Parallel()
-
-	samples := map[string]string{
-		"line":      `"line_data":{"series":[{"name":"Count","x":[1,2],"y":[5,3]}]}`,
-		"bar":       `"bar_data":{"categories":["A","B"],"series":[{"name":"Count","values":[5,3]}]}`,
-		"scatter":   `"scatter_data":{"series":[{"name":"Count","x":[1,2],"y":[5,3]}]}`,
-		"histogram": `"histogram_data":{"values":[1,2,3,4],"bins":2}`,
-	}
-	for kind, data := range samples {
-		t.Run(kind, func(t *testing.T) {
-			t.Parallel()
-
-			instance := New()
-			var schema struct {
-				Properties map[string]json.RawMessage `json:"properties"`
-			}
-			require.NoError(t, json.Unmarshal(instance.Definition().Parameters, &schema))
-			assert.Contains(t, schema.Properties, "chart_type")
-			assert.NotContains(t, schema.Properties, "chart")
-
-			args := json.RawMessage(`{"name":"Legacy plot","description":"Original contract","chart_type":"` + kind + `","options":{"width":600,"height":400},` + data + `}`)
-			raw, err := instance.Execute(t.Context(), args)
-			require.NoError(t, err)
-			var fields map[string]json.RawMessage
-			require.NoError(t, json.Unmarshal(raw, &fields))
-			assert.ElementsMatch(t, []string{"artifact_id", "mime_type", "filename", "png_data", "width", "height"}, slices.Collect(maps.Keys(fields)))
-			var output Output
-			require.NoError(t, json.Unmarshal(raw, &output))
-			assert.Equal(t, "image/png", output.MimeType)
-			assert.Equal(t, "chart.png", output.Filename)
-			assert.NotEmpty(t, output.ArtifactID)
-			pngBytes, err := base64.StdEncoding.DecodeString(output.PNGData)
-			require.NoError(t, err)
-			image, err := png.Decode(bytes.NewReader(pngBytes))
-			require.NoError(t, err)
-			assert.Equal(t, 600, output.Width)
-			assert.Equal(t, 400, output.Height)
-			assert.Positive(t, image.Bounds().Dx())
-			assert.Positive(t, image.Bounds().Dy())
-		})
-	}
+	assert.Contains(t, string(corrected.Result), MediaType)
 }
 
 func TestChartToolNewKindCardinalityLimits(t *testing.T) {
@@ -500,7 +453,7 @@ func TestChartToolNewKindCardinalityLimits(t *testing.T) {
 
 			chart, err := json.Marshal(map[string]any{"type": tc.kind, "data": tc.data})
 			require.NoError(t, err)
-			_, err = NewChart().Execute(t.Context(), chartArguments(string(chart)))
+			_, err = New().Execute(t.Context(), chartArguments(string(chart)))
 			require.NoError(t, err, "documented cardinality boundary must work")
 			var data map[string]any
 			require.NoError(t, json.Unmarshal(chart, &data))
@@ -512,7 +465,7 @@ func TestChartToolNewKindCardinalityLimits(t *testing.T) {
 			fields[tc.field] = append(values, tc.extra)
 			oversized, err := json.Marshal(data)
 			require.NoError(t, err)
-			_, err = NewChart().Execute(t.Context(), chartArguments(string(oversized)))
+			_, err = New().Execute(t.Context(), chartArguments(string(oversized)))
 			require.Error(t, err, "one beyond the documented boundary must reject")
 		})
 	}
@@ -535,7 +488,7 @@ func TestChartRegistryRejectsOversizeArtifactsAsToolErrors(t *testing.T) {
 			// Keep literal HTML in input to cover growth during safe JSON encoding.
 			chart = bytes.ReplaceAll(chart, []byte(`\u003c`), []byte("<"))
 			registry := tool.NewRegistry(tool.RegistryConfig{})
-			require.NoError(t, registry.Register(NewChart()))
+			require.NoError(t, registry.Register(New()))
 			result, err := registry.Execute(t.Context(), &llm.ToolRequestPart{ID: "large", Name: "plot", Arguments: chartArguments(string(chart))})
 			require.NoError(t, err)
 			require.True(t, result.IsError, "oversize artifacts must be actionable errors, not silent successful fallback notes")
@@ -544,7 +497,7 @@ func TestChartRegistryRejectsOversizeArtifactsAsToolErrors(t *testing.T) {
 			corrected, err := registry.Execute(t.Context(), &llm.ToolRequestPart{ID: "corrected", Name: "plot", Arguments: chartArguments(`{"type":"bar","data":{"labels":["A"],"datasets":[{"label":"Count","data":[1]}]}}`)})
 			require.NoError(t, err)
 			require.False(t, corrected.IsError)
-			assert.Contains(t, string(corrected.Result), ChartMediaType)
+			assert.Contains(t, string(corrected.Result), MediaType)
 		})
 	}
 }
@@ -553,10 +506,10 @@ func TestChartBulletPreservesTargets(t *testing.T) {
 	t.Parallel()
 
 	chart := `{"type":"bullet","data":{"unit":"ms","min":0,"max":1000,"measures":[{"label":"Latency","value":250,"target":500}]}}`
-	raw, err := NewChart().Execute(t.Context(), chartArguments(chart))
+	raw, err := New().Execute(t.Context(), chartArguments(chart))
 	require.NoError(t, err)
-	var output ChartOutput
-	require.NoError(t, json.Unmarshal(raw, &output))
+	var output Output
+	require.NoError(t, json.Unmarshal(raw.Output, &output))
 	assert.JSONEq(t, chart, string(output.Chart))
 }
 
@@ -573,10 +526,10 @@ func TestChartComparisonsPreserveSuppliedFacts(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			raw, err := NewChart().Execute(t.Context(), chartArguments(chart))
+			raw, err := New().Execute(t.Context(), chartArguments(chart))
 			require.NoError(t, err)
-			var out ChartOutput
-			require.NoError(t, json.Unmarshal(raw, &out))
+			var out Output
+			require.NoError(t, json.Unmarshal(raw.Output, &out))
 			assert.JSONEq(t, chart, string(out.Chart))
 		})
 	}
@@ -605,7 +558,7 @@ func TestChartComparisonsRejectMisleadingData(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			_, err := NewChart().Execute(t.Context(), chartArguments(chart))
+			_, err := New().Execute(t.Context(), chartArguments(chart))
 			require.Error(t, err)
 		})
 	}
@@ -620,14 +573,14 @@ func TestChartEncodedOutputSizeBoundary(t *testing.T) {
 
 		return chartArguments(string(chart))
 	}
-	base, err := NewChart().Execute(t.Context(), makeArgs(""))
+	base, err := New().Execute(t.Context(), makeArgs(""))
 	require.NoError(t, err)
 
 	registry := tool.NewRegistry(tool.RegistryConfig{})
-	require.NoError(t, registry.Register(NewChart()))
+	require.NoError(t, registry.Register(New()))
 
 	for _, size := range []int{100_000 - 1, 100_000, 100_000 + 1} {
-		response, err := registry.Execute(t.Context(), &llm.ToolRequestPart{ID: "boundary", Name: "plot", Arguments: makeArgs(strings.Repeat("x", size-len(base)))})
+		response, err := registry.Execute(t.Context(), &llm.ToolRequestPart{ID: "boundary", Name: "plot", Arguments: makeArgs(strings.Repeat("x", size-len(base.Output)))})
 		require.NoError(t, err)
 
 		if size > 100_000 {
@@ -637,6 +590,19 @@ func TestChartEncodedOutputSizeBoundary(t *testing.T) {
 
 		require.False(t, response.IsError)
 		assert.Len(t, response.Result, size)
-		assert.Contains(t, string(response.Result), ChartMediaType)
+		assert.Contains(t, string(response.Result), MediaType)
+	}
+}
+
+// The build info covers the whole test binary, so a test-only import of the
+// PNG renderer would also fail this test.
+func TestChartToolDoesNotLinkThePNGRenderer(t *testing.T) {
+	t.Parallel()
+
+	info, ok := debug.ReadBuildInfo()
+	require.True(t, ok)
+
+	for _, dep := range info.Deps {
+		assert.NotEqual(t, "gonum.org/v1/plot", dep.Path)
 	}
 }

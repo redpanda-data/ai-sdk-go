@@ -58,7 +58,9 @@ func TestRegistryListSortedAndStable(t *testing.T) {
 	sort.Strings(want)
 
 	// Order must equal the name-sorted expectation.
-	assert.Equal(t, want, definitionNames(registry.List()),
+	defs, err := registry.List(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, want, definitionNames(defs),
 		"List() must return tool definitions sorted by name")
 
 	// Order must be identical across many calls (no map-iteration randomization).
@@ -66,8 +68,12 @@ func TestRegistryListSortedAndStable(t *testing.T) {
 	const iterations = 50
 
 	orderings := make(map[string]struct{})
+
 	for range iterations {
-		orderings[strings.Join(definitionNames(registry.List()), ",")] = struct{}{}
+		defs, err := registry.List(t.Context())
+		require.NoError(t, err)
+
+		orderings[strings.Join(definitionNames(defs), ",")] = struct{}{}
 	}
 
 	assert.Lenf(t, orderings, 1,
@@ -107,4 +113,18 @@ func TestRegistryExecuteResultError(t *testing.T) {
 	assert.JSONEq(t, string(payload), string(resp.Result))
 	assert.NotContains(t, (&tool.ResultError{Result: payload}).Error(), "missing field q",
 		"the error string must not leak the tool payload into span status")
+}
+
+func TestJSONResult(t *testing.T) {
+	t.Parallel()
+
+	result, err := tool.JSONResult(map[string]int{"total": 42})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"total":42}`, string(result.Output))
+	assert.Empty(t, result.Attachments)
+
+	result, err = tool.JSONResult(make(chan int))
+	var unsupported *json.UnsupportedTypeError
+	require.ErrorAs(t, err, &unsupported)
+	assert.Equal(t, tool.Result{}, result)
 }

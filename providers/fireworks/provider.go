@@ -148,7 +148,8 @@ func (p *Provider) newModelFromOffering(modelID string, offering catalog.Offerin
 
 	selected := offering
 	selected.Capabilities = support.Capabilities
-	// llm.Part cannot represent images; native catalog support remains intact.
+	// llm.Part carries images only in tool results; with Vision off every
+	// wire path sends those as notes. Native catalog support remains intact.
 	selected.Capabilities.Vision = false
 	selected.Reasoning = support.Reasoning
 
@@ -254,7 +255,7 @@ func (p *Provider) responsesModel(modelID string, offering catalog.Offering, cfg
 		return nil, err
 	}
 
-	opts := []openai.Option{openai.WithMaxTokens(cfg.maxTokens), openai.WithStore(false)}
+	opts := []openai.Option{openai.WithMaxTokens(cfg.maxTokens), openai.WithStore(false), openai.WithNonStrictTools()}
 	if cfg.temperature != nil {
 		opts = append(opts, openai.WithTemperature(*cfg.temperature))
 	}
@@ -272,7 +273,7 @@ func (p *Provider) chatModel(modelID string, offering catalog.Offering, cfg mode
 		return nil, err
 	}
 
-	opts := []openaicompat.Option{openaicompat.WithConstraints(offering.Constraints), openaicompat.WithCapabilities(offering.Capabilities), openaicompat.WithMaxTokens(cfg.maxTokens)}
+	opts := []openaicompat.Option{openaicompat.WithConstraints(offering.Constraints), openaicompat.WithCapabilities(offering.Capabilities), openaicompat.WithMaxTokens(cfg.maxTokens), openaicompat.WithNonStrictTools()}
 	if offering.Capabilities.Reasoning {
 		opts = append(opts, openaicompat.WithReasoning())
 	}

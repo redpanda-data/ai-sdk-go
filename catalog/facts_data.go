@@ -60,6 +60,9 @@ const (
 	ModelGPT6Luna      ModelID = "openai/gpt-6-luna"
 	ModelGPT6_1Sol     ModelID = "openai/gpt-6.1-sol"
 	ModelGPT6_1Terra   ModelID = "openai/gpt-6.1-terra"
+	ModelGPT6_2Astra   ModelID = "openai/gpt-6.2-astra"
+	ModelGPT6_2Sol     ModelID = "openai/gpt-6.2-sol"
+	ModelGPT6_3Astra   ModelID = "openai/gpt-6.3-astra"
 	ModelGPT4o         ModelID = "openai/gpt-4o"
 	ModelGPT4oMini     ModelID = "openai/gpt-4o-mini"
 	ModelGPT4Turbo     ModelID = "openai/gpt-4-turbo"
@@ -79,10 +82,15 @@ const (
 	ModelMiniMaxM3            ModelID = "minimax/minimax-m3"
 	ModelDeepSeekV41Flash     ModelID = "deepseek/deepseek-v4.1-flash"
 	ModelDeepSeekV41Flash1017 ModelID = "deepseek/deepseek-v4.1-flash-1017"
+	ModelDeepSeekV41Flash1214 ModelID = "deepseek/deepseek-v4.1-flash-1214"
 	ModelKimiK3               ModelID = "moonshotai/kimi-k3"
+	ModelKimiK31Pro           ModelID = "moonshotai/kimi-k3.1-pro"
 
 	// Google models.
 
+	ModelGeminiHelium        ModelID = "google/gemini-helium"
+	ModelGemini4Neon         ModelID = "google/gemini-4-neon"
+	ModelGemini4Hydrogen     ModelID = "google/gemini-4-hydrogen"
 	ModelGemini4Carbon       ModelID = "google/gemini-4-carbon"
 	ModelGemini4Argon        ModelID = "google/gemini-4-argon"
 	ModelGemini38Flash       ModelID = "google/gemini-3.8-flash"
@@ -106,11 +114,14 @@ const (
 	ModelMuseWonder10 ModelID = "meta/muse-wonder-1.0"
 	// ModelMuseEmber10 identifies Meta's Muse Ember.
 	ModelMuseEmber10 ModelID = "meta/muse-ember-1.0"
+	// ModelMuseEmber11 identifies Meta's Muse Ember 1.1.
+	ModelMuseEmber11 ModelID = "meta/muse-ember-1.1"
 
 	// Models from vendors offered only through Bedrock.
 
 	ModelMistralLarge3 ModelID = "mistral/mistral-large-3"
 	ModelNova2Lite     ModelID = "amazon/nova-2-lite"
+	ModelErgo10        ModelID = "amazon/ergo-1-0"
 	ModelGemma4E2B     ModelID = "google/gemma-4-e2b"
 	ModelGemma431B     ModelID = "google/gemma-4-31b"
 	ModelGemma426BA4B  ModelID = "google/gemma-4-26b-a4b"
@@ -167,11 +178,23 @@ var defaultRegistry = Registry{
 		Released: MustDate("2026-10-17"), OpenWeights: true,
 		Description: "DeepSeek's October 17 update to its open-weight multimodal coding model.",
 	},
+	ModelDeepSeekV41Flash1214: {
+		Publisher: PublisherDeepSeek, DisplayName: "DeepSeek V4.1 Flash 1214", Series: "deepseek-flash",
+		// https://api-docs.deepseek.com/news/news261214 (read 2026-12-21; live across web, app and API).
+		Released: MustDate("2026-12-14"), OpenWeights: true,
+		Description: "DeepSeek's December 14 update to V4.1 Flash, with stronger agent capabilities for long-horizon tasks.",
+	},
 	ModelKimiK3: {
 		Publisher: PublisherMoonshotAI, DisplayName: "Kimi K3", Series: "kimi",
 		// https://platform.kimi.ai/docs/platform-changelog.md (read 2026-11-04); July release, day defaulted
 		Released: MustDate("2026-07-31"), OpenWeights: true,
 		Description: "Moonshot AI's open-weight multimodal model for coding and agentic tasks.",
+	},
+	ModelKimiK31Pro: {
+		Publisher: PublisherMoonshotAI, DisplayName: "Kimi K3.1 Pro", Series: "kimi-pro",
+		// https://platform.kimi.ai/docs/platform-changelog.md (read 2026-11-16); October release, day defaulted
+		Released: MustDate("2026-10-31"), OpenWeights: true,
+		Description: "Moonshot AI's most capable 3T-class open-weight model, post-trained from Kimi K3 for coding, 3D creation and financial research.",
 	},
 	// ---- Anthropic ----
 	ModelClaudeFable52: {
@@ -291,8 +314,8 @@ var defaultRegistry = Registry{
 	// ---- OpenAI ----
 	//
 	// The flagship line runs gpt-3.5-turbo → gpt-4-turbo → gpt-4o →
-	// gpt-4.1 → gpt-5 → 5.1 → 5.2 → 5.4 → 5.5 → gpt-5.6-sol → gpt-6-astra; the -mini
-	// ladder runs through gpt-5.6-terra and gpt-6-sol to gpt-6.1-sol, the -nano
+	// gpt-4.1 → gpt-5 → 5.1 → 5.2 → 5.4 → 5.5 → gpt-5.6-sol → gpt-6-astra → gpt-6.2-astra → gpt-6.3-astra; the -mini
+	// ladder runs through gpt-5.6-terra, gpt-6-sol and gpt-6.1-sol to gpt-6.2-sol, the -nano
 	// ladder through gpt-5.6-luna to gpt-6-luna, and gpt-6.1-terra starts the
 	// gpt-terra line. GPT-6 moved "Sol" down a tier:
 	// Astra is the flagship, so gpt-6-sol succeeds the mid tier, not gpt-5.6-sol.
@@ -432,6 +455,34 @@ var defaultRegistry = Registry{
 		Released: MustDate("2026-10-26"), Knowledge: MustDate("2026-06-01"),
 		Description: "GPT-6.1 Terra is OpenAI's fast, efficient GPT-6 model for visual reasoning, precise computer use, and clear, natural writing.",
 	},
+	// Released per https://developers.openai.com/api/docs/changelog (Nov 17,
+	// 2026; read 2026-11-18). Cutoffs per
+	// https://developers.openai.com/api/docs/models/gpt-6.2-astra and
+	// https://developers.openai.com/api/docs/models/gpt-6.2-sol (read 2026-11-18).
+	// Astra continues the flagship gpt line after gpt-6-astra; Sol continues
+	// gpt-mini after gpt-6.1-sol.
+	ModelGPT6_2Astra: {
+		Publisher:   PublisherOpenAI,
+		DisplayName: "GPT-6.2 Astra", Series: "gpt",
+		Released: MustDate("2026-11-17"), Knowledge: MustDate("2026-05-18"),
+		Description: "GPT-6.2 Astra is OpenAI's most capable model for demanding reasoning, coding, and long-running projects, from start to finish.",
+	},
+	ModelGPT6_2Sol: {
+		Publisher:   PublisherOpenAI,
+		DisplayName: "GPT-6.2 Sol", Series: "gpt-mini",
+		Released: MustDate("2026-11-17"), Knowledge: MustDate("2026-06-01"),
+		Description: "GPT-6.2 Sol is OpenAI's go-to model for everyday work, from coding to powering agents at scale.",
+	},
+	// Released per https://developers.openai.com/api/docs/changelog (Dec 11,
+	// 2026, the API launch; read 2026-12-14). Cutoff ("May 18, 2026") per
+	// https://developers.openai.com/api/docs/models/gpt-6.3-astra (read 2026-12-14).
+	// Continues the flagship gpt line after gpt-6.2-astra.
+	ModelGPT6_3Astra: {
+		Publisher:   PublisherOpenAI,
+		DisplayName: "GPT-6.3 Astra", Series: "gpt",
+		Released: MustDate("2026-12-11"), Knowledge: MustDate("2026-05-18"),
+		Description: "GPT-6.3 Astra is OpenAI's flagship reasoning model for complex coding, visual design, and research.",
+	},
 	ModelGPT4o: {
 		Publisher:   PublisherOpenAI,
 		DisplayName: "GPT-4o", Series: "gpt",
@@ -532,8 +583,63 @@ var defaultRegistry = Registry{
 		// No knowledge cutoff published in the Meta Model API docs.
 		Description: "Muse Ember is the efficient execution model in the Muse family, built for high-volume, repeated work.",
 	},
+	// https://research.meta.ai/blog/muse-ember-1-1 (read 2026-12-14): posted
+	// 2026-12-08, "available today on Muse Code and the Meta Model API".
+	ModelMuseEmber11: {
+		Publisher:   PublisherMeta,
+		DisplayName: "Muse Ember 1.1", Series: "muse-ember",
+		Released: MustDate("2026-12-08"),
+		// No knowledge cutoff published in the Meta Model API docs.
+		Description: "Muse Ember 1.1 is the latest version of Muse Ember, Meta's efficient execution model for high-volume, repeated work, with improved agentic task completion, coding subtasks, and document and image understanding.",
+	},
 
 	// ---- Google ----
+	ModelGeminiHelium: {
+		Publisher:   PublisherGoogle,
+		DisplayName: "Gemini Helium", Series: "gemini-flash",
+		// In the Flash series after Gemini 4 Hydrogen: the changelog calls it
+		// "Succeeding gemini-4-hydrogen". gemini-helium became generally
+		// available on 2026-12-18 per
+		// https://ai.google.dev/gemini-api/docs/changelog (read 2026-12-21),
+		// its first mention. No named page gives a knowledge cutoff
+		// (https://ai.google.dev/gemini-api/docs/models/gemini-helium, read
+		// 2026-12-21; Vertex has no model page for it yet).
+		Released:    MustDate("2026-12-18"),
+		Description: "Gemini Helium delivers best-in-class intelligence with speed and efficiency for high-volume workloads, parallel subagents, and complex everyday tasks, featuring a unified 1M-token context window, five configurable thinking levels, and automatic video processing by default.",
+	},
+	ModelGemini4Neon: {
+		Publisher:   PublisherGoogle,
+		DisplayName: "Gemini 4 Neon", Series: "gemini-neon",
+		// Its own Series: Google sells it "between Gemini 4 Hydrogen and
+		// Gemini 4 Carbon", not as either's successor
+		// (https://ai.google.dev/gemini-api/docs/whats-new-gemini-4-neon, read
+		// 2026-11-23). gemini-4-neon became generally available on 2026-11-18
+		// per https://ai.google.dev/gemini-api/docs/changelog (read 2026-11-23),
+		// its first mention. Knowledge cutoff date "March 2026" per
+		// https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/4-neon
+		// (read 2026-11-30); the Gemini API's pages give none.
+		Released:    MustDate("2026-11-18"),
+		Knowledge:   MustDate("2026-03-31"),
+		Description: "Gemini 4 Neon brings frontier-level intelligence with fast end-to-end task completion across complex software engineering, knowledge work, and science workflows, featuring a unified 1M-token context window and long decode up to 1M tokens.",
+	},
+	ModelGemini4Hydrogen: {
+		Publisher:   PublisherGoogle,
+		DisplayName: "Gemini 4 Hydrogen", Series: "gemini-flash",
+		// In the Flash series after Gemini 3.8 Flash: Google calls it the
+		// "Recommended upgrade from Gemini 3.8 Flash" with a "Migrate from
+		// Gemini 3.8 Flash" guide, and the models page now calls 3.8 Flash
+		// "Our previous-generation Flash model"
+		// (https://ai.google.dev/gemini-api/docs/whats-new-gemini-4-hydrogen and
+		// https://ai.google.dev/gemini-api/docs/models, read 2026-11-16).
+		// gemini-4-hydrogen became generally available on 2026-11-12 per
+		// https://ai.google.dev/gemini-api/docs/changelog (read 2026-11-16), its
+		// first mention. Knowledge cutoff date "March 2026" per
+		// https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/4-hydrogen
+		// (read 2026-11-30); the Gemini API's pages give none.
+		Released:    MustDate("2026-11-12"),
+		Knowledge:   MustDate("2026-03-31"),
+		Description: "Gemini 4 Hydrogen brings cutting-edge intelligence to everyone, with speed and efficiency for everyday coding and agentic workflows, featuring a unified 1M-token context window and long decode up to 1M tokens.",
+	},
 	ModelGemini4Carbon: {
 		Publisher:   PublisherGoogle,
 		DisplayName: "Gemini 4 Carbon", Series: "gemini-carbon",
@@ -545,8 +651,11 @@ var defaultRegistry = Registry{
 		// https://ai.google.dev/gemini-api/docs/deprecations, read 2026-11-12).
 		// gemini-4-carbon became generally available on 2026-11-10 per
 		// https://ai.google.dev/gemini-api/docs/changelog (read 2026-11-12), its
-		// first mention. No knowledge cutoff on the Gemini API's pages.
+		// first mention. Knowledge cutoff date "March 2026" per
+		// https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/4-carbon
+		// (read 2026-11-30); the Gemini API's pages give none.
 		Released:    MustDate("2026-11-10"),
+		Knowledge:   MustDate("2026-03-31"),
 		Description: "Gemini 4 Carbon is Google's strongest reasoning model, built for sustained agentic workflows across complex software engineering, multimodal knowledge work, scientific reasoning, and cybersecurity defense.",
 	},
 	ModelGemini4Argon: {
@@ -656,6 +765,17 @@ var defaultRegistry = Registry{
 		Released:    MustDate("2025-12-02"),
 		Knowledge:   MustDate("2025-10-31"),
 		Description: "Nova 2 Lite is a fast, cost-effective reasoning model for everyday workloads that can process text, images, and videos to generate text.",
+	},
+	ModelErgo10: {
+		Publisher:   PublisherAmazon,
+		DisplayName: "Amazon Ergo-1.0", Series: "ergo",
+		// Model launch date (December 1, 2026) and knowledge cutoff (May 2026)
+		// from https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.md
+		// (read 2026-12-07).
+		Released:    MustDate("2026-12-01"),
+		Knowledge:   MustDate("2026-05-31"),
+		OpenWeights: true,
+		Description: "Amazon Ergo-1.0 is Amazon's fast, cost-effective frontier open-weight reasoning model for software engineering and agentic workflows.",
 	},
 	ModelGemma4E2B: {
 		Publisher:   PublisherGoogle,

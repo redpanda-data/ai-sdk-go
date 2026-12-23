@@ -34,6 +34,9 @@ const ModelMuseWonder10 = "muse-wonder-1.0"
 // ModelMuseEmber10 is Muse Ember; Model API serves it in Standard mode only.
 const ModelMuseEmber10 = "muse-ember-1.0"
 
+// ModelMuseEmber11 is Muse Ember 1.1; Model API serves it in Standard mode only.
+const ModelMuseEmber11 = "muse-ember-1.1"
+
 // maxOutputTokens is a conservative SDK limit, not a published vendor maximum,
 // for the models whose pages publish none. NewModel bounds explicitly supplied
 // budgets by each model's MaxOutputTokens; omitted budgets use the server default.
@@ -59,7 +62,10 @@ func entries() []catalog.Entry {
 		},
 		// https://dev.meta.ai/docs/models
 		Capabilities: llm.ModelCapabilities{
-			Streaming: true, Tools: true, JSONMode: true, StructuredOutput: true,
+			// Hosted tool search on the Responses API per
+			// https://dev.meta.ai/docs/tool-calling (read 2026-11-30).
+			ToolSearchProtocol: llm.ToolSearchProtocolOpenAI,
+			Streaming:          true, Tools: true, JSONMode: true, StructuredOutput: true,
 			Vision: true, Audio: true, MultiTurn: true, SystemPrompts: true, Reasoning: true,
 		},
 		Modalities: catalog.Modalities{
@@ -94,7 +100,10 @@ func entries() []catalog.Entry {
 		// https://dev.meta.ai/docs/models (read 2026-11-05): text, image, video,
 		// audio and PDF in, text out; tool calling and structured output.
 		Capabilities: llm.ModelCapabilities{
-			Streaming: true, Tools: true, JSONMode: true, StructuredOutput: true,
+			// Hosted tool search on the Responses API per
+			// https://dev.meta.ai/docs/tool-calling (read 2026-11-30).
+			ToolSearchProtocol: llm.ToolSearchProtocolOpenAI,
+			Streaming:          true, Tools: true, JSONMode: true, StructuredOutput: true,
 			Vision: true, Audio: true, MultiTurn: true, SystemPrompts: true, Reasoning: true,
 		},
 		Modalities: catalog.Modalities{
@@ -133,7 +142,10 @@ func entries() []catalog.Entry {
 		// video, audio and PDF in, text out; tool calling and structured output.
 		// It "accepts the same request body as Muse Spark".
 		Capabilities: llm.ModelCapabilities{
-			Streaming: true, Tools: true, JSONMode: true, StructuredOutput: true,
+			// Hosted tool search on the Responses API per
+			// https://dev.meta.ai/docs/tool-calling (read 2026-11-30).
+			ToolSearchProtocol: llm.ToolSearchProtocolOpenAI,
+			Streaming:          true, Tools: true, JSONMode: true, StructuredOutput: true,
 			Vision: true, Audio: true, MultiTurn: true, SystemPrompts: true, Reasoning: true,
 		},
 		Modalities: catalog.Modalities{
@@ -167,5 +179,48 @@ func entries() []catalog.Entry {
 				Rates:            pricing.NewRates(0.30, 1.50, 0.012),
 			},
 		),
+	}, {
+		ID:    ModelMuseEmber11,
+		Model: catalog.ModelMuseEmber11,
+		WireAPIs: []catalog.WireAPI{
+			{Protocol: catalog.WireProtocolOpenAIChatCompletions, Transport: catalog.WireTransportDirect},
+			{Protocol: catalog.WireProtocolOpenAIResponses, Transport: catalog.WireTransportDirect},
+		},
+		// https://dev.meta.ai/docs/muse-ember (read 2026-12-14): text, image,
+		// video, audio and PDF in, text out; tool calling and structured output.
+		// Both versions "take the same request body".
+		Capabilities: llm.ModelCapabilities{
+			// Hosted tool search on the Responses API "with any model that
+			// supports tool calling" per https://dev.meta.ai/docs/tool-calling
+			// (read 2026-12-14).
+			ToolSearchProtocol: llm.ToolSearchProtocolOpenAI,
+			Streaming:          true, Tools: true, JSONMode: true, StructuredOutput: true,
+			Vision: true, Audio: true, MultiTurn: true, SystemPrompts: true, Reasoning: true,
+		},
+		Modalities: catalog.Modalities{
+			Input:  []catalog.Modality{catalog.ModalityText, catalog.ModalityImage, catalog.ModalityVideo, catalog.ModalityAudio, catalog.ModalityDocument},
+			Output: []catalog.Modality{catalog.ModalityText},
+		},
+		Constraints: llm.ModelConstraints{
+			TemperatureRange: [2]float64{0, 2},
+			// 1,048,576-token context window and 524,288-token max output per
+			// https://dev.meta.ai/docs/muse-ember (read 2026-12-14); no separate
+			// input cap is published.
+			MaxInputTokens:  1_048_576,
+			MaxOutputTokens: 524_288,
+			SupportedParams: []string{"temperature", "max_tokens", "reasoning_effort", "reasoning_summary"},
+		},
+		// https://dev.meta.ai/docs/reasoning (read 2026-12-14): minimal to max.
+		Reasoning: catalog.ReasoningSupport{Efforts: []llm.ReasoningEffort{
+			openai.ReasoningEffortMinimal, openai.ReasoningEffortLow, openai.ReasoningEffortMedium,
+			openai.ReasoningEffortHigh, openai.ReasoningEffortXHigh, openai.ReasoningEffortMax,
+		}},
+		// On Model API since 2026-12-08 per https://research.meta.ai/blog/muse-ember-1-1
+		// (read 2026-12-14).
+		Life: catalog.Lifecycle{Available: catalog.MustDate("2026-12-08")},
+		// https://dev.meta.ai/docs/pricing-rate-limits (read 2026-12-21) — Standard
+		// mode, the same rate at any context length. The free launch period
+		// ended at 11:59pm Pacific Time on 2026-12-15.
+		Pricing: pricing.FlatInfo(0.07, 0.35, 0.002),
 	}}
 }

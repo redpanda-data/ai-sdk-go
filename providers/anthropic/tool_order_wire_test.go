@@ -67,7 +67,10 @@ func TestRegistryToolOrderIsStableOnTheWire(t *testing.T) {
 			require.NoError(t, reg.Register(fakeTool{name: n}))
 		}
 
-		order, _ := serializedRequest(t, m, reg.List())
+		defs, err := reg.List(t.Context())
+		require.NoError(t, err)
+
+		order, _ := serializedRequest(t, m, defs)
 
 		return strings.Join(order, ",")
 	}
@@ -156,6 +159,6 @@ func (f fakeTool) Definition() llm.ToolDefinition {
 	}
 }
 
-func (fakeTool) Execute(context.Context, json.RawMessage) (json.RawMessage, error) {
-	return json.RawMessage(`{}`), nil
+func (fakeTool) Execute(context.Context, json.RawMessage) (tool.Result, error) {
+	return tool.Result{Output: json.RawMessage(`{}`)}, nil
 }

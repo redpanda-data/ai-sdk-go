@@ -43,6 +43,8 @@ go.work.sum
 # Binaries left behind by `task examples:build`
 /examples/*/agent_as_tool
 /examples/*/agent_hooks
+/examples/*/agent_interceptors
+/examples/*/lazy_tools
 /examples/*/web_research_agent
 
 # Binary left behind by `go build` in the Vercel conformance test server

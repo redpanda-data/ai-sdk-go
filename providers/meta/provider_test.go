@@ -32,7 +32,7 @@ func TestMuseSpark13Catalog(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, llm.ProviderID("meta"), p.Name())
 	assert.Equal(t, "https://api.meta.ai/v1", p.transport.BaseURL)
-	require.Len(t, p.Catalog().All(), 3)
+	require.Len(t, p.Catalog().All(), 4)
 	o, ok := p.Catalog().Lookup("muse-spark-1.3")
 	require.True(t, ok)
 	assert.Equal(t, catalog.ModelID("meta/muse-spark-1.3"), o.Model)
@@ -102,6 +102,7 @@ func TestOutputBudgetFollowsEachModel(t *testing.T) {
 		{ModelMuseSpark13, 32_768},
 		{ModelMuseWonder10, 32_768},
 		{ModelMuseEmber10, 524_288},
+		{ModelMuseEmber11, 524_288},
 	}
 
 	for _, tt := range tests {
@@ -138,6 +139,22 @@ func TestDeclaredParametersAccepted(t *testing.T) {
 		if assert.True(t, ok, "unsupported advertised parameter: %s", param) {
 			_, err := p.NewModel(ModelMuseSpark13, option)
 			assert.NoError(t, err, param)
+		}
+	}
+}
+
+// TestEveryListedEffortPassesSetup checks each effort a Meta entry lists
+// passes setup, including openai.WithReasoningEffort's own switch.
+func TestEveryListedEffortPassesSetup(t *testing.T) {
+	t.Parallel()
+
+	p, err := NewProvider("test-key")
+	require.NoError(t, err)
+
+	for _, offering := range Catalog().All() {
+		for _, effort := range offering.Reasoning.Efforts {
+			_, err := p.NewModel(offering.ID, openai.WithReasoningEffort(effort))
+			assert.NoError(t, err, "%s: %s", offering.ID, effort)
 		}
 	}
 }

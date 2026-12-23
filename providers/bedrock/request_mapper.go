@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
@@ -27,12 +28,17 @@ import (
 
 	"github.com/redpanda-data/ai-sdk-go/catalog"
 	"github.com/redpanda-data/ai-sdk-go/internal/jsonschema"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolname"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
 // RequestMapper handles conversion from llm.Request to Bedrock Converse API format.
 type RequestMapper struct {
 	config *Config
+
+	// noImageInput is set for models that cannot take images in a tool result.
+	noImageInput bool
 }
 
 // NewRequestMapper creates a new RequestMapper with the given configuration.
@@ -94,7 +100,7 @@ type converseParams struct {
 
 // buildConverseParams resolves all common request parameters once.
 func (rm *RequestMapper) buildConverseParams(req *llm.Request) (*converseParams, error) {
-	messages, system, err := rm.mapMessages(req.Messages)
+	messages, system, err := rm.mapMessages(req.Messages, toolDefinitionNames(req.Tools))
 	if err != nil {
 		return nil, fmt.Errorf("%w: message mapping failed: %w", llm.ErrRequestMapping, err)
 	}
@@ -278,9 +284,14 @@ func (rm *RequestMapper) buildThinkingFields() map[string]any {
 // TODO: only text/tool/reasoning parts are mapped. The catalog
 // advertises image (and on some models audio/video/document) input
 // because the models accept it; llm.Part has no binary part yet.
-func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]types.Message, []types.SystemContentBlock, error) {
+func (rm *RequestMapper) mapMessages(messages []llm.Message, toolNames map[string]struct{}) ([]types.Message, []types.SystemContentBlock, error) {
 	var apiMessages []types.Message
 	var system []types.SystemContentBlock
+
+	var images toolimage.Selection
+	if !rm.noImageInput {
+		images = toolimage.Select(messages)
+	}
 
 	for _, msg := range messages {
 		switch msg.Role {
@@ -294,7 +305,7 @@ func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]types.Message, [
 			}
 
 		case llm.RoleUser:
-			apiMsg, err := rm.mapUserMessage(msg)
+			apiMsg, err := rm.mapUserMessage(msg, images)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -302,7 +313,7 @@ func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]types.Message, [
 			apiMessages = append(apiMessages, apiMsg)
 
 		case llm.RoleAssistant:
-			apiMsg, err := rm.mapAssistantMessage(msg)
+			apiMsg, err := rm.mapAssistantMessage(msg, toolNames)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -331,8 +342,18 @@ func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]types.Message, [
 	return apiMessages, system, nil
 }
 
+// toolDefinitionNames returns the names of the request's tool definitions.
+func toolDefinitionNames(tools []llm.ToolDefinition) map[string]struct{} {
+	names := make(map[string]struct{}, len(tools))
+	for _, t := range tools {
+		names[t.Name] = struct{}{}
+	}
+
+	return names
+}
+
 // mapUserMessage converts a user message to Bedrock Converse format.
-func (rm *RequestMapper) mapUserMessage(msg llm.Message) (types.Message, error) {
+func (rm *RequestMapper) mapUserMessage(msg llm.Message, images toolimage.Selection) (types.Message, error) {
 	apiMsg := types.Message{
 		Role: types.ConversationRoleUser,
 	}
@@ -346,7 +367,7 @@ func (rm *RequestMapper) mapUserMessage(msg llm.Message) (types.Message, error) 
 
 		case *llm.ToolResponsePart:
 			apiMsg.Content = append(apiMsg.Content, &types.ContentBlockMemberToolResult{
-				Value: rm.mapToolResultBlock(p),
+				Value: mapToolResultBlock(p, images),
 			})
 
 		default:
@@ -358,7 +379,7 @@ func (rm *RequestMapper) mapUserMessage(msg llm.Message) (types.Message, error) 
 }
 
 // mapAssistantMessage converts an assistant message to Bedrock Converse format.
-func (rm *RequestMapper) mapAssistantMessage(msg llm.Message) (types.Message, error) {
+func (rm *RequestMapper) mapAssistantMessage(msg llm.Message, toolNames map[string]struct{}) (types.Message, error) {
 	apiMsg := types.Message{
 		Role: types.ConversationRoleAssistant,
 	}
@@ -380,8 +401,10 @@ func (rm *RequestMapper) mapAssistantMessage(msg llm.Message) (types.Message, er
 			apiMsg.Content = append(apiMsg.Content, &types.ContentBlockMemberToolUse{
 				Value: types.ToolUseBlock{
 					ToolUseId: aws.String(p.ID),
-					Name:      aws.String(p.Name),
-					Input:     document.NewLazyDocument(input),
+					// A model can emit a name that Converse rejects; replaying it
+					// verbatim would fail every later request of the session.
+					Name:  aws.String(toolname.ReplayAvoiding(p.Name, toolNames)),
+					Input: document.NewLazyDocument(input),
 				},
 			})
 
@@ -451,7 +474,7 @@ func (rm *RequestMapper) mapAssistantMessage(msg llm.Message) (types.Message, er
 }
 
 // mapToolResultBlock converts a tool response to a Bedrock ToolResultBlock.
-func (rm *RequestMapper) mapToolResultBlock(resp *llm.ToolResponsePart) types.ToolResultBlock {
+func mapToolResultBlock(resp *llm.ToolResponsePart, images toolimage.Selection) types.ToolResultBlock {
 	block := types.ToolResultBlock{
 		ToolUseId: aws.String(resp.ID),
 	}
@@ -466,7 +489,31 @@ func (rm *RequestMapper) mapToolResultBlock(resp *llm.ToolResponsePart) types.To
 		&types.ToolResultContentBlockMemberText{Value: string(resp.Result)},
 	}
 
+	for _, note := range images.Notes(resp) {
+		block.Content = append(block.Content, &types.ToolResultContentBlockMemberText{Value: note})
+	}
+
+	for _, img := range images.Images(resp) {
+		block.Content = append(block.Content, &types.ToolResultContentBlockMemberImage{Value: types.ImageBlock{
+			Format: bedrockImageFormats[img.MIMEType],
+			Source: &types.ImageSourceMemberBytes{Value: img.Data},
+		}})
+	}
+
 	return block
+}
+
+// acceptsToolResultImages reports whether Converse takes images in this model's
+// tool results; the SDK documents it for Amazon Nova and Anthropic Claude only.
+func acceptsToolResultImages(apiModelID string) bool {
+	return strings.Contains(apiModelID, "anthropic.claude") || strings.Contains(apiModelID, "amazon.nova")
+}
+
+var bedrockImageFormats = map[string]types.ImageFormat{
+	"image/png":  types.ImageFormatPng,
+	"image/jpeg": types.ImageFormatJpeg,
+	"image/gif":  types.ImageFormatGif,
+	"image/webp": types.ImageFormatWebp,
 }
 
 // mapToolConfig converts tool definitions and choice to Bedrock ToolConfiguration.

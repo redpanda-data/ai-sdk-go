@@ -20,6 +20,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -245,6 +246,78 @@ func TestNewModel_ReasoningEffortReachesRequest(t *testing.T) {
 	}
 }
 
+// TestNewModel_ThinkingBudget checks WithThinkingBudget reaches a Claude
+// request as an enabled thinking block, and is refused for Gemini, for a
+// Claude model without a budget, and below Anthropic's 1024-token minimum.
+func TestNewModel_ThinkingBudget(t *testing.T) {
+	t.Parallel()
+
+	fake := newFakeVertex(t, "application/json", claudeResponse)
+
+	m, err := newGatewayProvider(t, fake).NewModel(vertex.ModelClaudeHaiku45, vertex.WithThinkingBudget(4096))
+	require.NoError(t, err)
+
+	_, err = m.Generate(context.Background(), hello())
+	require.NoError(t, err)
+
+	body := fake.only(t).Body
+	assert.Equal(t, "enabled", gjson.Get(body, "thinking.type").String())
+	assert.Equal(t, int64(4096), gjson.Get(body, "thinking.budget_tokens").Int())
+
+	for _, tc := range []struct {
+		name   string
+		model  string
+		tokens int64
+		want   string
+	}{
+		{name: "gemini", model: vertex.ModelGemini35Flash, tokens: 4096, want: "not a thinking budget"},
+		{name: "claude without a budget", model: vertex.ModelClaudeSonnet5, tokens: 4096, want: "thinking_budget"},
+		{name: "below the minimum", model: vertex.ModelClaudeHaiku45, tokens: 512, want: "at least 1024"},
+		{name: "no room for an answer", model: vertex.ModelClaudeHaiku45, tokens: 64000, want: "no room for an answer"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := newGatewayProvider(t, newFakeVertex(t, "application/json", claudeResponse)).
+				NewModel(tc.model, vertex.WithThinkingBudget(tc.tokens))
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+}
+
+// TestNewModel_ThinkingBudgetBelowMaxTokens checks a budget at or above the
+// default max_tokens still leaves max_tokens above the budget, as Claude
+// requires.
+func TestNewModel_ThinkingBudgetBelowMaxTokens(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		budget        int64
+		wantMaxTokens int64
+	}{
+		{budget: 4096, wantMaxTokens: 16384},
+		{budget: 16384, wantMaxTokens: 20480},
+		{budget: 62000, wantMaxTokens: 64000},
+	} {
+		t.Run(strconv.FormatInt(tc.budget, 10), func(t *testing.T) {
+			t.Parallel()
+
+			fake := newFakeVertex(t, "text/event-stream", claudeStream)
+
+			m, err := newGatewayProvider(t, fake).NewModel(vertex.ModelClaudeHaiku45, vertex.WithThinkingBudget(tc.budget))
+			require.NoError(t, err)
+
+			for _, err := range m.GenerateEvents(context.Background(), hello()) {
+				require.NoError(t, err)
+			}
+
+			body := fake.only(t).Body
+			assert.Equal(t, tc.budget, gjson.Get(body, "thinking.budget_tokens").Int())
+			assert.Equal(t, tc.wantMaxTokens, gjson.Get(body, "max_tokens").Int())
+		})
+	}
+}
+
 type hostRecorder struct{ origin string }
 
 func (h *hostRecorder) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -426,6 +499,26 @@ func TestNewModel_ClaudeThroughGateway(t *testing.T) {
 	assert.Empty(t, got.RawQuery, "the Anthropic SDK's ?beta=true is not a Vertex parameter")
 	assert.False(t, gjson.Get(got.Body, "model").Exists(), "Vertex takes the model from the path and refuses it in the body")
 	assert.Equal(t, "vertex-2023-10-16", gjson.Get(got.Body, "anthropic_version").String())
+}
+
+// Vertex answers a multi-megabyte Claude body whose anthropic_version comes
+// last with 404 "Publisher model ... was not found", not the 400 "prompt is
+// too long" that maps to llm.ErrContextOverflow (claude-sonnet-5, global,
+// 2026-12-07). With anthropic_version first it answers the 400.
+func TestNewModel_ClaudeSendsAnthropicVersionFirst(t *testing.T) {
+	t.Parallel()
+
+	fake := newFakeVertex(t, "application/json", claudeResponse)
+	m := newGatewayClaude(t, fake)
+
+	_, err := m.Generate(context.Background(), hello())
+	require.NoError(t, err)
+
+	got := fake.only(t)
+	assert.True(t, strings.HasPrefix(got.Body, `{"anthropic_version":"vertex-2023-10-16",`),
+		"anthropic_version must be the body's first field, got %.80s", got.Body)
+	assert.Equal(t, 1, strings.Count(got.Body, `"anthropic_version"`))
+	assert.True(t, gjson.Valid(got.Body))
 }
 
 func TestNewModel_ClaudeInvokedModelIDIsVertexOffering(t *testing.T) {
@@ -625,4 +718,34 @@ func TestNewModel_ClaudeIgnoresAmbientAnthropicKey(t *testing.T) {
 	got := fake.only(t)
 	assert.Empty(t, got.APIKey)
 	assert.Equal(t, "Bearer tenant-token", got.Authorization)
+}
+
+// TestNewModel_EveryListedEffortReachesRequest checks each effort a Vertex
+// entry lists reaches its request: Gemini's thinkingLevel, which goes through
+// providers/google's geminiThinkingLevels, or Claude's output_config.effort.
+// An effort the Gemini table lacks would otherwise be left off silently.
+func TestNewModel_EveryListedEffortReachesRequest(t *testing.T) {
+	t.Parallel()
+
+	for _, offering := range vertex.Catalog().All() {
+		for _, effort := range offering.Reasoning.Efforts {
+			t.Run(offering.ID+"/"+string(effort), func(t *testing.T) {
+				t.Parallel()
+
+				response, path, want := claudeResponse, "output_config.effort", string(effort)
+				if strings.HasPrefix(offering.ID, "gemini") {
+					response, path, want = geminiResponse, "generationConfig.thinkingConfig.thinkingLevel", strings.ToUpper(string(effort))
+				}
+
+				fake := newFakeVertex(t, "application/json", response)
+
+				m, err := newGatewayProvider(t, fake).NewModel(offering.ID, vertex.WithReasoningEffort(effort))
+				require.NoError(t, err)
+
+				_, err = m.Generate(context.Background(), hello())
+				require.NoError(t, err)
+				assert.Equal(t, want, gjson.Get(fake.only(t).Body, path).String())
+			})
+		}
+	}
 }

@@ -18,5 +18,5 @@ const (
 	// TestModelName is the model to use for integration tests.
 	TestModelName = "gemini-3.8-flash"
 	// TestReasoningModelName is the model for reasoning tests.
-	TestReasoningModelName = "gemini-4-argon"
+	TestReasoningModelName = "gemini-4-carbon"
 )

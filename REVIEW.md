@@ -118,6 +118,14 @@ Words the PR body uses:
   commit or a `.github/` change, the run stops updating the PR and comments
   why. Later runs don't read PR comments.
 
+Each push to the bot PR is posted in the team's Slack channel, with the PR
+body's counts. To take a PR, react with :eyes: to its post and add yourself as
+a reviewer; the bot requests no one, so the PR is open to anyone. A failed
+run, a run that stopped before its push, and a run that pushed nothing but has
+open questions are posted there too. A run from another branch posts only its
+failures and stops, unless it was started with `post_test_pr`, and each of its
+posts opens with a note that it's a test.
+
 To review one:
 
 - Check each row in "Changes" against the page it cites, and each offering in
@@ -133,14 +141,21 @@ To review one:
   row covers needs a new rule.
 - Settle each question in "Open questions" as its Decide line says, or record a
   decision in `.github/reconcile-models/decisions.yaml`, in a PR to the base
-  branch. A decision stops the question coming back. You may also merge with a
-  question open; the next run asks it again.
+  branch. A decision stops the question coming back. For a gap the SDK can't
+  fill yet, record a `hold` that names the question's rule; the PR that adds
+  the support deletes it. You may also merge with a question open; the next
+  run asks it again.
 - In "Held by decisions", each value should still match its entry in
-  `.github/reconcile-models/decisions.yaml`.
+  `.github/reconcile-models/decisions.yaml`. The line that counts recorded
+  decisions also names any decision that names a rule, on a model the
+  catalogue carries, and answered no question this run. A run can miss a
+  question, so delete it only if its reason no longer holds.
 - Approve a move in "Routing changes" only if every caller of that name can
   take the new profile and its price.
 - Read the files under "Code changed" as code before marking the PR ready: that
   runs them with secrets.
-- When `TestLiveTestModelsAreCurrent` fails once the PR is ready, push the swap
-  it prints onto this same PR, so the date and the swap merge together. Later
-  runs carry it onto each rebuild while it still applies exactly.
+- Each live-test setting the body lists under **Before you mark it ready** is a
+  swap `TestLiveTestModelsAreCurrent` asks for, and the full Test job fails on
+  it once the PR is ready. Push the swap onto this same PR, so the date and the
+  swap merge together. Later runs carry it onto each rebuild while it still
+  applies exactly, and may still list the setting.

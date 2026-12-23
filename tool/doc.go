@@ -21,7 +21,8 @@
 //	registry := tool.NewRegistry(tool.RegistryConfig{})
 //	registry.Register(myTool, tool.WithTimeout(30*time.Second))
 //
-// Tool is the basic interface - implement Definition and Execute.
+// Implement [Tool] with Definition and Execute. Use [JSONResult] to encode
+// a Go value, or construct a [Result] with JSON output and named attachments.
 //
 // Tools integrate with LLMs via the llm package's wire protocol types
 // (ToolDefinition, ToolRequest, ToolResponse). The registry provides

@@ -21,6 +21,7 @@ package tokens
 import (
 	"encoding/json"
 
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
@@ -31,6 +32,9 @@ const (
 
 	// PerMessageOverhead covers per-message framing (role, delimiters).
 	PerMessageOverhead = 5
+
+	// UndecodableImage is charged for an image whose dimensions cannot be read.
+	UndecodableImage = toolimage.UndecodableImageTokens
 )
 
 // Text estimates tokens for a string, rounding up.
@@ -90,7 +94,7 @@ func Part(part llm.Part) int {
 			return 0
 		}
 
-		return Text(p.Name) + Text(string(p.Result))
+		return Text(p.Name) + Text(string(p.Result)) + toolimage.EstimateTokens(p.Attachments)
 
 	default:
 		raw, err := json.Marshal(part)
@@ -100,6 +104,12 @@ func Part(part llm.Part) int {
 
 		return Text(string(raw))
 	}
+}
+
+// Attachment estimates tokens for one attachment. Omitted or empty attachments
+// cost zero tokens.
+func Attachment(att llm.Attachment) int {
+	return toolimage.EstimateAttachmentTokens(att)
 }
 
 // Message estimates tokens for one message including framing overhead.
