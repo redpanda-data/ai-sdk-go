@@ -43,7 +43,7 @@ type batchPictureTool struct {
 	data []llm.Attachment
 }
 
-func (p *batchPictureTool) ExecuteResult(context.Context, json.RawMessage) (tool.Result, error) {
+func (p *batchPictureTool) Execute(context.Context, json.RawMessage) (tool.Result, error) {
 	return tool.Result{Output: json.RawMessage("{}"), Attachments: p.data}, nil
 }
 

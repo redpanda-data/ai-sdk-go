@@ -120,27 +120,27 @@ Use only known values and relationships. Ask for missing information instead of 
 	}
 }
 
-func (*chartTool) Execute(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+func (*chartTool) Execute(ctx context.Context, args json.RawMessage) (tool.Result, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return tool.Result{}, err
 	}
 
 	if len(args) > MaxInputBytes {
-		return nil, fmt.Errorf("chart input exceeds %d bytes", MaxInputBytes)
+		return tool.Result{}, fmt.Errorf("chart input exceeds %d bytes", MaxInputBytes)
 	}
 
 	if err := validateChartJSON(args); err != nil {
-		return nil, fmt.Errorf("invalid chart JSON: %w", err)
+		return tool.Result{}, fmt.Errorf("invalid chart JSON: %w", err)
 	}
 
 	var value any
 	if err := json.Unmarshal(args, &value); err != nil {
-		return nil, fmt.Errorf("invalid chart JSON: %w", err)
+		return tool.Result{}, fmt.Errorf("invalid chart JSON: %w", err)
 	}
 
 	schemas, err := resolvedChartSchemas()
 	if err != nil {
-		return nil, fmt.Errorf("resolve chart schema: %w", err)
+		return tool.Result{}, fmt.Errorf("resolve chart schema: %w", err)
 	}
 
 	object, _ := value.(map[string]any)
@@ -153,39 +153,39 @@ func (*chartTool) Execute(ctx context.Context, args json.RawMessage) (json.RawMe
 	}
 
 	if err := schema.Validate(value); err != nil {
-		return nil, fmt.Errorf("invalid chart input: %w", err)
+		return tool.Result{}, fmt.Errorf("invalid chart input: %w", err)
 	}
 
 	var input Input
 	if err := json.Unmarshal(args, &input); err != nil {
-		return nil, fmt.Errorf("decode chart input: %w", err)
+		return tool.Result{}, fmt.Errorf("decode chart input: %w", err)
 	}
 
 	if strings.TrimSpace(input.Name) == "" || strings.TrimSpace(input.Description) == "" {
-		return nil, errors.New("chart name and description must not be blank")
+		return tool.Result{}, errors.New("chart name and description must not be blank")
 	}
 
 	input.Chart, err = normalizeChart(input.Chart)
 	if err != nil {
-		return nil, fmt.Errorf("normalize chart: %w", err)
+		return tool.Result{}, fmt.Errorf("normalize chart: %w", err)
 	}
 
 	if err := validateChartSemantics(input.Chart); err != nil {
-		return nil, fmt.Errorf("invalid chart: %w", err)
+		return tool.Result{}, fmt.Errorf("invalid chart: %w", err)
 	}
 
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return tool.Result{}, err
 	}
 
 	output, err := json.Marshal(Output{ArtifactID: "plot-" + xid.New().String(), MimeType: MediaType, Name: input.Name, Description: input.Description, Chart: input.Chart})
 	if err != nil {
-		return nil, err
+		return tool.Result{}, err
 	}
 
 	if len(output) > MaxOutputBytes {
-		return nil, fmt.Errorf("encoded chart output exceeds %d bytes; reduce samples or label lengths", MaxOutputBytes)
+		return tool.Result{}, fmt.Errorf("encoded chart output exceeds %d bytes; reduce samples or label lengths", MaxOutputBytes)
 	}
 
-	return output, nil
+	return tool.Result{Output: output}, nil
 }

@@ -673,7 +673,7 @@ func TestRegistryRetiredSessionIsNotReusedWhileLeased(t *testing.T) {
 
 			result, err := call.Execute(alice, retirementArgs("replacement"))
 			require.NoError(t, err, "a new caller must reconnect instead of receiving the retired session another call still leases")
-			assert.Contains(t, string(result), "alice|Bearer alice:one|replacement")
+			assert.Contains(t, string(result.Output), "alice|Bearer alice:one|replacement")
 			assert.Equal(t, 2, peer.handshakesOf("alice"), "the replacement performs exactly one new handshake")
 
 			close(hold.release)
@@ -689,7 +689,7 @@ func TestRegistryRetiredSessionIsNotReusedWhileLeased(t *testing.T) {
 
 			again, err := call.Execute(alice, retirementArgs("after"))
 			require.NoError(t, err, "the replacement must survive the old entry's last release")
-			assert.Contains(t, string(again), "alice|Bearer alice:one|after")
+			assert.Contains(t, string(again.Output), "alice|Bearer alice:one|after")
 			assert.Equal(t, 2, peer.handshakesOf("alice"))
 
 			assert.Empty(t, peer.executionsOf("lost"), "the failed call never reached the tool")
@@ -858,8 +858,8 @@ func TestRegistryRetirementSamePartitionCallers(t *testing.T) {
 					op := fmt.Sprintf("fresh-%d", i)
 
 					out, err := call.Execute(alice, retirementArgs(op))
-					if err == nil && !strings.Contains(string(out), "alice|Bearer alice:one|"+op) {
-						err = fmt.Errorf("unexpected result %s", out)
+					if err == nil && !strings.Contains(string(out.Output), "alice|Bearer alice:one|"+op) {
+						err = fmt.Errorf("unexpected result %s", out.Output)
 					}
 
 					results <- err
@@ -1009,7 +1009,7 @@ func TestRegistryRetirementOrdinaryFailuresKeepSession(t *testing.T) {
 
 				out, err := call.Execute(alice, retirementArgs(fmt.Sprintf("ok-%d", i)))
 				require.NoError(t, err, "%s must leave the session usable", tc.op)
-				assert.Contains(t, string(out), fmt.Sprintf("alice|Bearer alice:one|ok-%d", i))
+				assert.Contains(t, string(out.Output), fmt.Sprintf("alice|Bearer alice:one|ok-%d", i))
 
 				current, _ := retirementEntry(registry, "alice")
 				require.Same(t, original, current, "%s must not retire the session", tc.op)
@@ -1067,8 +1067,8 @@ func TestRegistryRetirementHoldsCapacity(t *testing.T) {
 
 			go func() {
 				out, err := call.Execute(alice, retirementArgs("waiter"))
-				if err == nil && !strings.Contains(string(out), "alice|Bearer alice:one|waiter") {
-					err = fmt.Errorf("unexpected result %s", out)
+				if err == nil && !strings.Contains(string(out.Output), "alice|Bearer alice:one|waiter") {
+					err = fmt.Errorf("unexpected result %s", out.Output)
 				}
 
 				waiter <- err
@@ -1133,13 +1133,13 @@ func TestRegistryRetirementChurn(t *testing.T) {
 				op := fmt.Sprintf("replacement-%d", round)
 				out, err := calls[owner].Execute(caller, retirementArgs(op))
 				require.NoError(t, err, "round %d", round)
-				assert.Contains(t, string(out), owner+"|Bearer "+owner+":one|"+op)
+				assert.Contains(t, string(out.Output), owner+"|Bearer "+owner+":one|"+op)
 
 				other := owners[(round+1)%2]
 				otherOp := fmt.Sprintf("other-%d", round)
 				out, err = calls[other].Execute(retirementCaller(ctx, other, "one"), retirementArgs(otherOp))
 				require.NoError(t, err, "round %d", round)
-				assert.Contains(t, string(out), other+"|Bearer "+other+":one|"+otherOp)
+				assert.Contains(t, string(out.Output), other+"|Bearer "+other+":one|"+otherOp)
 
 				close(hold.release)
 				retirementHeldResult(t, legacy, retirementReceive(ctx, t, held, "the held call"))
@@ -1319,7 +1319,7 @@ func TestRegistryRetirementPeerCountsEachLostSessionOnce(t *testing.T) {
 
 	out, err := call.Execute(alice, retirementArgs("replacement"))
 	require.NoError(t, err)
-	assert.Contains(t, string(out), "alice|Bearer alice:one|replacement")
+	assert.Contains(t, string(out.Output), "alice|Bearer alice:one|replacement")
 
 	stats = peer.stats()
 	assert.Equal(t, 2, stats.Handshakes)

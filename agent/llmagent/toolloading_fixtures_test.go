@@ -49,7 +49,7 @@ type stubTool struct {
 
 func (t *stubTool) Definition() llm.ToolDefinition { return t.def }
 
-func (t *stubTool) Execute(_ context.Context, args json.RawMessage) (json.RawMessage, error) {
+func (t *stubTool) Execute(_ context.Context, args json.RawMessage) (tool.Result, error) {
 	t.calls.Add(1)
 
 	t.mu.Lock()
@@ -57,10 +57,10 @@ func (t *stubTool) Execute(_ context.Context, args json.RawMessage) (json.RawMes
 	t.mu.Unlock()
 
 	if t.result != nil {
-		return t.result, nil
+		return tool.Result{Output: t.result}, nil
 	}
 
-	return json.RawMessage(`{"ok":true}`), nil
+	return tool.Result{Output: json.RawMessage(`{"ok":true}`)}, nil
 }
 
 func (t *stubTool) arguments() []json.RawMessage {

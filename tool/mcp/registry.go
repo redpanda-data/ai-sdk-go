@@ -346,23 +346,10 @@ func (t *registryTool) Definition() llm.ToolDefinition {
 	return def
 }
 
-var _ tool.ResultTool = (*registryTool)(nil)
+var _ tool.Tool = (*registryTool)(nil)
 
-// Execute replaces the result's binary attachment blocks with text notes; use
-// ExecuteResult to retain them as attachments.
-func (t *registryTool) Execute(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
-	res, err := t.execute(ctx, args, false)
-
-	return res.Output, err
-}
-
-// ExecuteResult returns the result's supported binary blocks as attachments,
-// leaving a named text note in each one's place in the JSON output.
-func (t *registryTool) ExecuteResult(ctx context.Context, args json.RawMessage) (tool.Result, error) {
-	return t.execute(ctx, args, true)
-}
-
-func (t *registryTool) execute(ctx context.Context, args json.RawMessage, keepAttachments bool) (tool.Result, error) {
+// Execute returns the full MCP result object with supported images extracted.
+func (t *registryTool) Execute(ctx context.Context, args json.RawMessage) (tool.Result, error) {
 	ctx, end, err := t.registry.begin(ctx)
 	if err != nil {
 		return tool.Result{}, err
@@ -401,13 +388,7 @@ func (t *registryTool) execute(ctx context.Context, args json.RawMessage, keepAt
 		return tool.Result{}, fmt.Errorf("mcp: call tool: %w", err)
 	}
 
-	// An error result reaches the model without attachments.
-	var attachments []llm.Attachment
-	if keepAttachments && !result.IsError {
-		attachments = extractAttachments(result)
-	} else {
-		dropAttachments(result)
-	}
+	attachments := extractAttachments(result)
 
 	payload, err := json.Marshal(result)
 	if err != nil {

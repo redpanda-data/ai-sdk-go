@@ -380,7 +380,7 @@ func (*pagedTool) Definition() llm.ToolDefinition {
 	}
 }
 
-func (p *pagedTool) Execute(_ context.Context, args json.RawMessage) (json.RawMessage, error) {
+func (p *pagedTool) Execute(_ context.Context, args json.RawMessage) (tool.Result, error) {
 	var in struct {
 		Page int `json:"page"`
 	}
@@ -392,7 +392,7 @@ func (p *pagedTool) Execute(_ context.Context, args json.RawMessage) (json.RawMe
 
 	time.Sleep(time.Duration(jitter) * time.Millisecond)
 
-	return json.Marshal(map[string]string{
+	return tool.JSONResult(map[string]string{
 		"data": strings.Repeat(fmt.Sprintf("page%d ", in.Page), (2_000+in.Page*500)*4/7),
 	})
 }

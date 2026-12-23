@@ -151,8 +151,10 @@ func (m *mockRegistry) Execute(ctx context.Context, req *llm.ToolRequestPart) (*
 	}
 
 	return &llm.ToolResponsePart{
-		Name:   req.Name,
-		Result: result,
+		Name:        req.Name,
+		ID:          req.ID,
+		Result:      result.Output,
+		Attachments: result.Attachments,
 	}, nil
 }
 
@@ -387,7 +389,7 @@ func TestExecuteToolEmptyArgumentsSentAsObject(t *testing.T) {
 
 			result, err := client.ExecuteTool(ctx, "test-server__echo", tc.args)
 			require.NoError(t, err)
-			assert.Contains(t, string(result), "args-object",
+			assert.Contains(t, string(result.Output), "args-object",
 				"server must receive {}, not null/absent arguments")
 		})
 	}
@@ -538,5 +540,5 @@ func TestExecuteToolIsErrorReturnsResultError(t *testing.T) {
 	var resultErr *tool.ResultError
 	require.ErrorAs(t, err, &resultErr)
 	assert.Contains(t, string(resultErr.Result), "HTTP 400: missing field q")
-	assert.Equal(t, resultErr.Result, result, "the content is returned alongside the error")
+	assert.Equal(t, resultErr.Result, result.Output, "the content is returned alongside the error")
 }

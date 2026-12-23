@@ -67,14 +67,6 @@ func (c *clientImpl) ListTools(context.Context) ([]llm.ToolDefinition, error) {
 	return tools, nil
 }
 
-type attachmentMode int
-
-const (
-	attachmentsRaw attachmentMode = iota
-	attachmentsDrop
-	attachmentsExtract
-)
-
 // ExecuteTool executes a tool on the MCP server.
 //
 // The toolName should be the namespaced name from ListTools() (e.g., "github__create-issue").
@@ -84,18 +76,7 @@ const (
 //
 //	tools, _ := client.ListTools(ctx)
 //	result, _ := client.ExecuteTool(ctx, tools[0].Name, argsJSON)
-func (c *clientImpl) ExecuteTool(ctx context.Context, toolName string, args json.RawMessage) (json.RawMessage, error) {
-	res, err := c.executeTool(ctx, toolName, args, attachmentsRaw)
-
-	return res.Output, err
-}
-
-// ExecuteToolResult implements [ResultExecutor].
-func (c *clientImpl) ExecuteToolResult(ctx context.Context, toolName string, args json.RawMessage) (tool.Result, error) {
-	return c.executeTool(ctx, toolName, args, attachmentsExtract)
-}
-
-func (c *clientImpl) executeTool(ctx context.Context, toolName string, args json.RawMessage, mode attachmentMode) (tool.Result, error) {
+func (c *clientImpl) ExecuteTool(ctx context.Context, toolName string, args json.RawMessage) (tool.Result, error) {
 	end, err := c.beginOp()
 	if err != nil {
 		return tool.Result{}, err
@@ -164,18 +145,12 @@ func (c *clientImpl) executeTool(ctx context.Context, toolName string, args json
 		return tool.Result{}, fmt.Errorf("tool %q execution failed: %w", toolName, err)
 	}
 
-	// An error result reaches the model without attachments; direct ExecuteTool
-	// callers (attachmentsRaw) receive the unmodified MCP content array.
-	var attachments []llm.Attachment
-
-	received := countAttachments(result)
-
-	switch {
-	case mode == attachmentsExtract && !result.IsError:
-		attachments = extractAttachments(result)
-	case mode != attachmentsRaw:
-		dropAttachments(result)
+	var dropped int
+	if result.IsError {
+		dropped = countAttachments(result)
 	}
+
+	attachments := extractAttachments(result)
 
 	content, err := json.Marshal(result.Content)
 	if err != nil {
@@ -186,7 +161,7 @@ func (c *clientImpl) executeTool(ctx context.Context, toolName string, args json
 		c.logger.Debug("tool execution returned error",
 			"tool", toolName,
 			"serverID", c.serverID,
-			"attachmentsDropped", received)
+			"attachmentsDropped", dropped)
 
 		return tool.Result{Output: content}, &tool.ResultError{Result: content}
 	}
@@ -522,8 +497,8 @@ type toolWrapper struct {
 	serverToolName string // original name on the MCP server (pre-namespace)
 }
 
-// Ensure toolWrapper implements tool.ResultTool at compile time.
-var _ tool.ResultTool = (*toolWrapper)(nil)
+// Ensure toolWrapper implements tool.Tool at compile time.
+var _ tool.Tool = (*toolWrapper)(nil)
 
 // Definition returns the tool's definition for LLM consumption.
 func (w *toolWrapper) Definition() llm.ToolDefinition {
@@ -533,24 +508,11 @@ func (w *toolWrapper) Definition() llm.ToolDefinition {
 	return w.definition
 }
 
-// Execute forwards the tool execution to the MCP client, replacing binary
-// attachment blocks with text notes; use ExecuteResult to retain attachments.
-func (w *toolWrapper) Execute(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+// Execute forwards the complete result from the MCP client.
+func (w *toolWrapper) Execute(ctx context.Context, args json.RawMessage) (tool.Result, error) {
 	w.mu.RLock()
 	toolName := w.definition.Name
 	w.mu.RUnlock()
 
-	res, err := w.client.executeTool(ctx, toolName, args, attachmentsDrop)
-
-	return res.Output, err
-}
-
-// ExecuteResult forwards the tool execution to the MCP client and returns any
-// supported binary blocks as attachments beside the JSON output.
-func (w *toolWrapper) ExecuteResult(ctx context.Context, args json.RawMessage) (tool.Result, error) {
-	w.mu.RLock()
-	toolName := w.definition.Name
-	w.mu.RUnlock()
-
-	return w.client.ExecuteToolResult(ctx, toolName, args)
+	return w.client.ExecuteTool(ctx, toolName, args)
 }

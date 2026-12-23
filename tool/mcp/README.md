@@ -133,15 +133,15 @@ The contextual registry returns the MCP `CallToolResult` object, including `cont
 `structuredContent` and metadata. MCP `isError` is also reflected in `ToolResponsePart.IsError`.
 Transport and JSON-RPC failures remain errors.
 
-For images and binary embedded resources, choose the execution path that matches the consumer.
+**Breaking change** — `Client.ExecuteTool` and `Tool.Execute` now return `(tool.Result, error)`.
+Read JSON from `result.Output` and images from `result.Attachments`. Wrappers should forward
+the complete result. `Client.ExecuteTool` still uses the content array for `Output`, while a
+tool from the contextual registry uses the full `CallToolResult` object.
 
-- `Registry.Execute` carries supported images in `ToolResponsePart.Attachments` and replaces
-  binary content in the JSON with text references. Unsupported blobs become text notes.
-- Calling `Execute` on a tool from `Registry.Get` returns JSON with notes and no image bytes.
-  Use `tool.ResultTool.ExecuteResult` to retrieve both the JSON and the attachments in one call.
-- The legacy `Client.ExecuteTool` returns the original MCP content array, including base64 data.
-  Clients from `NewClient` also implement `mcp.ResultExecutor`, whose `ExecuteToolResult` returns
-  the JSON with notes and the images as attachments. A type that wraps a `Client` must forward it.
+Both paths replace image blocks and binary embedded resources with text notes in the JSON.
+Supported images move to `Attachments`. The SDK discards unsupported blobs and images from
+failed calls. Applications that previously decoded base64 from the content array must migrate.
+`Registry.Execute` still returns `*llm.ToolResponsePart` with `Result` and `Attachments`.
 
 JSON events and the persistent session store retain attachment metadata and omit the bytes.
 An application that needs screenshots across reloads must keep its own copy.
@@ -419,15 +419,21 @@ client, err := mcp.NewClient(
 Access tools without a registry:
 
 ```go
-// List available tools
+// Use the namespaced name returned by ListTools.
 tools, err := client.ListTools(ctx)
-for _, tool := range tools {
-    fmt.Printf("Tool: %s\n", tool.NamespacedName)
+if err != nil {
+    return err
 }
-
-// Execute a tool
-args := json.RawMessage(`{"query": "example"}`)
-result, err := client.ExecuteTool(ctx, "search", args)
+for _, def := range tools {
+    if def.Name != "github__search" {
+        continue
+    }
+    result, err := client.ExecuteTool(ctx, def.Name, json.RawMessage(`{"query":"example"}`))
+    if err != nil {
+        return err
+    }
+    fmt.Printf("%s (%d attachments)\n", result.Output, len(result.Attachments))
+}
 ```
 
 ## Transport Options
@@ -534,17 +540,17 @@ func main() {
 
     fmt.Printf("Discovered %d tools:\n", len(tools))
     for _, tool := range tools {
-        fmt.Printf("- %s: %s\n", tool.NamespacedName, tool.Description)
+        fmt.Printf("- %s: %s\n", tool.Name, tool.Description)
     }
 
     // Execute a tool
     if len(tools) > 0 {
         args := json.RawMessage(`{}`)
-        result, err := client.ExecuteTool(ctx, tools[0].ServerToolName, args)
+        result, err := client.ExecuteTool(ctx, tools[0].Name, args)
         if err != nil {
             log.Printf("Error executing tool: %v", err)
         } else {
-            fmt.Printf("Result: %s\n", string(result))
+            fmt.Printf("Result: %s\n", string(result.Output))
         }
     }
 }

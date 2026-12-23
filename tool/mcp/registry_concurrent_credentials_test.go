@@ -65,7 +65,7 @@ func TestRegistryConcurrentSamePartitionRequestsRetainCallerCredentials(t *testi
 
 	go func() {
 		result, err := captured.Execute(first, nil)
-		one <- outcome{result: result, err: err}
+		one <- outcome{result: result.Output, err: err}
 	}()
 
 	select {
@@ -78,7 +78,7 @@ func TestRegistryConcurrentSamePartitionRequestsRetainCallerCredentials(t *testi
 
 	go func() {
 		result, err := captured.Execute(second, nil)
-		two <- outcome{result: result, err: err}
+		two <- outcome{result: result.Output, err: err}
 	}()
 
 	select {

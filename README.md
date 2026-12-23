@@ -167,11 +167,15 @@ See [`examples/`](examples/) for full working demos.
 
 ### Tool result attachments
 
-A tool can return an image alongside its JSON output by implementing `tool.ResultTool`.
-The registry calls `ExecuteResult` once. Existing JSON-only tools need no changes.
+`tool.Tool.Execute` returns `(tool.Result, error)`. For JSON-only tools, replace
+`return json.Marshal(value)` with `return tool.JSONResult(value)`. If the JSON is
+already encoded, return `tool.Result{Output: data}, nil`. Wrappers should forward
+the entire result so callers receive any attachments.
+
+A screenshot tool can return a named PNG alongside its JSON output in a single call.
 
 ```go
-func (t screenshotTool) ExecuteResult(ctx context.Context, _ json.RawMessage) (tool.Result, error) {
+func (t screenshotTool) Execute(ctx context.Context, _ json.RawMessage) (tool.Result, error) {
     png, err := t.capture(ctx)
     if err != nil {
         return tool.Result{}, err
@@ -182,11 +186,6 @@ func (t screenshotTool) ExecuteResult(ctx context.Context, _ json.RawMessage) (t
             {Name: "checkout.png", MIMEType: "image/png", Data: png},
         },
     }, nil
-}
-
-func (t screenshotTool) Execute(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
-    result, err := t.ExecuteResult(ctx, args)
-    return result.Output, err
 }
 ```
 

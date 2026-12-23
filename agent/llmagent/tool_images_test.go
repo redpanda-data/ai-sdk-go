@@ -75,11 +75,7 @@ func (*pictureTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{Name: "page", Description: "Reads a page.", Parameters: json.RawMessage(`{"type":"object"}`)}
 }
 
-func (*pictureTool) Execute(context.Context, json.RawMessage) (json.RawMessage, error) {
-	return json.RawMessage(`{}`), nil
-}
-
-func (p *pictureTool) ExecuteResult(context.Context, json.RawMessage) (tool.Result, error) {
+func (p *pictureTool) Execute(context.Context, json.RawMessage) (tool.Result, error) {
 	p.calls++
 
 	return tool.Result{

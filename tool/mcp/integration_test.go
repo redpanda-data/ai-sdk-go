@@ -64,12 +64,12 @@ func TestIntegrationClientLifecycle(t *testing.T) { //nolint:paralleltest // spa
 	echoArgs := json.RawMessage(`{"message":"hello world"}`)
 	result, err := client.ExecuteTool(env.Ctx, toolNames["echo"], echoArgs)
 	require.NoError(t, err)
-	assert.Contains(t, string(result), "hello world")
+	assert.Contains(t, string(result.Output), "hello world")
 
 	addArgs := json.RawMessage(`{"a":5,"b":3}`)
 	result, err = client.ExecuteTool(env.Ctx, toolNames["add"], addArgs)
 	require.NoError(t, err)
-	assert.Contains(t, string(result), "8")
+	assert.Contains(t, string(result.Output), "8")
 
 	require.NoError(t, client.SyncTools(env.Ctx))
 
@@ -104,7 +104,7 @@ func TestIntegrationToolFilter(t *testing.T) { //nolint:paralleltest // spawns M
 	echoArgs := json.RawMessage(`{"message":"hello world"}`)
 	result, err := client.ExecuteTool(env.Ctx, tools[0].Name, echoArgs)
 	require.NoError(t, err)
-	assert.Contains(t, string(result), "hello world")
+	assert.Contains(t, string(result.Output), "hello world")
 }
 
 func TestIntegrationAutoSync(t *testing.T) { //nolint:paralleltest // spawns MCP server process with shared stdin/stdout/lifecycle
@@ -141,7 +141,7 @@ func TestIntegrationWithoutRegistry(t *testing.T) { //nolint:paralleltest // spa
 	echoArgs := json.RawMessage(`{"message":"test"}`)
 	result, err := client.ExecuteTool(env.Ctx, echoTool, echoArgs)
 	require.NoError(t, err)
-	assert.Contains(t, string(result), "test")
+	assert.Contains(t, string(result.Output), "test")
 }
 
 func TestIntegrationShutdownWithInFlightOperations(t *testing.T) { //nolint:paralleltest // spawns MCP server process with shared stdin/stdout/lifecycle
@@ -227,7 +227,7 @@ func TestIntegrationServerRestartRecovers(t *testing.T) { //nolint:paralleltest 
 	firstArgs := json.RawMessage(`{"message":"first"}`)
 	result, err := client.ExecuteTool(ctx, echoTool, firstArgs)
 	require.NoError(t, err)
-	require.Contains(t, string(result), "first")
+	require.Contains(t, string(result.Output), "first")
 
 	harness.StopCurrent()
 	harness.Spawn(t)
@@ -243,7 +243,7 @@ func TestIntegrationServerRestartRecovers(t *testing.T) { //nolint:paralleltest 
 			return false
 		}
 
-		return strings.Contains(string(res), "second")
+		return strings.Contains(string(res.Output), "second")
 	}, 2*time.Second, 80*time.Millisecond, "MCP client did not recover after server restart")
 }
 
@@ -426,5 +426,5 @@ func TestIntegrationExecuteToolMangledName(t *testing.T) { //nolint:paralleltest
 	// the invoked name back.
 	result, err := client.ExecuteTool(ctx, mangled, json.RawMessage(`{}`))
 	require.NoError(t, err)
-	assert.Contains(t, string(result), longName)
+	assert.Contains(t, string(result.Output), longName)
 }

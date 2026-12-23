@@ -281,18 +281,7 @@ func (r *registry) Execute(ctx context.Context, req *llm.ToolRequestPart) (*llm.
 		defer cancel()
 	}
 
-	var (
-		res Result
-		err error
-	)
-
-	if rt, ok := registered.tool.(ResultTool); ok {
-		res, err = rt.ExecuteResult(executeCtx, req.Arguments)
-	} else {
-		var out json.RawMessage
-		out, err = registered.tool.Execute(executeCtx, req.Arguments)
-		res = Result{Output: out}
-	}
+	res, err := registered.tool.Execute(executeCtx, req.Arguments)
 
 	var resultErr *ResultError
 	if errors.As(err, &resultErr) {

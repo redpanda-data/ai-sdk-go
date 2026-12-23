@@ -35,8 +35,8 @@ type deferralTool struct {
 
 func (t *deferralTool) Definition() llm.ToolDefinition { return t.def }
 
-func (*deferralTool) Execute(context.Context, json.RawMessage) (json.RawMessage, error) {
-	return json.RawMessage(`{}`), nil
+func (*deferralTool) Execute(context.Context, json.RawMessage) (tool.Result, error) {
+	return tool.Result{Output: json.RawMessage(`{}`)}, nil
 }
 
 // TestRegistryListOverlaysRegistrationPolicy pins the layering: a tool

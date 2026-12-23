@@ -540,20 +540,21 @@ func (m *mockTool) Definition() llm.ToolDefinition {
 	}
 }
 
-func (m *mockTool) Execute(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+func (m *mockTool) Execute(ctx context.Context, args json.RawMessage) (tool.Result, error) {
 	if m.delay > 0 {
 		select {
 		case <-time.After(m.delay):
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return tool.Result{}, ctx.Err()
 		}
 	}
 
 	if m.execFunc != nil {
-		return m.execFunc(ctx, args)
+		out, err := m.execFunc(ctx, args)
+		return tool.Result{Output: out}, err
 	}
 
-	return json.Marshal(map[string]string{"result": "success"})
+	return tool.JSONResult(map[string]string{"result": "success"})
 }
 
 // TestRegistry_ExecuteAll tests batch execution functionality.
@@ -720,9 +721,16 @@ func TestRegistry_ExecuteAll(t *testing.T) {
 
 		registry := tool.NewRegistry(tool.RegistryConfig{})
 
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		// Cancel during execution without racing two wall-clock timers.
 		mockTool := &mockTool{
-			name:  "test-tool",
-			delay: 200 * time.Millisecond,
+			name: "test-tool",
+			execFunc: func(callCtx context.Context, _ json.RawMessage) (json.RawMessage, error) {
+				cancel()
+				return nil, callCtx.Err()
+			},
 		}
 		require.NoError(t, registry.Register(mockTool))
 
@@ -736,19 +744,14 @@ func TestRegistry_ExecuteAll(t *testing.T) {
 			}
 		}
 
-		// Cancel context after 100ms
-		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-		defer cancel()
-
 		results := registry.ExecuteAll(ctx, requests)
 
 		// ExecuteAll always returns len(reqs) responses, even on cancellation
 		require.Len(t, results, 5)
 
-		// All results should have errors (either execution errors or cancellation errors)
-		// Context cancellation errors are encoded in ToolResponse.Error, not as a top-level error
 		for _, result := range results {
-			assert.True(t, result.IsError, "All requests should have errors due to cancellation")
+			require.True(t, result.IsError)
+			assert.Contains(t, string(result.Result), context.Canceled.Error())
 		}
 	})
 }

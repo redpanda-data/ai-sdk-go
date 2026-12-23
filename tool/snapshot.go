@@ -196,8 +196,8 @@ func (r *registeredTool) toolDefinition() llm.ToolDefinition {
 }
 
 var (
-	_ ResultTool = (*snapshotTool)(nil)
-	_ ResultTool = (*liveTool)(nil)
+	_ Tool = (*snapshotTool)(nil)
+	_ Tool = (*liveTool)(nil)
 )
 
 type snapshotTool struct {
@@ -208,16 +208,6 @@ type snapshotTool struct {
 
 func (t *snapshotTool) Definition() llm.ToolDefinition {
 	return cloneDefinition(t.definition)
-}
-
-func (t *snapshotTool) ExecuteResult(ctx context.Context, args json.RawMessage) (Result, error) {
-	if rt, ok := t.Tool.(ResultTool); ok {
-		return rt.ExecuteResult(ctx, args)
-	}
-
-	out, err := t.Execute(ctx, args)
-
-	return Result{Output: out}, err
 }
 
 // liveTool executes a definition listed by a source without Snapshot through
@@ -231,13 +221,7 @@ func (t *liveTool) Definition() llm.ToolDefinition {
 	return cloneDefinition(*t.definition)
 }
 
-func (t *liveTool) Execute(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
-	res, err := t.ExecuteResult(ctx, args)
-
-	return res.Output, err
-}
-
-func (t *liveTool) ExecuteResult(ctx context.Context, args json.RawMessage) (Result, error) {
+func (t *liveTool) Execute(ctx context.Context, args json.RawMessage) (Result, error) {
 	resp, err := t.source.Execute(ctx, &llm.ToolRequestPart{Name: t.definition.Name, Arguments: args})
 
 	switch {

@@ -48,7 +48,7 @@ type nativeCompatBlockingTool struct {
 
 func (b *nativeCompatBlockingTool) Definition() llm.ToolDefinition { return b.def }
 
-func (b *nativeCompatBlockingTool) Execute(ctx context.Context, _ json.RawMessage) (json.RawMessage, error) {
+func (b *nativeCompatBlockingTool) Execute(ctx context.Context, _ json.RawMessage) (tool.Result, error) {
 	b.calls.Add(1)
 
 	select {
@@ -58,9 +58,9 @@ func (b *nativeCompatBlockingTool) Execute(ctx context.Context, _ json.RawMessag
 
 	select {
 	case <-b.release:
-		return b.result, nil
+		return tool.Result{Output: b.result}, nil
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return tool.Result{}, ctx.Err()
 	}
 }
 

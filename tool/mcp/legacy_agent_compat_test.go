@@ -56,10 +56,10 @@ func (*legacyCompatStaticTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{Name: legacyCompatStatic, Description: "Local lookup.", Parameters: json.RawMessage(`{"type":"object","properties":{"key":{"type":"string"}}}`)}
 }
 
-func (s *legacyCompatStaticTool) Execute(context.Context, json.RawMessage) (json.RawMessage, error) {
+func (s *legacyCompatStaticTool) Execute(context.Context, json.RawMessage) (tool.Result, error) {
 	s.calls.Add(1)
 
-	return json.RawMessage(`{"source":"static"}`), nil
+	return tool.Result{Output: json.RawMessage(`{"source":"static"}`)}, nil
 }
 
 // legacyCompatSyncLog wakes a waiter after every completed SyncTools, including
@@ -394,6 +394,22 @@ func TestLegacyClientAgentHotReloadKeepsCapturedStep(t *testing.T) {
 	}
 }
 
+// lifecycleTool models a caller that wraps every registered tool to track
+// in-flight executions and forwards the inner result unchanged.
+type lifecycleTool struct {
+	tool.Tool
+
+	started, finished int
+}
+
+func (w *lifecycleTool) Execute(ctx context.Context, args json.RawMessage) (tool.Result, error) {
+	w.started++
+
+	defer func() { w.finished++ }()
+
+	return w.Tool.Execute(ctx, args)
+}
+
 func TestLegacyClientAgentResultsStayContentArrays(t *testing.T) {
 	t.Parallel()
 
@@ -508,22 +524,35 @@ func TestLegacyClientAgentResultsStayContentArrays(t *testing.T) {
 				assert.NotContains(t, string(part.Result), "_meta")
 			}
 
-			// Direct Client.ExecuteTool preserves the raw MCP content array
-			// (including ImageContent blocks) for backwards compatibility.
-			rawRich, err := fx.client.ExecuteTool(ctx, "old__rich", nil)
-			require.NoError(t, err)
-			assert.Contains(t, string(rawRich), `"type":"image"`)
-			assert.Contains(t, string(rawRich), `"mimeType":"image/png"`)
-
-			// Direct callers get the attachments through ResultExecutor.
-			executor, ok := fx.client.(ResultExecutor)
-			require.True(t, ok)
-
-			result, err := executor.ExecuteToolResult(ctx, "old__rich", nil)
+			// Direct clients and registered tools return the same content and images.
+			result, err := fx.client.ExecuteTool(ctx, "old__rich", nil)
 			require.NoError(t, err)
 			assert.JSONEq(t, string(rich[0].Result), string(result.Output))
 			require.Len(t, result.Attachments, 1)
 			assert.Equal(t, toolimagetest.PNG(1, 1), result.Attachments[0].Data)
+
+			failure, err := fx.client.ExecuteTool(ctx, "old__denied", nil)
+			var resultErr *tool.ResultError
+			require.ErrorAs(t, err, &resultErr)
+			assert.JSONEq(t, string(denied[0].Result), string(failure.Output))
+			assert.Equal(t, failure.Output, resultErr.Result)
+			assert.Empty(t, failure.Attachments)
+			registryAgentReadCalls(t, fx.wire, 2)
+
+			inner, err := fx.registry.Get(ctx, "old__rich")
+			require.NoError(t, err)
+
+			wrapped := &lifecycleTool{Tool: inner}
+			registry := tool.NewRegistry(tool.RegistryConfig{})
+			require.NoError(t, registry.Register(wrapped))
+			resp, err := registry.Execute(ctx, llm.NewToolRequestPart("call", "old__rich", nil))
+			require.NoError(t, err)
+			require.False(t, resp.IsError)
+			assert.Equal(t, 1, wrapped.started)
+			assert.Equal(t, 1, wrapped.finished)
+			assert.Equal(t, result.Output, resp.Result)
+			assert.Equal(t, result.Attachments, resp.Attachments)
+			registryAgentReadCalls(t, fx.wire, 1)
 		})
 	}
 }

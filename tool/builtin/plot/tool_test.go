@@ -78,7 +78,7 @@ func TestTool_Execute_LineChart(t *testing.T) {
 
 	var output Output
 
-	err = json.Unmarshal(outputJSON, &output)
+	err = json.Unmarshal(outputJSON.Output, &output)
 	require.NoError(t, err)
 
 	// Verify output structure
@@ -126,7 +126,7 @@ func TestTool_Execute_BarChart(t *testing.T) {
 
 	var output Output
 
-	err = json.Unmarshal(outputJSON, &output)
+	err = json.Unmarshal(outputJSON.Output, &output)
 	require.NoError(t, err)
 
 	assert.NotEmpty(t, output.ArtifactID)
@@ -162,7 +162,7 @@ func TestTool_Execute_ScatterChart(t *testing.T) {
 
 	var output Output
 
-	err = json.Unmarshal(outputJSON, &output)
+	err = json.Unmarshal(outputJSON.Output, &output)
 	require.NoError(t, err)
 
 	assert.NotEmpty(t, output.ArtifactID)
@@ -193,7 +193,7 @@ func TestTool_Execute_Histogram(t *testing.T) {
 
 	var output Output
 
-	err = json.Unmarshal(outputJSON, &output)
+	err = json.Unmarshal(outputJSON.Output, &output)
 	require.NoError(t, err)
 
 	assert.NotEmpty(t, output.ArtifactID)
@@ -232,7 +232,7 @@ func TestTool_Execute_CustomDimensions(t *testing.T) {
 
 	var output Output
 
-	err = json.Unmarshal(outputJSON, &output)
+	err = json.Unmarshal(outputJSON.Output, &output)
 	require.NoError(t, err)
 
 	assert.Equal(t, 1000, output.Width)
@@ -391,7 +391,7 @@ func TestTool_Execute_MultipleSeries(t *testing.T) {
 
 	var output Output
 
-	err = json.Unmarshal(outputJSON, &output)
+	err = json.Unmarshal(outputJSON.Output, &output)
 	require.NoError(t, err)
 
 	assert.NotEmpty(t, output.PNGData)
@@ -422,10 +422,10 @@ func TestLegacyPNGContract(t *testing.T) {
 			raw, err := instance.Execute(t.Context(), args)
 			require.NoError(t, err)
 			var fields map[string]json.RawMessage
-			require.NoError(t, json.Unmarshal(raw, &fields))
+			require.NoError(t, json.Unmarshal(raw.Output, &fields))
 			assert.ElementsMatch(t, []string{"artifact_id", "mime_type", "filename", "png_data", "width", "height"}, slices.Collect(maps.Keys(fields)))
 			var output Output
-			require.NoError(t, json.Unmarshal(raw, &output))
+			require.NoError(t, json.Unmarshal(raw.Output, &output))
 			assert.Equal(t, "image/png", output.MimeType)
 			assert.Equal(t, "chart.png", output.Filename)
 			assert.NotEmpty(t, output.ArtifactID)

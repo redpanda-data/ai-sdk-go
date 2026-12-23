@@ -23,21 +23,6 @@ import (
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
-// extractAttachments moves result's image blocks and binary embedded resources
-// out of its content, leaving a named text note in each one's place so the JSON
-// result stays small and the model can correlate attached or later-omitted
-// attachments back to their position.
-func extractAttachments(result *sdkmcp.CallToolResult) []llm.Attachment {
-	return takeAttachments(result, true)
-}
-
-// dropAttachments replaces result's image blocks and binary embedded resources
-// with text notes, for callers that cannot carry attachments beside the JSON
-// result.
-func dropAttachments(result *sdkmcp.CallToolResult) {
-	takeAttachments(result, false)
-}
-
 func countAttachments(result *sdkmcp.CallToolResult) int {
 	if result == nil {
 		return 0
@@ -59,7 +44,9 @@ func countAttachments(result *sdkmcp.CallToolResult) int {
 	return count
 }
 
-func takeAttachments(result *sdkmcp.CallToolResult, keep bool) []llm.Attachment {
+// extractAttachments replaces images and binary resources with named notes.
+// Only successful calls carry the supported image bytes alongside the JSON.
+func extractAttachments(result *sdkmcp.CallToolResult) []llm.Attachment {
 	if result == nil {
 		return nil
 	}
@@ -112,7 +99,7 @@ func takeAttachments(result *sdkmcp.CallToolResult, keep bool) []llm.Attachment 
 			note = fmt.Sprintf("[attachment %q was not attached: it is empty]", name)
 		case !supported:
 			note = fmt.Sprintf("[attachment %q (%s) was not attached: %s]", name, noteMIMEType(declared), unsupported)
-		case !keep:
+		case result.IsError:
 			note = fmt.Sprintf("[attachment %q (%s) was not attached to this tool result]", name, mimeType)
 		default:
 			attachments = append(attachments, llm.Attachment{Name: name, MIMEType: mimeType, Data: data})

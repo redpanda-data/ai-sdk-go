@@ -38,15 +38,7 @@ func (p *attachmentProbe) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{Name: p.name, Description: "Returns a picture.", Parameters: json.RawMessage(`{"type":"object"}`)}
 }
 
-func (p *attachmentProbe) Execute(context.Context, json.RawMessage) (json.RawMessage, error) {
-	if len(p.output) > 0 {
-		return p.output, nil
-	}
-
-	return json.RawMessage(`"text only"`), nil
-}
-
-func (p *attachmentProbe) ExecuteResult(context.Context, json.RawMessage) (tool.Result, error) {
+func (p *attachmentProbe) Execute(context.Context, json.RawMessage) (tool.Result, error) {
 	out := p.output
 	if len(out) == 0 {
 		out = json.RawMessage(`"with picture"`)
@@ -80,10 +72,7 @@ func TestWrappedToolsKeepAttachments(t *testing.T) {
 			got, err := registry.Get(t.Context(), "picture")
 			require.NoError(t, err)
 
-			resultTool, ok := got.(tool.ResultTool)
-			require.True(t, ok, "%T hides ExecuteResult", got)
-
-			res, err := resultTool.ExecuteResult(t.Context(), nil)
+			res, err := got.Execute(t.Context(), nil)
 			require.NoError(t, err)
 			assert.JSONEq(t, `"with picture"`, string(res.Output))
 			assert.Equal(t, []llm.Attachment{{Name: "shot.png", MIMEType: "image/png", Data: []byte("png")}}, res.Attachments)
@@ -95,11 +84,9 @@ func TestWrappedToolsKeepAttachments(t *testing.T) {
 			plain, err := registry.Get(t.Context(), "plain")
 			require.NoError(t, err)
 
-			if plainResult, ok := plain.(tool.ResultTool); ok {
-				res, err := plainResult.ExecuteResult(t.Context(), nil)
-				require.NoError(t, err)
-				assert.Empty(t, res.Attachments)
-			}
+			res, err = plain.Execute(t.Context(), nil)
+			require.NoError(t, err)
+			assert.Empty(t, res.Attachments)
 		})
 	}
 }

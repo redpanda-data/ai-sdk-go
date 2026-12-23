@@ -186,7 +186,7 @@ func TestExtractAttachmentsNumbersEveryImage(t *testing.T) {
 	assert.Equal(t, `[attachment "image-2" (image/png)]`, noteText(t, result.Content[1]))
 }
 
-func TestDropAttachments(t *testing.T) {
+func TestExtractAttachmentsDropsImagesOnError(t *testing.T) {
 	t.Parallel()
 
 	result := &sdkmcp.CallToolResult{Content: []sdkmcp.Content{
@@ -194,7 +194,8 @@ func TestDropAttachments(t *testing.T) {
 		&sdkmcp.ImageContent{MIMEType: "image/bmp", Data: []byte("BM")},
 	}}
 
-	dropAttachments(result)
+	result.IsError = true
+	assert.Empty(t, extractAttachments(result))
 
 	payload, err := json.Marshal(result)
 	require.NoError(t, err)
