@@ -32,6 +32,13 @@ const (
 	blockTypeRedactedThinking = "redacted_thinking"
 )
 
+// stopReasonSchemaEnforcementFailed is the stop reason models later than
+// Claude 5.5 return when a response with structured outputs or strict tool use
+// doesn't match its schema. Anthropic says to discard the response and not run
+// its tool calls
+// (https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons).
+const stopReasonSchemaEnforcementFailed anthropic.BetaStopReason = "schema_enforcement_failed"
+
 // A redacted_thinking block maps to a ReasoningPart whose Signature carries
 // the block's data string verbatim, with Metadata[reasoningMetadataRedacted]
 // true and Metadata[reasoningMetadataRedactedProvider] set to ProviderName;
@@ -68,6 +75,16 @@ func NewResponseMapper() *ResponseMapper {
 func (m *ResponseMapper) FromProvider(r *anthropic.BetaMessage) (*llm.Response, error) {
 	if r == nil {
 		return nil, fmt.Errorf("%w: nil provider response", llm.ErrResponseMapping)
+	}
+
+	// Failing the call keeps the discarded response out of the session and
+	// runs none of its tool calls.
+	if r.StopReason == stopReasonSchemaEnforcementFailed {
+		return nil, &llm.ProviderError{
+			Base:    llm.ErrInvalidInput,
+			Code:    string(stopReasonSchemaEnforcementFailed),
+			Message: "the model's output did not match the requested schema, so the response was discarded",
+		}
 	}
 
 	// Collect content from response blocks
