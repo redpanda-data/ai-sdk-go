@@ -82,6 +82,14 @@ const (
 	ModelClaudeFable51Global = "global." + ModelClaudeFable51
 	ModelClaudeFable51US     = "us." + ModelClaudeFable51
 
+	// ModelClaudeSonnet56 is the bare building block for Claude Sonnet 5.6
+	// profile IDs. bedrock-runtime publishes global, US and India profiles
+	// (India is not an offered region) and gives the bare ID no In-Region
+	// endpoint.
+	ModelClaudeSonnet56       = "anthropic.claude-sonnet-5-6"
+	ModelClaudeSonnet56Global = "global." + ModelClaudeSonnet56
+	ModelClaudeSonnet56US     = "us." + ModelClaudeSonnet56
+
 	// ModelClaudeSonnet55 is the bare Bedrock ID for Claude Sonnet 5.5
 	// (inference-profile-only — invoke via one of the prefixed variants).
 	// AWS publishes the global, us., eu., au. and jp. profiles (jp. added to
@@ -525,8 +533,9 @@ var (
 	}
 
 	// preservedClaudeThinking is frontierClaudeThinking plus the prefix check:
-	// the Fable 5.2, Fable 5.1, Opus 5.6, Opus 5.5, Sonnet 5.5 and Haiku 5.5 model cards
-	// list "Preserved thinking" under Model Details (thinking blocks are bound
+	// the Fable 5.2, Fable 5.1, Opus 5.6, Opus 5.5, Sonnet 5.6, Sonnet 5.5 and
+	// Haiku 5.5 model cards list "Preserved thinking" under Model Details
+	// (thinking blocks are bound
 	// to the conversation prefix; a changed prefix returns 400), read
 	// 2026-11-16, e.g.
 	// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-fable-5-2.html
@@ -1266,6 +1275,31 @@ var bedrockFamilies = []family{
 		},
 		GlobalRates: &pricing.RateCard{Base: pricing.NewRates(5.00, 25.00, 0.50).WithCacheCreation(6.25, 10.00, 0)},
 		Rates:       pricing.RateCard{Base: pricing.NewRates(5.50, 27.50, 0.55).WithCacheCreation(6.875, 11.00, 0)},
+	},
+	{
+		// Claude Sonnet 5.6 — inference-profile-only on bedrock-runtime, no
+		// bare entry: the card gives no In-Region endpoint and no
+		// bedrock-mantle endpoint, publishes US geo, India geo and global
+		// profiles (India is not an offered region), marks Count tokens as not
+		// supported, and, unlike Opus 5.6, has no Data Retention section, so it
+		// needs no aws_review mode (read 2026-12-25):
+		// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5-6.html
+		// Rates from the AWS price list (read 2026-12-25); cache reads are
+		// 0.05x base input, as on Anthropic's first-party price. Fast mode is
+		// not offered on Bedrock:
+		// https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrockFoundationModels/current/us-east-1/index.json
+		BareID:         ModelClaudeSonnet56,
+		WireAPIs:       claudeMessagesWireAPIs,
+		Model:          catalog.ModelClaudeSonnet56,
+		DisplayName:    "Claude Sonnet 5.6",
+		Profiles:       []string{"global", "us"},
+		Capabilities:   claudeStandardCaps,
+		Modalities:     claudeModalities,
+		Constraints:    claudeNoSampling1MConstraints,
+		Reasoning:      preservedClaudeThinking,
+		GlobalRates:    &pricing.RateCard{Base: pricing.NewRates(2.00, 10.00, 0.10).WithCacheCreation(2.50, 4.00, 0)},
+		Rates:          pricing.RateCard{Base: pricing.NewRates(2.20, 11.00, 0.11).WithCacheCreation(2.75, 4.40, 0)},
+		ProfileRegions: claudeSonnet56ProfileRegions,
 	},
 	{
 		// Claude Sonnet 5.5 — inference-profile-only on bedrock-runtime. AWS

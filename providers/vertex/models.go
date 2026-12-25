@@ -68,6 +68,7 @@ const (
 	// Deprecated: Google retires Claude Opus 4.5 on 2027-01-22. Use
 	// [ModelClaudeOpus55].
 	ModelClaudeOpus45   = "claude-opus-4-5@20251101"
+	ModelClaudeSonnet56 = "claude-sonnet-5-6"
 	ModelClaudeSonnet55 = "claude-sonnet-5-5"
 	ModelClaudeSonnet5  = "claude-sonnet-5"
 	ModelClaudeSonnet46 = "claude-sonnet-4-6"
@@ -844,6 +845,41 @@ func entries() []catalog.Entry {
 				ReplacedBy: ModelClaudeOpus55,
 			},
 			Pricing: claudeOpusPricing("us-east5", "europe-west1", "asia-southeast1"),
+		},
+		{
+			ID:            ModelClaudeSonnet56,
+			Model:         catalog.ModelClaudeSonnet56,
+			WireAPIs:      claudeWireAPIs,
+			TokenCounting: claudeTokenCounting,
+			// A new Claude entry starts without tool search until a call on
+			// Vertex returns a tool search result.
+			Capabilities: claudeCaps,
+			Modalities:   claudeModalities,
+			Constraints: llm.ModelConstraints{
+				MaxInputTokens:  1000000,
+				MaxOutputTokens: 128000,
+				// Adaptive thinking is always on; sampling parameters return
+				// 400. The model page documents no fast mode.
+				SupportedParams: []string{"max_tokens", "reasoning_effort"},
+			},
+			Reasoning: catalog.ReasoningSupport{
+				Efforts:             claudeAllEfforts,
+				Adaptive:            true,
+				ThinkingPrefixCheck: true,
+			},
+			// Claude Sonnet 5.6 GA, release date December 21, 2026, retirement
+			// floor "not sooner than: December 21, 2027" on the model page
+			// (https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/partner-models/claude/sonnet-5-6,
+			// read 2026-12-25).
+			Life: catalog.Lifecycle{Available: catalog.MustDate("2026-12-21")},
+			// Global, plus global x 1.10 for us and eu, from the pricing page's
+			// region tabs (https://cloud.google.com/model-garden/partner-models/pricing,
+			// read 2026-12-25). Cache hits are 0.05x input.
+			Pricing: regionalPricing(
+				pricing.NewRates(2.00, 10.00, 0.10).WithCacheCreation(2.50, 4.00, 0),
+				pricing.NewRates(2.20, 11.00, 0.11).WithCacheCreation(2.75, 4.40, 0),
+				"us", "eu",
+			),
 		},
 		{
 			ID:            ModelClaudeSonnet55,

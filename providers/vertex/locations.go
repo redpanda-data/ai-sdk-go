@@ -56,7 +56,8 @@ const (
 	// locations from its model page and LocationsMatrixSource, read 2026-11-12.
 	// The gemini-4-hydrogen row, added 2026-11-16, is its model page's
 	// Standard PayGo row, which LocationsMatrixSource matches that day. The
-	// claude-opus-5-6 row, added 2026-12-24, is its model page's section.
+	// claude-opus-5-6 and claude-sonnet-5-6 rows, added 2026-12-24 and
+	// 2026-12-25, are their model pages' sections.
 	LocationsMatrixTranscribed = "2026-09-22"
 )
 
@@ -206,6 +207,12 @@ var servedLocations = map[string][]string{
 		LocationGlobal,
 		"us-east5", "europe-west1",
 		"asia-southeast1",
+	},
+	// From the Sonnet 5.6 model page's "Model availability" section, read
+	// 2026-12-25. Its batch-only single-region endpoints are not listed.
+	ModelClaudeSonnet56: {
+		LocationGlobal,
+		"us", "eu",
 	},
 	// From the Sonnet 5.5 model page (not yet in the matrix).
 	ModelClaudeSonnet55: {
