@@ -48,7 +48,7 @@ func TestCatalogModelSet(t *testing.T) {
 		"gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite",
 		"gemini-3.1-pro-preview", "gemini-3-flash-preview",
 		"gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite",
-		"claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5-5", "claude-opus-5",
+		"claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5",
 		"claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-opus-4-5@20251101",
 		"claude-sonnet-5-5", "claude-sonnet-5", "claude-sonnet-4-6", "claude-sonnet-4-5@20250929",
 		"claude-haiku-5-5", "claude-haiku-4-5",
@@ -87,6 +87,7 @@ func TestOfferingAttributes(t *testing.T) {
 		vertex.ModelClaudeFable52:       "anthropic",
 		vertex.ModelClaudeFable51:       "anthropic",
 		vertex.ModelClaudeFable5:        "anthropic",
+		vertex.ModelClaudeOpus56:        "anthropic",
 		vertex.ModelClaudeOpus55:        "anthropic",
 		vertex.ModelClaudeOpus5:         "anthropic",
 		vertex.ModelClaudeOpus48:        "anthropic",
@@ -405,34 +406,58 @@ func TestEveryServedRegionPriced(t *testing.T) {
 	}
 }
 
-// TestClaudeFable52FastMode pins Fable 5.2's fast-mode cards at the model
-// page's "2x the standard-speed token rates across all token types", at
-// global and at each served region.
-func TestClaudeFable52FastMode(t *testing.T) {
+// TestClaudeFastMode pins each fast-mode model's cards at its model page's
+// "2x the standard-speed token rates across all token types", at global and
+// at each served region.
+func TestClaudeFastMode(t *testing.T) {
 	t.Parallel()
 
-	o, ok := vertex.Catalog().Lookup(vertex.ModelClaudeFable52)
-	require.True(t, ok)
-	assert.Contains(t, o.Speeds, llm.SpeedFast)
-	assert.Contains(t, o.Constraints.SupportedParams, "speed")
+	for _, tt := range []struct {
+		id                                 string
+		global, regional, fast, fastRegion pricing.Rates
+	}{
+		{
+			id:         vertex.ModelClaudeFable52,
+			global:     pricing.NewRates(8.00, 40.00, 0.20).WithCacheCreation(10.00, 16.00, 0),
+			regional:   pricing.NewRates(8.80, 44.00, 0.22).WithCacheCreation(11.00, 17.60, 0),
+			fast:       pricing.NewRates(16.00, 80.00, 0.40).WithCacheCreation(20.00, 32.00, 0),
+			fastRegion: pricing.NewRates(17.60, 88.00, 0.44).WithCacheCreation(22.00, 35.20, 0),
+		},
+		{
+			id:         vertex.ModelClaudeOpus56,
+			global:     pricing.NewRates(4.00, 20.00, 0.20).WithCacheCreation(5.00, 8.00, 0),
+			regional:   pricing.NewRates(4.40, 22.00, 0.22).WithCacheCreation(5.50, 8.80, 0),
+			fast:       pricing.NewRates(8.00, 40.00, 0.40).WithCacheCreation(10.00, 16.00, 0),
+			fastRegion: pricing.NewRates(8.80, 44.00, 0.44).WithCacheCreation(11.00, 17.60, 0),
+		},
+	} {
+		t.Run(tt.id, func(t *testing.T) {
+			t.Parallel()
 
-	info := vertex.Catalog().PricingByID()[vertex.ModelClaudeFable52]
-	assert.Equal(t, pricing.NewRates(8.00, 40.00, 0.20).WithCacheCreation(10.00, 16.00, 0), info.Default.Base)
+			o, ok := vertex.Catalog().Lookup(tt.id)
+			require.True(t, ok)
+			assert.Contains(t, o.Speeds, llm.SpeedFast)
+			assert.Contains(t, o.Constraints.SupportedParams, "speed")
 
-	want := map[pricing.Selector]pricing.Rates{
-		{Speed: llm.SpeedFast}:               pricing.NewRates(16.00, 80.00, 0.40).WithCacheCreation(20.00, 32.00, 0),
-		{Region: "us"}:                       pricing.NewRates(8.80, 44.00, 0.22).WithCacheCreation(11.00, 17.60, 0),
-		{Region: "eu"}:                       pricing.NewRates(8.80, 44.00, 0.22).WithCacheCreation(11.00, 17.60, 0),
-		{Speed: llm.SpeedFast, Region: "us"}: pricing.NewRates(17.60, 88.00, 0.44).WithCacheCreation(22.00, 35.20, 0),
-		{Speed: llm.SpeedFast, Region: "eu"}: pricing.NewRates(17.60, 88.00, 0.44).WithCacheCreation(22.00, 35.20, 0),
+			info := vertex.Catalog().PricingByID()[tt.id]
+			assert.Equal(t, tt.global, info.Default.Base)
+
+			want := map[pricing.Selector]pricing.Rates{
+				{Speed: llm.SpeedFast}:               tt.fast,
+				{Region: "us"}:                       tt.regional,
+				{Region: "eu"}:                       tt.regional,
+				{Speed: llm.SpeedFast, Region: "us"}: tt.fastRegion,
+				{Speed: llm.SpeedFast, Region: "eu"}: tt.fastRegion,
+			}
+
+			got := make(map[pricing.Selector]pricing.Rates, len(info.Overrides))
+			for _, ov := range info.Overrides {
+				got[ov.Match] = ov.RateCard.Base
+			}
+
+			assert.Equal(t, want, got)
+		})
 	}
-
-	got := make(map[pricing.Selector]pricing.Rates, len(info.Overrides))
-	for _, ov := range info.Overrides {
-		got[ov.Match] = ov.RateCard.Base
-	}
-
-	assert.Equal(t, want, got)
 }
 
 // TestSonnet45LongContextBracket checks the one Claude model Vertex bills
@@ -505,6 +530,7 @@ func TestManualThinkingBudget(t *testing.T) {
 		vertex.ModelClaudeFable52:  false,
 		vertex.ModelClaudeFable51:  false,
 		vertex.ModelClaudeFable5:   false,
+		vertex.ModelClaudeOpus56:   false,
 		vertex.ModelClaudeOpus5:    false,
 		vertex.ModelClaudeOpus48:   false,
 		vertex.ModelClaudeOpus47:   false,

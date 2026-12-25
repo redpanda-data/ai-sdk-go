@@ -59,6 +59,7 @@ const (
 	ModelClaudeFable52     = "claude-fable-5-2"
 	ModelClaudeFable51     = "claude-fable-5-1"
 	ModelClaudeFable5      = "claude-fable-5"
+	ModelClaudeOpus56      = "claude-opus-5-6"
 	ModelClaudeOpus55      = "claude-opus-5-5"
 	ModelClaudeOpus5       = "claude-opus-5"
 	ModelClaudeOpus48      = "claude-opus-4-8"
@@ -68,8 +69,8 @@ const (
 	// [ModelClaudeOpus55].
 	ModelClaudeOpus45   = "claude-opus-4-5@20251101"
 	ModelClaudeSonnet55 = "claude-sonnet-5-5"
-	ModelClaudeSonnet5     = "claude-sonnet-5"
-	ModelClaudeSonnet46    = "claude-sonnet-4-6"
+	ModelClaudeSonnet5  = "claude-sonnet-5"
+	ModelClaudeSonnet46 = "claude-sonnet-4-6"
 	// Deprecated: Google retires Claude Sonnet 4.5 on 2026-11-30. Use
 	// [ModelClaudeSonnet55].
 	ModelClaudeSonnet45 = "claude-sonnet-4-5@20250929"
@@ -670,6 +671,36 @@ func entries() []catalog.Entry {
 			),
 		},
 		{
+			ID:            ModelClaudeOpus56,
+			Model:         catalog.ModelClaudeOpus56,
+			WireAPIs:      claudeWireAPIs,
+			TokenCounting: claudeTokenCounting,
+			// A new Claude entry starts without tool search until a call on
+			// Vertex returns a tool search result.
+			Capabilities: claudeCaps,
+			Modalities:   claudeModalities,
+			Constraints: llm.ModelConstraints{
+				MaxInputTokens:  1000000,
+				MaxOutputTokens: 128000,
+				// Adaptive thinking is always on; non-default sampling
+				// parameters return 400. The model page documents fast mode
+				// ("speed": "fast").
+				SupportedParams: []string{"max_tokens", "reasoning_effort", "speed"},
+			},
+			Reasoning: catalog.ReasoningSupport{
+				Efforts:             claudeAllEfforts,
+				Adaptive:            true,
+				ThinkingPrefixCheck: true,
+			},
+			Speeds: []llm.Speed{llm.SpeedStandard, llm.SpeedFast},
+			// Claude Opus 5.6 GA, release date December 21, 2026, retirement
+			// floor "not sooner than: December 21, 2027" on the model page
+			// (https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/partner-models/claude/opus-5-6,
+			// read 2026-12-24).
+			Life:    catalog.Lifecycle{Available: catalog.MustDate("2026-12-21")},
+			Pricing: claudeOpus56Pricing(),
+		},
+		{
 			ID:            ModelClaudeOpus55,
 			Model:         catalog.ModelClaudeOpus55,
 			WireAPIs:      claudeWireAPIs,
@@ -1012,19 +1043,43 @@ func geminiFlashLitePricing() pricing.Info {
 // standard-speed token rates across all token types", so the fast cards are
 // estimated at 2x each standard card
 // (https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/partner-models/claude/fable-5-2,
-// read 2026-11-12). Pricing accepts a fast and a region override side by
-// side only with a card for both, so each region has one.
+// read 2026-11-12).
 func claudeFable52Pricing() pricing.Info {
 	global := pricing.NewRates(8.00, 40.00, 0.20).WithCacheCreation(10.00, 16.00, 0)
 	nonGlobal := pricing.NewRates(8.80, 44.00, 0.22).WithCacheCreation(11.00, 17.60, 0)
 	fastGlobal := pricing.NewRates(16.00, 80.00, 0.40).WithCacheCreation(20.00, 32.00, 0)
 	fastNonGlobal := pricing.NewRates(17.60, 88.00, 0.44).WithCacheCreation(22.00, 35.20, 0)
 
+	return claudeFastPricing(global, nonGlobal, fastGlobal, fastNonGlobal, "us", "eu")
+}
+
+// claudeOpus56Pricing returns the Opus 5.6 rate card: global, plus global
+// x 1.10 for us and eu, from the pricing page's region tabs
+// (https://cloud.google.com/model-garden/partner-models/pricing, read
+// 2026-12-24). Cache hits are 0.05x input. The pricing page prints no
+// fast-mode rate; the model page says fast mode "is priced at 2x the
+// standard-speed token rates across all token types", so the fast cards are
+// estimated at 2x each standard card
+// (https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/partner-models/claude/opus-5-6,
+// read 2026-12-24).
+func claudeOpus56Pricing() pricing.Info {
+	global := pricing.NewRates(4.00, 20.00, 0.20).WithCacheCreation(5.00, 8.00, 0)
+	nonGlobal := pricing.NewRates(4.40, 22.00, 0.22).WithCacheCreation(5.50, 8.80, 0)
+	fastGlobal := pricing.NewRates(8.00, 40.00, 0.40).WithCacheCreation(10.00, 16.00, 0)
+	fastNonGlobal := pricing.NewRates(8.80, 44.00, 0.44).WithCacheCreation(11.00, 17.60, 0)
+
+	return claudeFastPricing(global, nonGlobal, fastGlobal, fastNonGlobal, "us", "eu")
+}
+
+// claudeFastPricing builds a card with a fast override at global and, for
+// each region, a regional and a fast regional override. Pricing accepts a
+// fast and a region override side by side only with a card for both.
+func claudeFastPricing(global, nonGlobal, fastGlobal, fastNonGlobal pricing.Rates, regions ...string) pricing.Info {
 	info := pricing.FlatInfoFromRates(global).WithOverride(
 		pricing.Selector{Speed: llm.SpeedFast},
 		pricing.RateCard{Base: fastGlobal},
 	)
-	for _, region := range []string{"us", "eu"} {
+	for _, region := range regions {
 		info = info.WithOverride(
 			pricing.Selector{Region: region},
 			pricing.RateCard{Base: nonGlobal},

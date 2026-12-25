@@ -29,6 +29,7 @@ const (
 	ModelClaudeFable52  = "claude-fable-5-2"
 	ModelClaudeFable51  = "claude-fable-5-1"
 	ModelClaudeFable5   = "claude-fable-5"
+	ModelClaudeOpus56   = "claude-opus-5-6"
 	ModelClaudeOpus55   = "claude-opus-5-5"
 	ModelClaudeOpus5    = "claude-opus-5"
 	ModelClaudeSonnet55 = "claude-sonnet-5-5"
@@ -124,8 +125,8 @@ var claudeCaps = llm.ModelCapabilities{
 }
 
 // claudeCapsWithToolSearch marks the models on Anthropic's tool search
-// compatibility list as of 2026-10-26 (Fable 5.2 added 2026-11-12): Fable 5.2,
-// Fable 5.1, Fable 5, Opus 5.5, Opus 5, Opus 4.8,
+// compatibility list as of 2026-10-26 (Fable 5.2 added 2026-11-12, Opus 5.6
+// 2026-12-24): Fable 5.2, Fable 5.1, Fable 5, Opus 5.6, Opus 5.5, Opus 5, Opus 4.8,
 // 4.7, 4.6 and 4.5, Sonnet 5.5, 5, 4.6 and 4.5, Haiku 5.5 and 4.5. Opus 4.1 is
 // explicitly unsupported, so it keeps claudeCaps and local discovery:
 // https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool#model-compatibility
@@ -298,6 +299,50 @@ func entries() []catalog.Entry {
 				pricing.NewRates(10.00, 50.00, 1.00).WithCacheCreation(12.50, 20.00, 0),
 			).WithOverride(usInferenceGeo, pricing.RateCard{
 				Base: pricing.NewRates(11.00, 55.00, 1.10).WithCacheCreation(13.75, 22.00, 0),
+			}),
+		},
+		{
+			ID:            ModelClaudeOpus56,
+			Model:         catalog.ModelClaudeOpus56,
+			WireAPIs:      messagesWireAPIs,
+			TokenCounting: messagesTokenCounting,
+			// On the tool search compatibility list at
+			// https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool
+			// (read 2026-12-24).
+			Capabilities: claudeCapsWithToolSearch,
+			Modalities:   claudeModalities,
+			Constraints: llm.ModelConstraints{
+				MaxInputTokens:  1000000, // 1M context window
+				MaxOutputTokens: 128000,  // 128K output tokens
+				// Adaptive thinking is always on: thinking.type disabled and
+				// enabled both return 400, as do non-default sampling
+				// parameters and tool_choice "any" and "tool". Fast mode is
+				// not offered on the Claude API: the fast-mode page lists Opus
+				// 5.6 only on Claude Models on Google Cloud, per
+				// https://platform.claude.com/docs/en/build-with-claude/fast-mode
+				// (read 2026-12-24).
+				SupportedParams: []string{"max_tokens", "reasoning_effort"},
+			},
+			Reasoning: catalog.ReasoningSupport{
+				// All five levels; the API default is medium, per
+				// https://platform.claude.com/docs/en/build-with-claude/effort.
+				Efforts:  []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh, ReasoningEffortXHigh, ReasoningEffortMax},
+				Adaptive: true,
+				// Listed on platform.claude.com/docs/en/build-with-claude/preserved-thinking
+				// (read 2026-12-24).
+				ThinkingPrefixCheck: true,
+			},
+			// Retirement is "Not sooner than December 21, 2027", a floor.
+			Life: catalog.Lifecycle{
+				Available: catalog.MustDate("2026-12-21"),
+			},
+			// platform.claude.com/docs/en/about-claude/pricing (read
+			// 2026-12-24): cache hits on Opus 5.6 are 0.05x base input, as on
+			// Opus 5.5; writes are 1.25x (5m) and 2x (1h).
+			Pricing: pricing.FlatInfoFromRates(
+				pricing.NewRates(4.00, 20.00, 0.20).WithCacheCreation(5.00, 8.00, 0),
+			).WithOverride(usInferenceGeo, pricing.RateCard{
+				Base: pricing.NewRates(4.40, 22.00, 0.22).WithCacheCreation(5.50, 8.80, 0),
 			}),
 		},
 		{

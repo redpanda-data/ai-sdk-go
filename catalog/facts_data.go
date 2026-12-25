@@ -24,6 +24,7 @@ const (
 	ModelClaudeFable52  ModelID = "anthropic/claude-fable-5-2"
 	ModelClaudeFable51  ModelID = "anthropic/claude-fable-5-1"
 	ModelClaudeFable5   ModelID = "anthropic/claude-fable-5"
+	ModelClaudeOpus56   ModelID = "anthropic/claude-opus-5-6"
 	ModelClaudeOpus55   ModelID = "anthropic/claude-opus-5-5"
 	ModelClaudeOpus5    ModelID = "anthropic/claude-opus-5"
 	ModelClaudeOpus48   ModelID = "anthropic/claude-opus-4-8"
@@ -221,6 +222,15 @@ var defaultRegistry = Registry{
 		// platform.claude.com/docs/en/models/fable-5/overview.
 		Released: MustDate("2026-06-09"), Knowledge: MustDate("2026-01-31"),
 		Description: "Claude Fable 5 is a Mythos-class model from Anthropic, built for autonomous knowledge work and coding.",
+	},
+	ModelClaudeOpus56: {
+		Publisher:   PublisherAnthropic,
+		DisplayName: "Claude Opus 5.6", Series: "claude-opus",
+		// Released ("December 21, 2026") and reliable knowledge cutoff ("Oct
+		// 2026") per https://platform.claude.com/docs/en/models/opus-5-6/overview
+		// (read 2026-12-24).
+		Released: MustDate("2026-12-21"), Knowledge: MustDate("2026-10-31"),
+		Description: "Claude Opus 5.6 is Anthropic's Opus model for long-running agentic coding and knowledge work.",
 	},
 	ModelClaudeOpus55: {
 		Publisher:   PublisherAnthropic,

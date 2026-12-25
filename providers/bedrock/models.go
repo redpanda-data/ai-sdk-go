@@ -148,6 +148,13 @@ const (
 	ModelClaudeHaiku45AU     = "au." + ModelClaudeHaiku45
 	ModelClaudeHaiku45JP     = "jp." + ModelClaudeHaiku45
 
+	// ModelClaudeOpus56 is the bare building block for Claude Opus 5.6 profile
+	// IDs. bedrock-runtime publishes only global and US profiles and gives the
+	// bare ID no In-Region endpoint.
+	ModelClaudeOpus56       = "anthropic.claude-opus-5-6"
+	ModelClaudeOpus56Global = "global." + ModelClaudeOpus56
+	ModelClaudeOpus56US     = "us." + ModelClaudeOpus56
+
 	// ModelClaudeOpus55 is the bare building block for Claude Opus 5.5 profile
 	// IDs. bedrock-runtime publishes global, US, EU, AU, and JP profiles; as
 	// with Opus 5, the bare ID is served only on bedrock-mantle's Anthropic
@@ -518,7 +525,7 @@ var (
 	}
 
 	// preservedClaudeThinking is frontierClaudeThinking plus the prefix check:
-	// the Fable 5.2, Fable 5.1, Opus 5.5, Sonnet 5.5 and Haiku 5.5 model cards
+	// the Fable 5.2, Fable 5.1, Opus 5.6, Opus 5.5, Sonnet 5.5 and Haiku 5.5 model cards
 	// list "Preserved thinking" under Model Details (thinking blocks are bound
 	// to the conversation prefix; a changed prefix returns 400), read
 	// 2026-11-16, e.g.
@@ -1120,6 +1127,31 @@ var bedrockFamilies = []family{
 		Reasoning:         frontierClaudeThinking,
 		GlobalRates:       &pricing.RateCard{Base: pricing.NewRates(10.00, 50.00, 1.00).WithCacheCreation(12.50, 20.00, 0)},
 		Rates:             pricing.RateCard{Base: pricing.NewRates(11.00, 55.00, 1.10).WithCacheCreation(13.75, 22.00, 0)},
+	},
+	{
+		// Claude Opus 5.6 — inference-profile-only on bedrock-runtime, no bare
+		// entry: the card gives no In-Region endpoint and no bedrock-mantle
+		// endpoint, publishes US geo and global profiles, marks Count tokens
+		// as not supported, and requires the aws_review data retention mode
+		// (read 2026-12-24):
+		// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-5-6.html
+		// Rates from the AWS price list (read 2026-12-24); cache reads are
+		// 0.05x base input, as on Anthropic's first-party price. Fast mode is
+		// not offered on Bedrock:
+		// https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrockFoundationModels/current/us-east-1/index.json
+		BareID:         ModelClaudeOpus56,
+		WireAPIs:       claudeMessagesWireAPIs,
+		Model:          catalog.ModelClaudeOpus56,
+		DisplayName:    "Claude Opus 5.6",
+		Profiles:       []string{"global", "us"},
+		DataSharing:    true,
+		Capabilities:   claudeStandardCaps,
+		Modalities:     claudeModalities,
+		Constraints:    claudeNoSampling1MConstraints,
+		Reasoning:      preservedClaudeThinking,
+		GlobalRates:    &pricing.RateCard{Base: pricing.NewRates(4.00, 20.00, 0.20).WithCacheCreation(5.00, 8.00, 0)},
+		Rates:          pricing.RateCard{Base: pricing.NewRates(4.40, 22.00, 0.22).WithCacheCreation(5.50, 8.80, 0)},
+		ProfileRegions: claudeOpus56ProfileRegions,
 	},
 	{
 		// Claude Opus 5.5 — inference-profile-only on bedrock-runtime. AWS
