@@ -148,7 +148,10 @@ func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]openai.ChatCompl
 		images = toolimage.Select(messages)
 	}
 
-	var imageSources []*llm.ToolResponsePart
+	var (
+		imageSources []*llm.ToolResponsePart
+		userTexts    []*llm.TextPart
+	)
 
 	for i, msg := range messages {
 		// Group parts by type for this message
@@ -188,7 +191,7 @@ func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]openai.ChatCompl
 			}
 
 		case llm.RoleUser:
-			// Handle tool responses first (takes precedence)
+			// Emit tool responses before any accompanying user text.
 			if len(toolResponses) > 0 {
 				for _, part := range toolResponses {
 					apiMsg, err := mapToolMessage(part, images)
@@ -200,8 +203,10 @@ func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]openai.ChatCompl
 				}
 
 				// Tool messages carry text only, and a user message between them
-				// would split the turn, so images follow the run's last one.
+				// would split the turn, so images and user text follow the run's
+				// last one.
 				imageSources = append(imageSources, toolResponses...)
+				userTexts = append(userTexts, textParts...)
 
 				if i+1 < len(messages) && carriesToolResponses(messages[i+1]) {
 					continue
@@ -211,8 +216,11 @@ func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]openai.ChatCompl
 					apiMessages = append(apiMessages, imageMsg)
 				}
 
-				imageSources = nil
-			} else if len(textParts) > 0 {
+				textParts = userTexts
+				imageSources, userTexts = nil, nil
+			}
+
+			if len(textParts) > 0 {
 				apiMsg := rm.mapUserMessage(textParts)
 				apiMessages = append(apiMessages, apiMsg)
 			}
