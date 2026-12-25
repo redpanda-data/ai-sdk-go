@@ -50,7 +50,7 @@ func TestCatalogModelSet(t *testing.T) {
 		"gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite",
 		"claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5",
 		"claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-opus-4-5@20251101",
-		"claude-sonnet-5-5", "claude-sonnet-5", "claude-sonnet-4-6", "claude-sonnet-4-5@20250929",
+		"claude-sonnet-5-6", "claude-sonnet-5-5", "claude-sonnet-5", "claude-sonnet-4-6", "claude-sonnet-4-5@20250929",
 		"claude-haiku-5-5", "claude-haiku-4-5",
 	}, got)
 }
@@ -94,6 +94,7 @@ func TestOfferingAttributes(t *testing.T) {
 		vertex.ModelClaudeOpus47:        "anthropic",
 		vertex.ModelClaudeOpus46:        "anthropic",
 		vertex.ModelClaudeOpus45:        "anthropic",
+		vertex.ModelClaudeSonnet56:      "anthropic",
 		vertex.ModelClaudeSonnet55:      "anthropic",
 		vertex.ModelClaudeSonnet5:       "anthropic",
 		vertex.ModelClaudeSonnet46:      "anthropic",
@@ -253,6 +254,10 @@ func TestClaudeRegionalOverride(t *testing.T) {
 		vertex.ModelClaudeOpus47: opus,
 		vertex.ModelClaudeOpus46: opus,
 		vertex.ModelClaudeOpus45: opus,
+		vertex.ModelClaudeSonnet56: {
+			global:   pricing.NewRates(2.00, 10.00, 0.10).WithCacheCreation(2.50, 4.00, 0),
+			regional: pricing.NewRates(2.20, 11.00, 0.11).WithCacheCreation(2.75, 4.40, 0),
+		},
 		vertex.ModelClaudeSonnet55: {
 			global:   pricing.NewRates(2.00, 10.00, 0.10).WithCacheCreation(2.50, 4.00, 0),
 			regional: pricing.NewRates(2.20, 11.00, 0.11).WithCacheCreation(2.75, 4.40, 0),
@@ -531,6 +536,7 @@ func TestManualThinkingBudget(t *testing.T) {
 		vertex.ModelClaudeFable51:  false,
 		vertex.ModelClaudeFable5:   false,
 		vertex.ModelClaudeOpus56:   false,
+		vertex.ModelClaudeSonnet56: false,
 		vertex.ModelClaudeOpus5:    false,
 		vertex.ModelClaudeOpus48:   false,
 		vertex.ModelClaudeOpus47:   false,

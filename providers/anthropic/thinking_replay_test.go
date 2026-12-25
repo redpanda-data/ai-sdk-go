@@ -543,12 +543,13 @@ func TestThinkingPrefixCheckComesFromTheCatalog(t *testing.T) {
 	}
 
 	// platform.claude.com/docs/en/build-with-claude/preserved-thinking
-	// ("Keeping the prefix unchanged"), read 2026-12-24.
+	// ("Keeping the prefix unchanged"), read 2026-12-25.
 	assert.ElementsMatch(t, []catalog.ModelID{
 		catalog.ModelClaudeFable52,
 		catalog.ModelClaudeFable51,
 		catalog.ModelClaudeOpus56,
 		catalog.ModelClaudeOpus55,
+		catalog.ModelClaudeSonnet56,
 		catalog.ModelClaudeSonnet55,
 		catalog.ModelClaudeHaiku55,
 	}, flagged)

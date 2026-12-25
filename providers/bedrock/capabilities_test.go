@@ -39,6 +39,7 @@ func TestClaudeStructuredOutputCapability(t *testing.T) {
 		ModelClaudeOpus47:   true,
 		ModelClaudeOpus46:   true,
 		ModelClaudeOpus45:   true,
+		ModelClaudeSonnet56: true,
 		ModelClaudeSonnet55: true,
 		ModelClaudeSonnet5:  true,
 		ModelClaudeSonnet46: true,

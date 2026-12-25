@@ -32,6 +32,7 @@ const (
 	ModelClaudeOpus56   = "claude-opus-5-6"
 	ModelClaudeOpus55   = "claude-opus-5-5"
 	ModelClaudeOpus5    = "claude-opus-5"
+	ModelClaudeSonnet56 = "claude-sonnet-5-6"
 	ModelClaudeSonnet55 = "claude-sonnet-5-5"
 	ModelClaudeSonnet5  = "claude-sonnet-5"
 	ModelClaudeSonnet46 = "claude-sonnet-4-6"
@@ -126,8 +127,9 @@ var claudeCaps = llm.ModelCapabilities{
 
 // claudeCapsWithToolSearch marks the models on Anthropic's tool search
 // compatibility list as of 2026-10-26 (Fable 5.2 added 2026-11-12, Opus 5.6
-// 2026-12-24): Fable 5.2, Fable 5.1, Fable 5, Opus 5.6, Opus 5.5, Opus 5, Opus 4.8,
-// 4.7, 4.6 and 4.5, Sonnet 5.5, 5, 4.6 and 4.5, Haiku 5.5 and 4.5. Opus 4.1 is
+// 2026-12-24, Sonnet 5.6 2026-12-25): Fable 5.2, Fable 5.1, Fable 5, Opus 5.6,
+// Opus 5.5, Opus 5, Opus 4.8, 4.7, 4.6 and 4.5, Sonnet 5.6, 5.5, 5, 4.6 and 4.5,
+// Haiku 5.5 and 4.5. Opus 4.1 is
 // explicitly unsupported, so it keeps claudeCaps and local discovery:
 // https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool#model-compatibility
 var claudeCapsWithToolSearch = func() llm.ModelCapabilities {
@@ -496,6 +498,52 @@ func entries() []catalog.Entry {
 				pricing.NewRates(5.00, 25.00, 0.50).WithCacheCreation(6.25, 10.00, 0),
 			).WithOverride(usInferenceGeo, pricing.RateCard{
 				Base: pricing.NewRates(5.50, 27.50, 0.55).WithCacheCreation(6.875, 11.00, 0),
+			}),
+		},
+		{
+			ID:            ModelClaudeSonnet56,
+			Model:         catalog.ModelClaudeSonnet56,
+			WireAPIs:      messagesWireAPIs,
+			TokenCounting: messagesTokenCounting,
+			// On the tool search compatibility list at
+			// https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool
+			// (read 2026-12-25).
+			Capabilities: claudeCapsWithToolSearch,
+			Modalities:   claudeModalities,
+			Constraints: llm.ModelConstraints{
+				MaxInputTokens:  1000000, // 1M context window
+				MaxOutputTokens: 128000,  // 128K output tokens
+				// Adaptive thinking is always on: thinking.type disabled,
+				// between_tools and enabled all return 400, as do sampling
+				// parameters and tool_choice "any" and "tool", per the request
+				// requirements at
+				// https://platform.claude.com/docs/en/models/sonnet-5-6/migration-guide
+				// (read 2026-12-25). Fast mode is not offered: the fast-mode page
+				// does not list Sonnet 5.6, per
+				// https://platform.claude.com/docs/en/build-with-claude/fast-mode
+				// (read 2026-12-25).
+				SupportedParams: []string{"max_tokens", "reasoning_effort"},
+			},
+			Reasoning: catalog.ReasoningSupport{
+				// All five levels; the API default is medium, per
+				// https://platform.claude.com/docs/en/build-with-claude/effort.
+				Efforts:  []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh, ReasoningEffortXHigh, ReasoningEffortMax},
+				Adaptive: true,
+				// Listed on platform.claude.com/docs/en/build-with-claude/preserved-thinking
+				// (read 2026-12-25).
+				ThinkingPrefixCheck: true,
+			},
+			// Retirement is "Not sooner than December 21, 2027", a floor.
+			Life: catalog.Lifecycle{
+				Available: catalog.MustDate("2026-12-21"),
+			},
+			// platform.claude.com/docs/en/about-claude/pricing (read
+			// 2026-12-25): cache hits on Sonnet 5.6 are 0.05x base input, as on
+			// Sonnet 5.5; writes are 1.25x (5m) and 2x (1h).
+			Pricing: pricing.FlatInfoFromRates(
+				pricing.NewRates(2.00, 10.00, 0.10).WithCacheCreation(2.50, 4.00, 0),
+			).WithOverride(usInferenceGeo, pricing.RateCard{
+				Base: pricing.NewRates(2.20, 11.00, 0.11).WithCacheCreation(2.75, 4.40, 0),
 			}),
 		},
 		{

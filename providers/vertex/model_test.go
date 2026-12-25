@@ -550,6 +550,7 @@ func TestNewModel_ClaudeThinkingBlockBinding(t *testing.T) {
 		{id: vertex.ModelClaudeFable51, checked: true},
 		{id: vertex.ModelClaudeOpus56, checked: true},
 		{id: vertex.ModelClaudeOpus55, checked: true},
+		{id: vertex.ModelClaudeSonnet56, checked: true},
 		{id: vertex.ModelClaudeSonnet55, checked: true},
 		{id: vertex.ModelClaudeHaiku55, checked: true},
 		{id: vertex.ModelClaudeSonnet5},
