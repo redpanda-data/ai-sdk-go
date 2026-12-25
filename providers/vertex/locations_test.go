@@ -139,6 +139,7 @@ func TestServedLocationsMatrix(t *testing.T) {
 		vertex.ModelClaudeFable52:  {"global", "us", "eu"},
 		vertex.ModelClaudeFable51:  {"global", "us", "eu"},
 		vertex.ModelClaudeFable5:   {"global", "us", "eu"},
+		vertex.ModelClaudeOpus56:   {"global", "us", "eu"},
 		vertex.ModelClaudeOpus55:   {"global", "us", "eu"},
 		vertex.ModelClaudeOpus5:    {"global", "us", "eu"},
 		vertex.ModelClaudeOpus48:   {"global", "us", "eu"},

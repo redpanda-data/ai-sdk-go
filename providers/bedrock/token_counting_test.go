@@ -71,6 +71,12 @@ func TestCatalogTokenCounting(t *testing.T) {
 			ids:  []string{ModelClaudeFable52US, ModelClaudeFable52Global},
 			want: nil,
 		},
+		{
+			// Same for Opus 5.6 (read 2026-12-24).
+			name: "Opus 5.6 counts nowhere",
+			ids:  []string{ModelClaudeOpus56US, ModelClaudeOpus56Global},
+			want: nil,
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -102,7 +108,7 @@ func TestCatalogTokenCountingCoversEveryClaudeOffering(t *testing.T) {
 		}
 	}
 
-	assert.ElementsMatch(t, []string{ModelClaudeFable5EU, ModelClaudeFable52Global, ModelClaudeFable52US}, unknownClaude)
+	assert.ElementsMatch(t, []string{ModelClaudeFable5EU, ModelClaudeFable52Global, ModelClaudeFable52US, ModelClaudeOpus56Global, ModelClaudeOpus56US}, unknownClaude)
 }
 
 func TestExpandFamiliesTokenCountingOverrides(t *testing.T) {

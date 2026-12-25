@@ -55,7 +55,8 @@ const (
 	// 2026-11-12, is its model page's section. The gemini-3.8-flash row gained
 	// locations from its model page and LocationsMatrixSource, read 2026-11-12.
 	// The gemini-4-hydrogen row, added 2026-11-16, is its model page's
-	// Standard PayGo row, which LocationsMatrixSource matches that day.
+	// Standard PayGo row, which LocationsMatrixSource matches that day. The
+	// claude-opus-5-6 row, added 2026-12-24, is its model page's section.
 	LocationsMatrixTranscribed = "2026-09-22"
 )
 
@@ -151,6 +152,12 @@ var servedLocations = map[string][]string{
 	// 2026-11-12. Its "ML processing" list names only the US and Europe
 	// multi-regions.
 	ModelClaudeFable52: {
+		LocationGlobal,
+		"us", "eu",
+	},
+	// From the Opus 5.6 model page's "Model availability" section, read
+	// 2026-12-24. Its batch-only single-region endpoints are not listed.
+	ModelClaudeOpus56: {
 		LocationGlobal,
 		"us", "eu",
 	},

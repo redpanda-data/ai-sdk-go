@@ -51,6 +51,7 @@ func TestCatalogWireAPIs(t *testing.T) {
 				ModelClaudeSonnet5Global, ModelClaudeSonnet55EU, ModelClaudeSonnet55AU, ModelClaudeHaiku45US, ModelClaudeHaiku55JP,
 				ModelClaudeFable5US, ModelClaudeFable5Global, ModelClaudeFable51Global,
 				ModelClaudeFable52US, ModelClaudeFable52Global,
+				ModelClaudeOpus56US, ModelClaudeOpus56Global,
 			},
 			want: []catalog.WireAPI{invoke, messages, converse},
 		},
