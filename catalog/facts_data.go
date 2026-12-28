@@ -196,14 +196,14 @@ var defaultRegistry = Registry{
 	},
 	ModelKimiK3: {
 		Publisher: PublisherMoonshotAI, DisplayName: "Kimi K3", Series: "kimi",
-		// https://platform.kimi.ai/docs/platform-changelog.md (read 2026-11-04); July release, day defaulted
-		Released: MustDate("2026-07-31"), OpenWeights: true,
+		// https://www.kimi.com/blog/kimi-k3 (read 2026-12-28; published 2026-07-16, "available today on" the Kimi API).
+		Released: MustDate("2026-07-16"), OpenWeights: true,
 		Description: "Moonshot AI's open-weight multimodal model for coding and agentic tasks.",
 	},
 	ModelKimiK31Pro: {
 		Publisher: PublisherMoonshotAI, DisplayName: "Kimi K3.1 Pro", Series: "kimi-pro",
-		// https://platform.kimi.ai/docs/platform-changelog.md (read 2026-11-16); October release, day defaulted
-		Released: MustDate("2026-10-31"), OpenWeights: true,
+		// https://www.kimi.com/blog/kimi-k3-1-pro (read 2026-12-28; published 2026-10-24, "available today on" the Kimi API).
+		Released: MustDate("2026-10-24"), OpenWeights: true,
 		Description: "Moonshot AI's most capable 3T-class open-weight model, post-trained from Kimi K3 for coding, 3D creation and financial research.",
 	},
 	// ---- Anthropic ----

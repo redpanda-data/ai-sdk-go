@@ -394,7 +394,7 @@
       "publisher": "moonshotai",
       "description": "Moonshot AI's open-weight multimodal model for coding and agentic tasks.",
       "series": "kimi",
-      "released": "2026-07-31",
+      "released": "2026-07-16",
       "open_weights": true
     },
     "moonshotai/kimi-k3.1-pro": {
@@ -402,7 +402,7 @@
       "publisher": "moonshotai",
       "description": "Moonshot AI's most capable 3T-class open-weight model, post-trained from Kimi K3 for coding, 3D creation and financial research.",
       "series": "kimi-pro",
-      "released": "2026-10-31",
+      "released": "2026-10-24",
       "open_weights": true
     },
     "openai/gpt-3.5-turbo": {
