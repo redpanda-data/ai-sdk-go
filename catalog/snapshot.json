@@ -692,6 +692,14 @@
       "series": "glm-flash",
       "released": "2026-08-26",
       "open_weights": true
+    },
+    "zai/glm-5.4": {
+      "display_name": "GLM 5.4",
+      "publisher": "zai",
+      "description": "Z.ai's flagship Loop Transformer model for agentic coding, tool use and long-horizon tasks.",
+      "series": "glm",
+      "released": "2026-11-23",
+      "open_weights": true
     }
   },
   "providers": [
@@ -12855,7 +12863,8 @@
             }
           ],
           "derived": {
-            "price_tier": "low"
+            "price_tier": "low",
+            "replacement": "zai/glm-5.4"
           }
         },
         {
@@ -13018,6 +13027,176 @@
             {
               "key": "pricing_checked",
               "value": "2026-11-04"
+            },
+            {
+              "key": "priority_tier_status",
+              "value": "blocked_missing_effective_tier"
+            }
+          ],
+          "derived": {
+            "price_tier": "low"
+          }
+        },
+        {
+          "id": "accounts/fireworks/models/glm-5p4",
+          "model": "zai/glm-5.4",
+          "display_name": "GLM 5.4",
+          "resolution_policy": "exact",
+          "wire_apis": [
+            {
+              "protocol": "anthropic_messages",
+              "transport": "direct"
+            },
+            {
+              "protocol": "openai_chat_completions",
+              "transport": "direct"
+            },
+            {
+              "protocol": "openai_responses",
+              "transport": "direct"
+            }
+          ],
+          "wire_api_support": [
+            {
+              "protocol": "anthropic_messages",
+              "transport": "direct",
+              "capabilities": {
+                "audio": false,
+                "json_mode": false,
+                "multi_turn": true,
+                "reasoning": true,
+                "streaming": true,
+                "structured_output": true,
+                "system_prompts": true,
+                "tool_search": false,
+                "tools": true,
+                "vision": true
+              },
+              "reasoning": {
+                "efforts": [
+                  "low",
+                  "high",
+                  "max"
+                ]
+              }
+            },
+            {
+              "protocol": "openai_chat_completions",
+              "transport": "direct",
+              "capabilities": {
+                "audio": false,
+                "json_mode": true,
+                "multi_turn": true,
+                "reasoning": true,
+                "streaming": true,
+                "structured_output": true,
+                "system_prompts": true,
+                "tool_search": false,
+                "tools": true,
+                "vision": true
+              },
+              "reasoning": {
+                "efforts": [
+                  "low",
+                  "high",
+                  "max"
+                ]
+              }
+            },
+            {
+              "protocol": "openai_responses",
+              "transport": "direct",
+              "capabilities": {
+                "audio": false,
+                "json_mode": true,
+                "multi_turn": true,
+                "reasoning": true,
+                "streaming": true,
+                "structured_output": true,
+                "system_prompts": true,
+                "tool_search": false,
+                "tools": true,
+                "vision": true
+              },
+              "reasoning": {
+                "efforts": [
+                  "low",
+                  "high",
+                  "max"
+                ]
+              }
+            }
+          ],
+          "capabilities": {
+            "audio": false,
+            "json_mode": true,
+            "multi_turn": true,
+            "reasoning": true,
+            "streaming": true,
+            "structured_output": true,
+            "system_prompts": true,
+            "tool_search": false,
+            "tools": true,
+            "vision": true
+          },
+          "constraints": {
+            "max_input_tokens": 1048576,
+            "max_output_tokens": 131072,
+            "temperature_range": [
+              0,
+              2
+            ]
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "reasoning": {
+            "efforts": [
+              "low",
+              "high",
+              "max"
+            ]
+          },
+          "pricing": {
+            "default": {
+              "base": {
+                "input_microcents_per_million": 140000000,
+                "output_microcents_per_million": 440000000,
+                "cached_input_microcents_per_million": 26000000,
+                "cache_creation_5m_microcents_per_million": -1,
+                "cache_creation_1h_microcents_per_million": -1,
+                "cache_creation_unknown_ttl_microcents_per_million": -1
+              }
+            },
+            "overrides": [
+              {
+                "service_tier": "priority",
+                "rate_card": {
+                  "base": {
+                    "input_microcents_per_million": 175000000,
+                    "output_microcents_per_million": 550000000,
+                    "cached_input_microcents_per_million": 32500000,
+                    "cache_creation_5m_microcents_per_million": -1,
+                    "cache_creation_1h_microcents_per_million": -1,
+                    "cache_creation_unknown_ttl_microcents_per_million": -1
+                  }
+                }
+              }
+            ]
+          },
+          "lifecycle": {
+            "stage": "ga"
+          },
+          "attributes": [
+            {
+              "key": "pricing_checked",
+              "value": "2026-12-28"
             },
             {
               "key": "priority_tier_status",

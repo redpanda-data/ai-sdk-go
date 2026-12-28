@@ -81,6 +81,7 @@ const (
 
 	ModelGLM53                ModelID = "zai/glm-5.3"
 	ModelGLM53Flash           ModelID = "zai/glm-5.3-flash"
+	ModelGLM54                ModelID = "zai/glm-5.4"
 	ModelMiniMaxM3            ModelID = "minimax/minimax-m3"
 	ModelDeepSeekV41Flash     ModelID = "deepseek/deepseek-v4.1-flash"
 	ModelDeepSeekV41Flash1017 ModelID = "deepseek/deepseek-v4.1-flash-1017"
@@ -161,6 +162,13 @@ var defaultRegistry = Registry{
 		// https://z.ai/blog/glm-5.3-flash (read 2026-11-04).
 		Released: MustDate("2026-08-26"), OpenWeights: true,
 		Description: "Z.ai's efficient open-weight vision and reasoning model for coding workflows.",
+	},
+	ModelGLM54: {
+		Publisher: PublisherZAI, DisplayName: "GLM 5.4", Series: "glm",
+		// https://z.ai/blog/glm-5.4 (read 2026-12-28; announcement 2026-11-23, live on Z.ai's chat and GLM Coding Plan).
+		// Weights: https://huggingface.co/zai-org/GLM-5.4 (read 2026-12-28).
+		Released: MustDate("2026-11-23"), OpenWeights: true,
+		Description: "Z.ai's flagship Loop Transformer model for agentic coding, tool use and long-horizon tasks.",
 	},
 	ModelMiniMaxM3: {
 		Publisher: PublisherMiniMax, DisplayName: "MiniMax M3", Series: "minimax",
