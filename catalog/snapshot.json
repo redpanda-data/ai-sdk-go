@@ -318,7 +318,8 @@
       "publisher": "google",
       "description": "Gemini Helium delivers best-in-class intelligence with speed and efficiency for high-volume workloads, parallel subagents, and complex everyday tasks, featuring a unified 1M-token context window, five configurable thinking levels, and automatic video processing by default.",
       "series": "gemini-flash",
-      "released": "2026-12-18"
+      "released": "2026-12-18",
+      "knowledge": "2026-03-31"
     },
     "google/gemma-4-26b-a4b": {
       "display_name": "Gemma 4 26B A4B",

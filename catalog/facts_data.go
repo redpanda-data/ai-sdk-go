@@ -621,10 +621,11 @@ var defaultRegistry = Registry{
 		// "Succeeding gemini-4-hydrogen". gemini-helium became generally
 		// available on 2026-12-18 per
 		// https://ai.google.dev/gemini-api/docs/changelog (read 2026-12-21),
-		// its first mention. No named page gives a knowledge cutoff
-		// (https://ai.google.dev/gemini-api/docs/models/gemini-helium, read
-		// 2026-12-21; Vertex has no model page for it yet).
+		// its first mention. Knowledge cutoff "March 2026" per
+		// https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/helium
+		// (read 2026-12-28); the Gemini API's pages give none.
 		Released:    MustDate("2026-12-18"),
+		Knowledge:   MustDate("2026-03-31"),
 		Description: "Gemini Helium delivers best-in-class intelligence with speed and efficiency for high-volume workloads, parallel subagents, and complex everyday tasks, featuring a unified 1M-token context window, five configurable thinking levels, and automatic video processing by default.",
 	},
 	ModelGemini4Neon: {
