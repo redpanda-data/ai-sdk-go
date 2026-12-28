@@ -68,7 +68,7 @@ func TestCatalogTokenCounting(t *testing.T) {
 			// The card marks Count tokens as not supported on bedrock-runtime,
 			// its only endpoint (read 2026-11-12).
 			name: "Fable 5.2 counts nowhere",
-			ids:  []string{ModelClaudeFable52US, ModelClaudeFable52Global},
+			ids:  []string{ModelClaudeFable52US, ModelClaudeFable52EU, ModelClaudeFable52Global},
 			want: nil,
 		},
 		{
@@ -114,7 +114,7 @@ func TestCatalogTokenCountingCoversEveryClaudeOffering(t *testing.T) {
 		}
 	}
 
-	assert.ElementsMatch(t, []string{ModelClaudeFable5EU, ModelClaudeFable52Global, ModelClaudeFable52US, ModelClaudeOpus56Global, ModelClaudeOpus56US, ModelClaudeSonnet56Global, ModelClaudeSonnet56US}, unknownClaude)
+	assert.ElementsMatch(t, []string{ModelClaudeFable5EU, ModelClaudeFable52Global, ModelClaudeFable52US, ModelClaudeFable52EU, ModelClaudeOpus56Global, ModelClaudeOpus56US, ModelClaudeSonnet56Global, ModelClaudeSonnet56US}, unknownClaude)
 }
 
 func TestExpandFamiliesTokenCountingOverrides(t *testing.T) {

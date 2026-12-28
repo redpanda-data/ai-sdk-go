@@ -1336,11 +1336,11 @@
             "available": "2025-11-24",
             "deprecated": "2026-11-23",
             "retires": "2027-01-22",
-            "replaced_by": "claude-opus-5-5"
+            "replaced_by": "claude-opus-5-6"
           },
           "derived": {
             "price_tier": "high",
-            "replacement": "anthropic/claude-opus-5-5"
+            "replacement": "anthropic/claude-opus-5-6"
           }
         },
         {
@@ -2024,11 +2024,11 @@
             "available": "2025-09-29",
             "deprecated": "2026-09-30",
             "retires": "2026-11-30",
-            "replaced_by": "claude-sonnet-5-5"
+            "replaced_by": "claude-sonnet-5-6"
           },
           "derived": {
             "price_tier": "medium",
-            "replacement": "anthropic/claude-sonnet-5-5"
+            "replacement": "anthropic/claude-sonnet-5-6"
           }
         },
         {
@@ -3132,7 +3132,7 @@
             "stage": "ga",
             "deprecated": "2026-10-08",
             "retires": "2027-04-08",
-            "replaced_by": "global.anthropic.claude-sonnet-5-5"
+            "replaced_by": "global.anthropic.claude-sonnet-5-6"
           },
           "attributes": [
             {
@@ -3142,7 +3142,7 @@
           ],
           "derived": {
             "price_tier": "medium",
-            "replacement": "anthropic/claude-sonnet-5-5"
+            "replacement": "anthropic/claude-sonnet-5-6"
           }
         },
         {
@@ -3563,6 +3563,93 @@
           }
         },
         {
+          "id": "eu.anthropic.claude-fable-5-2",
+          "model": "anthropic/claude-fable-5-2",
+          "display_name": "Claude Fable 5.2 (EU)",
+          "wire_apis": [
+            {
+              "protocol": "anthropic_messages",
+              "transport": "bedrock_invoke_model"
+            },
+            {
+              "protocol": "anthropic_messages",
+              "transport": "bedrock_runtime"
+            },
+            {
+              "protocol": "bedrock_converse",
+              "transport": "bedrock_runtime"
+            }
+          ],
+          "capabilities": {
+            "audio": false,
+            "json_mode": false,
+            "multi_turn": true,
+            "reasoning": true,
+            "streaming": true,
+            "structured_output": true,
+            "system_prompts": true,
+            "tool_search": false,
+            "tools": true,
+            "vision": true
+          },
+          "constraints": {
+            "max_input_tokens": 1000000,
+            "max_output_tokens": 128000,
+            "supported_params": [
+              "max_tokens",
+              "stop"
+            ]
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "document"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "reasoning": {
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "adaptive": true,
+            "thinking_prefix_check": true
+          },
+          "pricing": {
+            "default": {
+              "base": {
+                "input_microcents_per_million": 880000000,
+                "output_microcents_per_million": 4400000000,
+                "cached_input_microcents_per_million": 22000000,
+                "cache_creation_5m_microcents_per_million": 1100000000,
+                "cache_creation_1h_microcents_per_million": 1760000000
+              }
+            }
+          },
+          "lifecycle": {
+            "stage": "ga"
+          },
+          "attributes": [
+            {
+              "key": "inference_geo",
+              "value": "eu"
+            },
+            {
+              "key": "requires_provider_data_sharing",
+              "value": "true"
+            }
+          ],
+          "derived": {
+            "price_tier": "high"
+          }
+        },
+        {
           "id": "eu.anthropic.claude-haiku-4-5-20251001-v1:0",
           "model": "anthropic/claude-haiku-4-5",
           "display_name": "Claude Haiku 4.5 (EU)",
@@ -3837,7 +3924,7 @@
             "stage": "ga",
             "deprecated": "2026-11-23",
             "retires": "2027-05-23",
-            "replaced_by": "global.anthropic.claude-opus-5-5"
+            "replaced_by": "global.anthropic.claude-opus-5-6"
           },
           "attributes": [
             {
@@ -3847,7 +3934,7 @@
           ],
           "derived": {
             "price_tier": "high",
-            "replacement": "anthropic/claude-opus-5-5"
+            "replacement": "anthropic/claude-opus-5-6"
           }
         },
         {
@@ -4380,7 +4467,7 @@
             "stage": "ga",
             "deprecated": "2026-10-08",
             "retires": "2027-04-08",
-            "replaced_by": "global.anthropic.claude-sonnet-5-5"
+            "replaced_by": "global.anthropic.claude-sonnet-5-6"
           },
           "attributes": [
             {
@@ -4390,7 +4477,7 @@
           ],
           "derived": {
             "price_tier": "medium",
-            "replacement": "anthropic/claude-sonnet-5-5"
+            "replacement": "anthropic/claude-sonnet-5-6"
           }
         },
         {
@@ -5355,7 +5442,7 @@
             "stage": "ga",
             "deprecated": "2026-11-23",
             "retires": "2027-05-23",
-            "replaced_by": "global.anthropic.claude-opus-5-5"
+            "replaced_by": "global.anthropic.claude-opus-5-6"
           },
           "attributes": [
             {
@@ -5365,7 +5452,7 @@
           ],
           "derived": {
             "price_tier": "high",
-            "replacement": "anthropic/claude-opus-5-5"
+            "replacement": "anthropic/claude-opus-5-6"
           }
         },
         {
@@ -5985,7 +6072,7 @@
             "stage": "ga",
             "deprecated": "2026-10-08",
             "retires": "2027-04-08",
-            "replaced_by": "global.anthropic.claude-sonnet-5-5"
+            "replaced_by": "global.anthropic.claude-sonnet-5-6"
           },
           "attributes": [
             {
@@ -5995,7 +6082,7 @@
           ],
           "derived": {
             "price_tier": "medium",
-            "replacement": "anthropic/claude-sonnet-5-5"
+            "replacement": "anthropic/claude-sonnet-5-6"
           }
         },
         {
@@ -8312,7 +8399,7 @@
             "stage": "ga",
             "deprecated": "2026-10-08",
             "retires": "2027-04-08",
-            "replaced_by": "global.anthropic.claude-sonnet-5-5"
+            "replaced_by": "global.anthropic.claude-sonnet-5-6"
           },
           "attributes": [
             {
@@ -8322,7 +8409,7 @@
           ],
           "derived": {
             "price_tier": "medium",
-            "replacement": "anthropic/claude-sonnet-5-5"
+            "replacement": "anthropic/claude-sonnet-5-6"
           }
         },
         {
@@ -10065,7 +10152,7 @@
             "stage": "ga",
             "deprecated": "2026-11-23",
             "retires": "2027-05-23",
-            "replaced_by": "global.anthropic.claude-opus-5-5"
+            "replaced_by": "global.anthropic.claude-opus-5-6"
           },
           "attributes": [
             {
@@ -10075,7 +10162,7 @@
           ],
           "derived": {
             "price_tier": "high",
-            "replacement": "anthropic/claude-opus-5-5"
+            "replacement": "anthropic/claude-opus-5-6"
           }
         },
         {
@@ -10695,7 +10782,7 @@
             "stage": "ga",
             "deprecated": "2026-10-08",
             "retires": "2027-04-08",
-            "replaced_by": "global.anthropic.claude-sonnet-5-5"
+            "replaced_by": "global.anthropic.claude-sonnet-5-6"
           },
           "attributes": [
             {
@@ -10705,7 +10792,7 @@
           ],
           "derived": {
             "price_tier": "medium",
-            "replacement": "anthropic/claude-sonnet-5-5"
+            "replacement": "anthropic/claude-sonnet-5-6"
           }
         },
         {
@@ -15530,11 +15617,11 @@
             "available": "2025-11-24",
             "deprecated": "2026-11-23",
             "retires": "2027-01-22",
-            "replaced_by": "claude-opus-5-5"
+            "replaced_by": "claude-opus-5-6"
           },
           "derived": {
             "price_tier": "high",
-            "replacement": "anthropic/claude-opus-5-5"
+            "replacement": "anthropic/claude-opus-5-6"
           }
         },
         {
@@ -16374,11 +16461,11 @@
             "available": "2025-09-29",
             "deprecated": "2026-09-29",
             "retires": "2026-11-30",
-            "replaced_by": "claude-sonnet-5-5"
+            "replaced_by": "claude-sonnet-5-6"
           },
           "derived": {
             "price_tier": "medium",
-            "replacement": "anthropic/claude-sonnet-5-5"
+            "replacement": "anthropic/claude-sonnet-5-6"
           }
         },
         {

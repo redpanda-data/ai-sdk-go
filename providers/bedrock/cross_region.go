@@ -111,14 +111,15 @@ var claudeFable51ProfileRegions = map[string]string{
 }
 
 // claudeFable52ProfileRegions maps every published source region to its
-// preferred profile. Fable 5.2 publishes only US and global profiles, with
-// the same source regions as Fable 5.1: the US geo covers the US and Canada
+// preferred profile. Fable 5.2 publishes US, EU and global profiles: the US
+// geo covers the US and Canada regions, the EU geo covers the eight EU
 // regions, and every other published commercial region is global-only.
 // GovCloud (us-gov-*) is intentionally omitted, as us-gov is not an offered
 // region.
 //
 // Source: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-fable-5-2.html
-// (read 2026-11-12).
+// (read 2026-11-12; the EU geo profile and its source regions read
+// 2026-12-28).
 var claudeFable52ProfileRegions = map[string]string{
 	"us-east-1":    "us",
 	"us-east-2":    "us",
@@ -127,14 +128,14 @@ var claudeFable52ProfileRegions = map[string]string{
 	"ca-central-1": "us",
 	"ca-west-1":    "us",
 
-	"eu-central-1": globalProfileRegion,
-	"eu-central-2": globalProfileRegion,
-	"eu-north-1":   globalProfileRegion,
-	"eu-south-1":   globalProfileRegion,
-	"eu-south-2":   globalProfileRegion,
-	"eu-west-1":    globalProfileRegion,
-	"eu-west-2":    globalProfileRegion,
-	"eu-west-3":    globalProfileRegion,
+	"eu-central-1": "eu",
+	"eu-central-2": "eu",
+	"eu-north-1":   "eu",
+	"eu-south-1":   "eu",
+	"eu-south-2":   "eu",
+	"eu-west-1":    "eu",
+	"eu-west-2":    "eu",
+	"eu-west-3":    "eu",
 
 	"ap-east-2":      globalProfileRegion,
 	"ap-northeast-1": globalProfileRegion,

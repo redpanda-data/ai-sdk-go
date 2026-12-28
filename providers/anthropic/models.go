@@ -40,7 +40,7 @@ const (
 	// ModelClaudeSonnet45 is Claude Sonnet 4.5.
 	//
 	// Deprecated: Anthropic deprecated Claude Sonnet 4.5 on 2026-09-30; it
-	// retires 2026-11-30. Use [ModelClaudeSonnet55].
+	// retired 2026-11-30. Use [ModelClaudeSonnet56].
 	ModelClaudeSonnet45 = "claude-sonnet-4-5"
 	ModelClaudeHaiku55  = "claude-haiku-5-5"
 	ModelClaudeHaiku45  = "claude-haiku-4-5"
@@ -51,7 +51,7 @@ const (
 	// ModelClaudeOpus45 is Claude Opus 4.5.
 	//
 	// Deprecated: Anthropic deprecated Claude Opus 4.5 on 2026-11-23; it
-	// retires 2027-01-22. Use [ModelClaudeOpus55].
+	// retires 2027-01-22. Use [ModelClaudeOpus56].
 	ModelClaudeOpus45 = "claude-opus-4-5"
 
 	// ModelClaudeOpus41 is Claude Opus 4.1.
@@ -648,7 +648,9 @@ func entries() []catalog.Entry {
 			// The model-deprecations page retires claude-sonnet-4-5-20250929,
 			// the snapshot this alias resolves to, on an exact date (not a
 			// "not sooner than" floor). Bedrock and Vertex keep their own
-			// schedules.
+			// schedules. Its recommended replacement is now claude-sonnet-5-6
+			// (https://platform.claude.com/docs/en/about-claude/model-deprecations,
+			// read 2026-12-28).
 			ID:            ModelClaudeSonnet45,
 			Model:         catalog.ModelClaudeSonnet45,
 			WireAPIs:      messagesWireAPIs,
@@ -669,7 +671,7 @@ func entries() []catalog.Entry {
 				Available:  catalog.MustDate("2025-09-29"),
 				Deprecated: catalog.MustDate("2026-09-30"),
 				Retires:    catalog.MustDate("2026-11-30"),
-				ReplacedBy: ModelClaudeSonnet55,
+				ReplacedBy: ModelClaudeSonnet56,
 			},
 			Pricing: pricing.FlatInfoFromRates(
 				pricing.NewRates(3.00, 15.00, 0.30).WithCacheCreation(3.75, 6.00, 0),
@@ -795,15 +797,16 @@ func entries() []catalog.Entry {
 			},
 			// The model-deprecations page deprecates claude-opus-4-5-20251101,
 			// the snapshot this alias resolves to, on November 23, 2026 and
-			// retires it on an exact date, January 22, 2027, with
-			// claude-opus-5-5 as the recommended replacement
+			// retires it on an exact date, January 22, 2027 (read 2026-11-30).
+			// Its recommended replacement is now "claude-opus-5-6 or
+			// claude-opus-5-5", and the page says "Move to Claude Opus 5.6"
 			// (https://platform.claude.com/docs/en/about-claude/model-deprecations,
-			// read 2026-11-30).
+			// read 2026-12-28).
 			Life: catalog.Lifecycle{
 				Available:  catalog.MustDate("2025-11-24"),
 				Deprecated: catalog.MustDate("2026-11-23"),
 				Retires:    catalog.MustDate("2027-01-22"),
-				ReplacedBy: ModelClaudeOpus55,
+				ReplacedBy: ModelClaudeOpus56,
 			},
 			Pricing: pricing.FlatInfoFromRates(
 				pricing.NewRates(5.00, 25.00, 0.50).

@@ -68,11 +68,13 @@ const (
 
 	// ModelClaudeFable52 is the bare Bedrock ID for Claude Fable 5.2
 	// (inference-profile-only — invoke via one of the prefixed variants).
-	// AWS publishes only the us. and global. profiles:
+	// AWS publishes the us., eu. and global. profiles (eu. added to the card
+	// by 2026-12-28):
 	// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-fable-5-2.html
 	ModelClaudeFable52       = "anthropic.claude-fable-5-2"
 	ModelClaudeFable52Global = "global." + ModelClaudeFable52
 	ModelClaudeFable52US     = "us." + ModelClaudeFable52
+	ModelClaudeFable52EU     = "eu." + ModelClaudeFable52
 
 	// ModelClaudeFable51 is the bare Bedrock ID for Claude Fable 5.1
 	// (inference-profile-only — invoke via one of the prefixed variants).
@@ -127,7 +129,7 @@ const (
 	//
 	// Deprecated: AWS moved Claude Sonnet 4.5 to Legacy on 2026-10-08; it
 	// reaches end of life on Bedrock on 2027-04-08. Use
-	// [ModelClaudeSonnet55Global].
+	// [ModelClaudeSonnet56Global].
 	// (inference-profile-only — invoke via one of the prefixed variants).
 	ModelClaudeSonnet45       = "anthropic.claude-sonnet-4-5-20250929-v1:0"
 	ModelClaudeSonnet45Global = "global." + ModelClaudeSonnet45
@@ -216,7 +218,7 @@ const (
 	//
 	// Deprecated: AWS moved Claude Opus 4.5 to Legacy on 2026-11-23; it
 	// reaches end of life on Bedrock on 2027-05-23. Use
-	// [ModelClaudeOpus55Global].
+	// [ModelClaudeOpus56Global].
 	ModelClaudeOpus45       = "anthropic.claude-opus-4-5-20251101-v1:0"
 	ModelClaudeOpus45Global = "global." + ModelClaudeOpus45
 	ModelClaudeOpus45US     = "us." + ModelClaudeOpus45
@@ -1075,16 +1077,20 @@ var bedrockFamilies = []family{
 		// Claude Fable 5.2 — inference-profile-only on bedrock-runtime, no bare
 		// entry: the card gives no In-Region endpoint and no bedrock-mantle
 		// endpoint, publishes US geo and global profiles, and marks Count
-		// tokens as not supported (read 2026-11-12):
+		// tokens as not supported (read 2026-11-12). The card adds an EU geo
+		// profile (read 2026-12-28):
 		// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-fable-5-2.html
 		// Rates from the AWS price list (read 2026-11-12); cache reads are
 		// 0.025x base input, as on Anthropic's first-party price:
 		// https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrockFoundationModels/current/us-east-1/index.json
+		// The EU profile's Frankfurt geo rates equal the US ones (read
+		// 2026-12-28):
+		// https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrockFoundationModels/current/eu-central-1/index.json
 		BareID:         ModelClaudeFable52,
 		WireAPIs:       claudeMessagesWireAPIs,
 		Model:          catalog.ModelClaudeFable52,
 		DisplayName:    "Claude Fable 5.2",
-		Profiles:       []string{"global", "us"},
+		Profiles:       []string{"global", "us", "eu"},
 		DataSharing:    true,
 		Capabilities:   claudeStandardCaps,
 		Modalities:     claudeModalities,
@@ -1266,12 +1272,14 @@ var bedrockFamilies = []family{
 		Reasoning:     claude45Thinking,
 		// Legacy date and EOL date from
 		// https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html
-		// (read 2026-11-30). AWS names no replacement; claude-opus-5-5 is
-		// Anthropic's pick on its model-deprecations page.
+		// (read 2026-11-30). AWS names no replacement; claude-opus-5-6 is
+		// Anthropic's pick on
+		// https://platform.claude.com/docs/en/about-claude/model-deprecations
+		// (read 2026-12-28).
 		Life: catalog.Lifecycle{
 			Deprecated: catalog.MustDate("2026-11-23"),
 			Retires:    catalog.MustDate("2027-05-23"),
-			ReplacedBy: ModelClaudeOpus55Global,
+			ReplacedBy: ModelClaudeOpus56Global,
 		},
 		GlobalRates: &pricing.RateCard{Base: pricing.NewRates(5.00, 25.00, 0.50).WithCacheCreation(6.25, 10.00, 0)},
 		Rates:       pricing.RateCard{Base: pricing.NewRates(5.50, 27.50, 0.55).WithCacheCreation(6.875, 11.00, 0)},
@@ -1382,12 +1390,14 @@ var bedrockFamilies = []family{
 		Reasoning:     claude45Thinking,
 		// Legacy date and EOL date from
 		// https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html
-		// (read 2026-10-26). AWS names no replacement; claude-sonnet-5-5 is
-		// Anthropic's pick on its model-deprecations page.
+		// (read 2026-10-26). AWS names no replacement; claude-sonnet-5-6 is
+		// Anthropic's pick on
+		// https://platform.claude.com/docs/en/about-claude/model-deprecations
+		// (read 2026-12-28).
 		Life: catalog.Lifecycle{
 			Deprecated: catalog.MustDate("2026-10-08"),
 			Retires:    catalog.MustDate("2027-04-08"),
-			ReplacedBy: ModelClaudeSonnet55Global,
+			ReplacedBy: ModelClaudeSonnet56Global,
 		},
 		GlobalRates: &pricing.RateCard{Base: pricing.NewRates(3.00, 15.00, 0.30).WithCacheCreation(3.75, 6.00, 0)},
 		Rates:       pricing.RateCard{Base: pricing.NewRates(3.30, 16.50, 0.33).WithCacheCreation(4.125, 6.60, 0)},
