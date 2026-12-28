@@ -8826,7 +8826,53 @@
                   }
                 }
               ]
-            }
+            },
+            "overrides": [
+              {
+                "region": "us-gov-west-1",
+                "rate_card": {
+                  "base": {
+                    "input_microcents_per_million": 27000000,
+                    "output_microcents_per_million": 162000000,
+                    "cached_input_microcents_per_million": 2700000,
+                    "cache_creation_unknown_ttl_microcents_per_million": 33750000
+                  },
+                  "brackets": [
+                    {
+                      "min_context_tokens": 272001,
+                      "rates": {
+                        "input_microcents_per_million": 54000000,
+                        "output_microcents_per_million": 243000000,
+                        "cached_input_microcents_per_million": 5400000,
+                        "cache_creation_unknown_ttl_microcents_per_million": 67500000
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "region": "us-gov-east-1",
+                "rate_card": {
+                  "base": {
+                    "input_microcents_per_million": 27000000,
+                    "output_microcents_per_million": 162000000,
+                    "cached_input_microcents_per_million": 2700000,
+                    "cache_creation_unknown_ttl_microcents_per_million": 33750000
+                  },
+                  "brackets": [
+                    {
+                      "min_context_tokens": 272001,
+                      "rates": {
+                        "input_microcents_per_million": 54000000,
+                        "output_microcents_per_million": 243000000,
+                        "cached_input_microcents_per_million": 5400000,
+                        "cache_creation_unknown_ttl_microcents_per_million": 67500000
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
           },
           "lifecycle": {
             "stage": "ga",
@@ -8982,7 +9028,53 @@
                   }
                 }
               ]
-            }
+            },
+            "overrides": [
+              {
+                "region": "us-gov-west-1",
+                "rate_card": {
+                  "base": {
+                    "input_microcents_per_million": 270000000,
+                    "output_microcents_per_million": 1620000000,
+                    "cached_input_microcents_per_million": 27000000,
+                    "cache_creation_unknown_ttl_microcents_per_million": 337500000
+                  },
+                  "brackets": [
+                    {
+                      "min_context_tokens": 272001,
+                      "rates": {
+                        "input_microcents_per_million": 540000000,
+                        "output_microcents_per_million": 2430000000,
+                        "cached_input_microcents_per_million": 54000000,
+                        "cache_creation_unknown_ttl_microcents_per_million": 675000000
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "region": "us-gov-east-1",
+                "rate_card": {
+                  "base": {
+                    "input_microcents_per_million": 270000000,
+                    "output_microcents_per_million": 1620000000,
+                    "cached_input_microcents_per_million": 27000000,
+                    "cache_creation_unknown_ttl_microcents_per_million": 337500000
+                  },
+                  "brackets": [
+                    {
+                      "min_context_tokens": 272001,
+                      "rates": {
+                        "input_microcents_per_million": 540000000,
+                        "output_microcents_per_million": 2430000000,
+                        "cached_input_microcents_per_million": 54000000,
+                        "cache_creation_unknown_ttl_microcents_per_million": 675000000
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
           },
           "lifecycle": {
             "stage": "ga",

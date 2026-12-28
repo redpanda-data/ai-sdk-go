@@ -36,6 +36,7 @@ const (
 	regionIreland   = "eu-west-1"
 	regionMilan     = "eu-south-1"
 	regionGovWest   = "us-gov-west-1"
+	regionGovEast   = "us-gov-east-1"
 )
 
 // Model ID constants for Claude models on Bedrock.
@@ -914,6 +915,26 @@ var (
 			}},
 		},
 	}}
+
+	// GPT-5.6 Terra and Luna on bedrock-mantle in AWS GovCloud (US-East and
+	// US-West): the cards' "In-Region (bedrock-mantle)" GovCloud rates, short
+	// and long context, with 30-minute cache writes in the unknown-TTL bucket.
+	// The price list has no GovCloud rows for them, so the rates come from
+	// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-56-terra.html and
+	// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-56-luna.html
+	// (read 2026-12-28). Mantle responses carry the client's region, so the
+	// overrides match calls served there.
+	gpt56GovCloud = func(short, long pricing.Rates) []pricing.Override {
+		card := pricing.RateCard{
+			Base:     short,
+			Brackets: []pricing.Bracket{{MinContextTokens: 272_001, Rates: long}},
+		}
+
+		return []pricing.Override{
+			{Match: pricing.Selector{Region: regionGovWest}, RateCard: card},
+			{Match: pricing.Selector{Region: regionGovEast}, RateCard: card},
+		}
+	}
 
 	// Amazon Ergo-1.0 on bedrock-runtime: text in, text out, with response
 	// streaming, client-side tool use, structured outputs, system prompts
@@ -2167,6 +2188,10 @@ var bedrockFamilies = []family{
 				Rates:            pricing.NewRates(4.40, 19.80, 0.44).WithCacheCreation(0, 0, 5.50),
 			}},
 		},
+		Overrides: gpt56GovCloud(
+			pricing.NewRates(2.70, 16.20, 0.27).WithCacheCreation(0, 0, 3.375),
+			pricing.NewRates(5.40, 24.30, 0.54).WithCacheCreation(0, 0, 6.75),
+		),
 	},
 	{
 		BareID:        ModelGPT56Luna,
@@ -2187,6 +2212,10 @@ var bedrockFamilies = []family{
 				Rates:            pricing.NewRates(0.44, 1.98, 0.044).WithCacheCreation(0, 0, 0.55),
 			}},
 		},
+		Overrides: gpt56GovCloud(
+			pricing.NewRates(0.27, 1.62, 0.027).WithCacheCreation(0, 0, 0.3375),
+			pricing.NewRates(0.54, 2.43, 0.054).WithCacheCreation(0, 0, 0.675),
+		),
 	},
 	{
 		// Google Gemma 4 family — mantle-only, bare IDs via the
