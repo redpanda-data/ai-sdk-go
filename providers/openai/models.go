@@ -580,8 +580,9 @@ func entries() []catalog.Entry {
 				))),
 		// https://developers.openai.com/api/docs/models/gpt-6.3-astra (read 2026-12-14).
 		// Efforts low through max, as on GPT-6.2 Astra; the page lists audio
-		// among its input modalities. Available per /api/docs/changelog (Dec 11, 2026).
-		withModalities(gpt6Entry(ModelGPT6_3Astra, catalog.ModelGPT6_3Astra,
+		// among its input modalities, sent directly in the Responses API this
+		// SDK calls (read 2026-12-28). Available per /api/docs/changelog (Dec 11, 2026).
+		withAudioInput(gpt6Entry(ModelGPT6_3Astra, catalog.ModelGPT6_3Astra,
 			[]ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh, ReasoningEffortXHigh, ReasoningEffortMax},
 			catalog.MustDate("2026-12-11"),
 			// Rates from https://developers.openai.com/api/docs/pricing (read 2026-12-14).
@@ -599,7 +600,7 @@ func entries() []catalog.Entry {
 				WithOverride(fastTier, tieredCard(
 					pricing.NewRates(16.00, 80.00, 0.80).WithCacheCreation(0, 0, 20.00),
 					pricing.NewRates(32.00, 120.00, 1.60).WithCacheCreation(0, 0, 40.00),
-				))), textImageAudio),
+				)))),
 
 		// GPT-5.6 Series
 		gpt56Entry(ModelGPT5_6Luna, catalog.ModelGPT5_6Luna, nil,
@@ -1181,8 +1182,11 @@ func withToolSearch(caps llm.ModelCapabilities) llm.ModelCapabilities {
 	return caps
 }
 
-func withModalities(e catalog.Entry, m catalog.Modalities) catalog.Entry {
-	e.Modalities = m
+// withAudioInput adds audio to an entry's input modalities and capabilities.
+func withAudioInput(e catalog.Entry) catalog.Entry {
+	e.Modalities = textImageAudio
+	e.Capabilities.Audio = true
+
 	return e
 }
 

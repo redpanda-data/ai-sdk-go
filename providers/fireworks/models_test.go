@@ -51,6 +51,7 @@ func TestInventoryAndCreatorFacts(t *testing.T) {
 	}{
 		fireworks.ModelGLM53:                {catalog.ModelGLM53, catalog.PublisherZAI, 1048576, 131072, false},
 		fireworks.ModelGLM53Flash:           {catalog.ModelGLM53Flash, catalog.PublisherZAI, 1048576, 131072, true},
+		fireworks.ModelGLM54:                {catalog.ModelGLM54, catalog.PublisherZAI, 1048576, 131072, true},
 		fireworks.ModelMiniMaxM3:            {catalog.ModelMiniMaxM3, catalog.PublisherMiniMax, 512000, 512000, false},
 		fireworks.ModelGPTOSS120B:           {catalog.ModelGPTOSS120B, catalog.PublisherOpenAI, 131072, 131072, false},
 		fireworks.ModelDeepSeekV41Flash:     {catalog.ModelDeepSeekV41Flash, catalog.PublisherDeepSeek, 1048576, 393216, true},

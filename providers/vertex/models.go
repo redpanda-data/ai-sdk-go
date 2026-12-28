@@ -66,14 +66,14 @@ const (
 	ModelClaudeOpus47      = "claude-opus-4-7"
 	ModelClaudeOpus46      = "claude-opus-4-6"
 	// Deprecated: Google retires Claude Opus 4.5 on 2027-01-22. Use
-	// [ModelClaudeOpus55].
+	// [ModelClaudeOpus56].
 	ModelClaudeOpus45   = "claude-opus-4-5@20251101"
 	ModelClaudeSonnet56 = "claude-sonnet-5-6"
 	ModelClaudeSonnet55 = "claude-sonnet-5-5"
 	ModelClaudeSonnet5  = "claude-sonnet-5"
 	ModelClaudeSonnet46 = "claude-sonnet-4-6"
-	// Deprecated: Google retires Claude Sonnet 4.5 on 2026-11-30. Use
-	// [ModelClaudeSonnet55].
+	// Deprecated: Google retired Claude Sonnet 4.5 on 2026-11-30. Use
+	// [ModelClaudeSonnet56].
 	ModelClaudeSonnet45 = "claude-sonnet-4-5@20250929"
 	ModelClaudeHaiku55  = "claude-haiku-5-5"
 	// Deprecated: Google retires Claude Haiku 4.5 on 2027-02-28. Use
@@ -835,14 +835,15 @@ func entries() []catalog.Entry {
 			// 2027", both exact dates
 			// (https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/deprecations/partner-models,
 			// read 2026-11-30); the model page gives launch stage deprecated
-			// and the same retirement date. ReplacedBy is Anthropic's pick on
+			// and the same retirement date. ReplacedBy is Anthropic's pick,
+			// "Move to Claude Opus 5.6", on
 			// https://platform.claude.com/docs/en/about-claude/model-deprecations
-			// (read 2026-11-30).
+			// (read 2026-12-28).
 			Life: catalog.Lifecycle{
 				Available:  catalog.MustDate("2025-11-24"),
 				Deprecated: catalog.MustDate("2026-11-23"),
 				Retires:    catalog.MustDate("2027-01-22"),
-				ReplacedBy: ModelClaudeOpus55,
+				ReplacedBy: ModelClaudeOpus56,
 			},
 			Pricing: claudeOpusPricing("us-east5", "europe-west1", "asia-southeast1"),
 		},
@@ -983,12 +984,12 @@ func entries() []catalog.Entry {
 			// (https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/partner-models/claude/sonnet-4-5,
 			// read 2026-11-05). ReplacedBy is Anthropic's pick on
 			// https://platform.claude.com/docs/en/about-claude/model-deprecations
-			// (read 2026-11-05).
+			// (read 2026-12-28).
 			Life: catalog.Lifecycle{
 				Available:  catalog.MustDate("2025-09-29"),
 				Deprecated: catalog.MustDate("2026-09-29"),
 				Retires:    catalog.MustDate("2026-11-30"),
-				ReplacedBy: ModelClaudeSonnet55,
+				ReplacedBy: ModelClaudeSonnet56,
 			},
 			Pricing: claudeSonnet45Pricing(),
 		},

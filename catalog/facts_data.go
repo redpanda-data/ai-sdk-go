@@ -81,6 +81,7 @@ const (
 
 	ModelGLM53                ModelID = "zai/glm-5.3"
 	ModelGLM53Flash           ModelID = "zai/glm-5.3-flash"
+	ModelGLM54                ModelID = "zai/glm-5.4"
 	ModelMiniMaxM3            ModelID = "minimax/minimax-m3"
 	ModelDeepSeekV41Flash     ModelID = "deepseek/deepseek-v4.1-flash"
 	ModelDeepSeekV41Flash1017 ModelID = "deepseek/deepseek-v4.1-flash-1017"
@@ -162,6 +163,13 @@ var defaultRegistry = Registry{
 		Released: MustDate("2026-08-26"), OpenWeights: true,
 		Description: "Z.ai's efficient open-weight vision and reasoning model for coding workflows.",
 	},
+	ModelGLM54: {
+		Publisher: PublisherZAI, DisplayName: "GLM 5.4", Series: "glm",
+		// https://z.ai/blog/glm-5.4 (read 2026-12-28; announcement 2026-11-23, live on Z.ai's chat and GLM Coding Plan).
+		// Weights: https://huggingface.co/zai-org/GLM-5.4 (read 2026-12-28).
+		Released: MustDate("2026-11-23"), OpenWeights: true,
+		Description: "Z.ai's flagship Loop Transformer model for agentic coding, tool use and long-horizon tasks.",
+	},
 	ModelMiniMaxM3: {
 		Publisher: PublisherMiniMax, DisplayName: "MiniMax M3", Series: "minimax",
 		// https://fireworks.ai/models/fireworks/minimax-m3 (read 2026-11-04; model release, not resource creation).
@@ -188,14 +196,14 @@ var defaultRegistry = Registry{
 	},
 	ModelKimiK3: {
 		Publisher: PublisherMoonshotAI, DisplayName: "Kimi K3", Series: "kimi",
-		// https://platform.kimi.ai/docs/platform-changelog.md (read 2026-11-04); July release, day defaulted
-		Released: MustDate("2026-07-31"), OpenWeights: true,
+		// https://www.kimi.com/blog/kimi-k3 (read 2026-12-28; published 2026-07-16, "available today on" the Kimi API).
+		Released: MustDate("2026-07-16"), OpenWeights: true,
 		Description: "Moonshot AI's open-weight multimodal model for coding and agentic tasks.",
 	},
 	ModelKimiK31Pro: {
 		Publisher: PublisherMoonshotAI, DisplayName: "Kimi K3.1 Pro", Series: "kimi-pro",
-		// https://platform.kimi.ai/docs/platform-changelog.md (read 2026-11-16); October release, day defaulted
-		Released: MustDate("2026-10-31"), OpenWeights: true,
+		// https://www.kimi.com/blog/kimi-k3-1-pro (read 2026-12-28; published 2026-10-24, "available today on" the Kimi API).
+		Released: MustDate("2026-10-24"), OpenWeights: true,
 		Description: "Moonshot AI's most capable 3T-class open-weight model, post-trained from Kimi K3 for coding, 3D creation and financial research.",
 	},
 	// ---- Anthropic ----
@@ -621,10 +629,11 @@ var defaultRegistry = Registry{
 		// "Succeeding gemini-4-hydrogen". gemini-helium became generally
 		// available on 2026-12-18 per
 		// https://ai.google.dev/gemini-api/docs/changelog (read 2026-12-21),
-		// its first mention. No named page gives a knowledge cutoff
-		// (https://ai.google.dev/gemini-api/docs/models/gemini-helium, read
-		// 2026-12-21; Vertex has no model page for it yet).
+		// its first mention. Knowledge cutoff "March 2026" per
+		// https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/helium
+		// (read 2026-12-28); the Gemini API's pages give none.
 		Released:    MustDate("2026-12-18"),
+		Knowledge:   MustDate("2026-03-31"),
 		Description: "Gemini Helium delivers best-in-class intelligence with speed and efficiency for high-volume workloads, parallel subagents, and complex everyday tasks, featuring a unified 1M-token context window, five configurable thinking levels, and automatic video processing by default.",
 	},
 	ModelGemini4Neon: {

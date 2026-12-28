@@ -318,7 +318,8 @@
       "publisher": "google",
       "description": "Gemini Helium delivers best-in-class intelligence with speed and efficiency for high-volume workloads, parallel subagents, and complex everyday tasks, featuring a unified 1M-token context window, five configurable thinking levels, and automatic video processing by default.",
       "series": "gemini-flash",
-      "released": "2026-12-18"
+      "released": "2026-12-18",
+      "knowledge": "2026-03-31"
     },
     "google/gemma-4-26b-a4b": {
       "display_name": "Gemma 4 26B A4B",
@@ -393,7 +394,7 @@
       "publisher": "moonshotai",
       "description": "Moonshot AI's open-weight multimodal model for coding and agentic tasks.",
       "series": "kimi",
-      "released": "2026-07-31",
+      "released": "2026-07-16",
       "open_weights": true
     },
     "moonshotai/kimi-k3.1-pro": {
@@ -401,7 +402,7 @@
       "publisher": "moonshotai",
       "description": "Moonshot AI's most capable 3T-class open-weight model, post-trained from Kimi K3 for coding, 3D creation and financial research.",
       "series": "kimi-pro",
-      "released": "2026-10-31",
+      "released": "2026-10-24",
       "open_weights": true
     },
     "openai/gpt-3.5-turbo": {
@@ -690,6 +691,14 @@
       "description": "Z.ai's efficient open-weight vision and reasoning model for coding workflows.",
       "series": "glm-flash",
       "released": "2026-08-26",
+      "open_weights": true
+    },
+    "zai/glm-5.4": {
+      "display_name": "GLM 5.4",
+      "publisher": "zai",
+      "description": "Z.ai's flagship Loop Transformer model for agentic coding, tool use and long-horizon tasks.",
+      "series": "glm",
+      "released": "2026-11-23",
       "open_weights": true
     }
   },
@@ -1336,11 +1345,11 @@
             "available": "2025-11-24",
             "deprecated": "2026-11-23",
             "retires": "2027-01-22",
-            "replaced_by": "claude-opus-5-5"
+            "replaced_by": "claude-opus-5-6"
           },
           "derived": {
             "price_tier": "high",
-            "replacement": "anthropic/claude-opus-5-5"
+            "replacement": "anthropic/claude-opus-5-6"
           }
         },
         {
@@ -2024,11 +2033,11 @@
             "available": "2025-09-29",
             "deprecated": "2026-09-30",
             "retires": "2026-11-30",
-            "replaced_by": "claude-sonnet-5-5"
+            "replaced_by": "claude-sonnet-5-6"
           },
           "derived": {
             "price_tier": "medium",
-            "replacement": "anthropic/claude-sonnet-5-5"
+            "replacement": "anthropic/claude-sonnet-5-6"
           }
         },
         {
@@ -3132,7 +3141,7 @@
             "stage": "ga",
             "deprecated": "2026-10-08",
             "retires": "2027-04-08",
-            "replaced_by": "global.anthropic.claude-sonnet-5-5"
+            "replaced_by": "global.anthropic.claude-sonnet-5-6"
           },
           "attributes": [
             {
@@ -3142,7 +3151,7 @@
           ],
           "derived": {
             "price_tier": "medium",
-            "replacement": "anthropic/claude-sonnet-5-5"
+            "replacement": "anthropic/claude-sonnet-5-6"
           }
         },
         {
@@ -3563,6 +3572,93 @@
           }
         },
         {
+          "id": "eu.anthropic.claude-fable-5-2",
+          "model": "anthropic/claude-fable-5-2",
+          "display_name": "Claude Fable 5.2 (EU)",
+          "wire_apis": [
+            {
+              "protocol": "anthropic_messages",
+              "transport": "bedrock_invoke_model"
+            },
+            {
+              "protocol": "anthropic_messages",
+              "transport": "bedrock_runtime"
+            },
+            {
+              "protocol": "bedrock_converse",
+              "transport": "bedrock_runtime"
+            }
+          ],
+          "capabilities": {
+            "audio": false,
+            "json_mode": false,
+            "multi_turn": true,
+            "reasoning": true,
+            "streaming": true,
+            "structured_output": true,
+            "system_prompts": true,
+            "tool_search": false,
+            "tools": true,
+            "vision": true
+          },
+          "constraints": {
+            "max_input_tokens": 1000000,
+            "max_output_tokens": 128000,
+            "supported_params": [
+              "max_tokens",
+              "stop"
+            ]
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "document"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "reasoning": {
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "adaptive": true,
+            "thinking_prefix_check": true
+          },
+          "pricing": {
+            "default": {
+              "base": {
+                "input_microcents_per_million": 880000000,
+                "output_microcents_per_million": 4400000000,
+                "cached_input_microcents_per_million": 22000000,
+                "cache_creation_5m_microcents_per_million": 1100000000,
+                "cache_creation_1h_microcents_per_million": 1760000000
+              }
+            }
+          },
+          "lifecycle": {
+            "stage": "ga"
+          },
+          "attributes": [
+            {
+              "key": "inference_geo",
+              "value": "eu"
+            },
+            {
+              "key": "requires_provider_data_sharing",
+              "value": "true"
+            }
+          ],
+          "derived": {
+            "price_tier": "high"
+          }
+        },
+        {
           "id": "eu.anthropic.claude-haiku-4-5-20251001-v1:0",
           "model": "anthropic/claude-haiku-4-5",
           "display_name": "Claude Haiku 4.5 (EU)",
@@ -3837,7 +3933,7 @@
             "stage": "ga",
             "deprecated": "2026-11-23",
             "retires": "2027-05-23",
-            "replaced_by": "global.anthropic.claude-opus-5-5"
+            "replaced_by": "global.anthropic.claude-opus-5-6"
           },
           "attributes": [
             {
@@ -3847,7 +3943,7 @@
           ],
           "derived": {
             "price_tier": "high",
-            "replacement": "anthropic/claude-opus-5-5"
+            "replacement": "anthropic/claude-opus-5-6"
           }
         },
         {
@@ -4380,7 +4476,7 @@
             "stage": "ga",
             "deprecated": "2026-10-08",
             "retires": "2027-04-08",
-            "replaced_by": "global.anthropic.claude-sonnet-5-5"
+            "replaced_by": "global.anthropic.claude-sonnet-5-6"
           },
           "attributes": [
             {
@@ -4390,7 +4486,7 @@
           ],
           "derived": {
             "price_tier": "medium",
-            "replacement": "anthropic/claude-sonnet-5-5"
+            "replacement": "anthropic/claude-sonnet-5-6"
           }
         },
         {
@@ -5355,7 +5451,7 @@
             "stage": "ga",
             "deprecated": "2026-11-23",
             "retires": "2027-05-23",
-            "replaced_by": "global.anthropic.claude-opus-5-5"
+            "replaced_by": "global.anthropic.claude-opus-5-6"
           },
           "attributes": [
             {
@@ -5365,7 +5461,7 @@
           ],
           "derived": {
             "price_tier": "high",
-            "replacement": "anthropic/claude-opus-5-5"
+            "replacement": "anthropic/claude-opus-5-6"
           }
         },
         {
@@ -5985,7 +6081,7 @@
             "stage": "ga",
             "deprecated": "2026-10-08",
             "retires": "2027-04-08",
-            "replaced_by": "global.anthropic.claude-sonnet-5-5"
+            "replaced_by": "global.anthropic.claude-sonnet-5-6"
           },
           "attributes": [
             {
@@ -5995,7 +6091,7 @@
           ],
           "derived": {
             "price_tier": "medium",
-            "replacement": "anthropic/claude-sonnet-5-5"
+            "replacement": "anthropic/claude-sonnet-5-6"
           }
         },
         {
@@ -8312,7 +8408,7 @@
             "stage": "ga",
             "deprecated": "2026-10-08",
             "retires": "2027-04-08",
-            "replaced_by": "global.anthropic.claude-sonnet-5-5"
+            "replaced_by": "global.anthropic.claude-sonnet-5-6"
           },
           "attributes": [
             {
@@ -8322,7 +8418,7 @@
           ],
           "derived": {
             "price_tier": "medium",
-            "replacement": "anthropic/claude-sonnet-5-5"
+            "replacement": "anthropic/claude-sonnet-5-6"
           }
         },
         {
@@ -8739,7 +8835,53 @@
                   }
                 }
               ]
-            }
+            },
+            "overrides": [
+              {
+                "region": "us-gov-west-1",
+                "rate_card": {
+                  "base": {
+                    "input_microcents_per_million": 27000000,
+                    "output_microcents_per_million": 162000000,
+                    "cached_input_microcents_per_million": 2700000,
+                    "cache_creation_unknown_ttl_microcents_per_million": 33750000
+                  },
+                  "brackets": [
+                    {
+                      "min_context_tokens": 272001,
+                      "rates": {
+                        "input_microcents_per_million": 54000000,
+                        "output_microcents_per_million": 243000000,
+                        "cached_input_microcents_per_million": 5400000,
+                        "cache_creation_unknown_ttl_microcents_per_million": 67500000
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "region": "us-gov-east-1",
+                "rate_card": {
+                  "base": {
+                    "input_microcents_per_million": 27000000,
+                    "output_microcents_per_million": 162000000,
+                    "cached_input_microcents_per_million": 2700000,
+                    "cache_creation_unknown_ttl_microcents_per_million": 33750000
+                  },
+                  "brackets": [
+                    {
+                      "min_context_tokens": 272001,
+                      "rates": {
+                        "input_microcents_per_million": 54000000,
+                        "output_microcents_per_million": 243000000,
+                        "cached_input_microcents_per_million": 5400000,
+                        "cache_creation_unknown_ttl_microcents_per_million": 67500000
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
           },
           "lifecycle": {
             "stage": "ga",
@@ -8895,7 +9037,53 @@
                   }
                 }
               ]
-            }
+            },
+            "overrides": [
+              {
+                "region": "us-gov-west-1",
+                "rate_card": {
+                  "base": {
+                    "input_microcents_per_million": 270000000,
+                    "output_microcents_per_million": 1620000000,
+                    "cached_input_microcents_per_million": 27000000,
+                    "cache_creation_unknown_ttl_microcents_per_million": 337500000
+                  },
+                  "brackets": [
+                    {
+                      "min_context_tokens": 272001,
+                      "rates": {
+                        "input_microcents_per_million": 540000000,
+                        "output_microcents_per_million": 2430000000,
+                        "cached_input_microcents_per_million": 54000000,
+                        "cache_creation_unknown_ttl_microcents_per_million": 675000000
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "region": "us-gov-east-1",
+                "rate_card": {
+                  "base": {
+                    "input_microcents_per_million": 270000000,
+                    "output_microcents_per_million": 1620000000,
+                    "cached_input_microcents_per_million": 27000000,
+                    "cache_creation_unknown_ttl_microcents_per_million": 337500000
+                  },
+                  "brackets": [
+                    {
+                      "min_context_tokens": 272001,
+                      "rates": {
+                        "input_microcents_per_million": 540000000,
+                        "output_microcents_per_million": 2430000000,
+                        "cached_input_microcents_per_million": 54000000,
+                        "cache_creation_unknown_ttl_microcents_per_million": 675000000
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
           },
           "lifecycle": {
             "stage": "ga",
@@ -10065,7 +10253,7 @@
             "stage": "ga",
             "deprecated": "2026-11-23",
             "retires": "2027-05-23",
-            "replaced_by": "global.anthropic.claude-opus-5-5"
+            "replaced_by": "global.anthropic.claude-opus-5-6"
           },
           "attributes": [
             {
@@ -10075,7 +10263,7 @@
           ],
           "derived": {
             "price_tier": "high",
-            "replacement": "anthropic/claude-opus-5-5"
+            "replacement": "anthropic/claude-opus-5-6"
           }
         },
         {
@@ -10695,7 +10883,7 @@
             "stage": "ga",
             "deprecated": "2026-10-08",
             "retires": "2027-04-08",
-            "replaced_by": "global.anthropic.claude-sonnet-5-5"
+            "replaced_by": "global.anthropic.claude-sonnet-5-6"
           },
           "attributes": [
             {
@@ -10705,7 +10893,7 @@
           ],
           "derived": {
             "price_tier": "medium",
-            "replacement": "anthropic/claude-sonnet-5-5"
+            "replacement": "anthropic/claude-sonnet-5-6"
           }
         },
         {
@@ -12675,7 +12863,8 @@
             }
           ],
           "derived": {
-            "price_tier": "low"
+            "price_tier": "low",
+            "replacement": "zai/glm-5.4"
           }
         },
         {
@@ -12838,6 +13027,176 @@
             {
               "key": "pricing_checked",
               "value": "2026-11-04"
+            },
+            {
+              "key": "priority_tier_status",
+              "value": "blocked_missing_effective_tier"
+            }
+          ],
+          "derived": {
+            "price_tier": "low"
+          }
+        },
+        {
+          "id": "accounts/fireworks/models/glm-5p4",
+          "model": "zai/glm-5.4",
+          "display_name": "GLM 5.4",
+          "resolution_policy": "exact",
+          "wire_apis": [
+            {
+              "protocol": "anthropic_messages",
+              "transport": "direct"
+            },
+            {
+              "protocol": "openai_chat_completions",
+              "transport": "direct"
+            },
+            {
+              "protocol": "openai_responses",
+              "transport": "direct"
+            }
+          ],
+          "wire_api_support": [
+            {
+              "protocol": "anthropic_messages",
+              "transport": "direct",
+              "capabilities": {
+                "audio": false,
+                "json_mode": false,
+                "multi_turn": true,
+                "reasoning": true,
+                "streaming": true,
+                "structured_output": true,
+                "system_prompts": true,
+                "tool_search": false,
+                "tools": true,
+                "vision": true
+              },
+              "reasoning": {
+                "efforts": [
+                  "low",
+                  "high",
+                  "max"
+                ]
+              }
+            },
+            {
+              "protocol": "openai_chat_completions",
+              "transport": "direct",
+              "capabilities": {
+                "audio": false,
+                "json_mode": true,
+                "multi_turn": true,
+                "reasoning": true,
+                "streaming": true,
+                "structured_output": true,
+                "system_prompts": true,
+                "tool_search": false,
+                "tools": true,
+                "vision": true
+              },
+              "reasoning": {
+                "efforts": [
+                  "low",
+                  "high",
+                  "max"
+                ]
+              }
+            },
+            {
+              "protocol": "openai_responses",
+              "transport": "direct",
+              "capabilities": {
+                "audio": false,
+                "json_mode": true,
+                "multi_turn": true,
+                "reasoning": true,
+                "streaming": true,
+                "structured_output": true,
+                "system_prompts": true,
+                "tool_search": false,
+                "tools": true,
+                "vision": true
+              },
+              "reasoning": {
+                "efforts": [
+                  "low",
+                  "high",
+                  "max"
+                ]
+              }
+            }
+          ],
+          "capabilities": {
+            "audio": false,
+            "json_mode": true,
+            "multi_turn": true,
+            "reasoning": true,
+            "streaming": true,
+            "structured_output": true,
+            "system_prompts": true,
+            "tool_search": false,
+            "tools": true,
+            "vision": true
+          },
+          "constraints": {
+            "max_input_tokens": 1048576,
+            "max_output_tokens": 131072,
+            "temperature_range": [
+              0,
+              2
+            ]
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "reasoning": {
+            "efforts": [
+              "low",
+              "high",
+              "max"
+            ]
+          },
+          "pricing": {
+            "default": {
+              "base": {
+                "input_microcents_per_million": 140000000,
+                "output_microcents_per_million": 440000000,
+                "cached_input_microcents_per_million": 26000000,
+                "cache_creation_5m_microcents_per_million": -1,
+                "cache_creation_1h_microcents_per_million": -1,
+                "cache_creation_unknown_ttl_microcents_per_million": -1
+              }
+            },
+            "overrides": [
+              {
+                "service_tier": "priority",
+                "rate_card": {
+                  "base": {
+                    "input_microcents_per_million": 175000000,
+                    "output_microcents_per_million": 550000000,
+                    "cached_input_microcents_per_million": 32500000,
+                    "cache_creation_5m_microcents_per_million": -1,
+                    "cache_creation_1h_microcents_per_million": -1,
+                    "cache_creation_unknown_ttl_microcents_per_million": -1
+                  }
+                }
+              }
+            ]
+          },
+          "lifecycle": {
+            "stage": "ga"
+          },
+          "attributes": [
+            {
+              "key": "pricing_checked",
+              "value": "2026-12-28"
             },
             {
               "key": "priority_tier_status",
@@ -15530,11 +15889,11 @@
             "available": "2025-11-24",
             "deprecated": "2026-11-23",
             "retires": "2027-01-22",
-            "replaced_by": "claude-opus-5-5"
+            "replaced_by": "claude-opus-5-6"
           },
           "derived": {
             "price_tier": "high",
-            "replacement": "anthropic/claude-opus-5-5"
+            "replacement": "anthropic/claude-opus-5-6"
           }
         },
         {
@@ -16374,11 +16733,11 @@
             "available": "2025-09-29",
             "deprecated": "2026-09-29",
             "retires": "2026-11-30",
-            "replaced_by": "claude-sonnet-5-5"
+            "replaced_by": "claude-sonnet-5-6"
           },
           "derived": {
             "price_tier": "medium",
-            "replacement": "anthropic/claude-sonnet-5-5"
+            "replacement": "anthropic/claude-sonnet-5-6"
           }
         },
         {

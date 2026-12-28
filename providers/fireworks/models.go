@@ -28,6 +28,7 @@ const ProviderName = "fireworks"
 const (
 	ModelGLM53                = "accounts/fireworks/models/glm-5p3"
 	ModelGLM53Flash           = "accounts/fireworks/models/glm-5p3-flash"
+	ModelGLM54                = "accounts/fireworks/models/glm-5p4"
 	ModelMiniMaxM3            = "accounts/fireworks/models/minimax-m3"
 	ModelDeepSeekV41Flash     = "accounts/fireworks/models/deepseek-v4p1-flash"
 	ModelDeepSeekV41Flash1017 = "accounts/fireworks/models/deepseek-v4p1-flash-1017"
@@ -63,6 +64,19 @@ func entries() []catalog.Entry {
 		serverlessPrice(.15, .50, .03, .1875, .625, .0375))
 	flash.Reasoning.Efforts = []llm.ReasoningEffort{"low", "high", "max"}
 	flash.WireAPISupport = apiSupport(flash.Capabilities, flash.Reasoning)
+
+	// Rates and image input: https://docs.fireworks.ai/serverless/pricing and
+	// https://fireworks.ai/models/fireworks/glm-5p4 (read 2026-12-28; Priority published, no Spot).
+	// Window: https://huggingface.co/zai-org/GLM-5.4/raw/main/config.json (read 2026-12-28;
+	// max_position_embeddings 1048576); the Fireworks page shows "1040k", as it does for GLM 5.3.
+	// Output ceiling: https://docs.z.ai/guides/llm/glm-5.4 (read 2026-12-28; 128K; capped-at-vendor).
+	// Efforts: https://docs.z.ai/guides/llm/glm-5.4 (read 2026-12-28; text parameters consistent with
+	// GLM-5.3, whose page lists low/high/max with thinking always on); Fireworks documents no GLM 5.4 map.
+	glm54 := serverlessEntry(ModelGLM54, catalog.ModelGLM54, 1048576, 131072, true,
+		serverlessPrice(1.40, 4.40, .26, 1.75, 5.50, .325))
+	glm54.Reasoning.Efforts = []llm.ReasoningEffort{"low", "high", "max"}
+	glm54.WireAPISupport = apiSupport(glm54.Capabilities, glm54.Reasoning)
+	glm54.Attributes["pricing_checked"] = "2026-12-28"
 
 	// Host FAQ explicitly permits output up to the remaining served window:
 	// https://fireworks.ai/models/fireworks/minimax-m3 (read 2026-11-04).
@@ -125,7 +139,7 @@ func entries() []catalog.Entry {
 		serverlessPrice(2, 10, .20, 3, 15, .30))
 	kimi31Pro.Attributes["pricing_checked"] = "2026-11-16"
 
-	return []catalog.Entry{glm, flash, mini, oss, deepseek, deepseek1017, deepseek1214, kimi, kimi31Pro}
+	return []catalog.Entry{glm, flash, glm54, mini, oss, deepseek, deepseek1017, deepseek1214, kimi, kimi31Pro}
 }
 
 func serverlessPrice(input, output, cached, priorityInput, priorityOutput, priorityCached float64) pricing.Info {
