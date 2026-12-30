@@ -18,12 +18,20 @@ It exists to demonstrate three things the other examples don't:
 
 ```bash
 export OPENAI_API_KEY=sk-...
-export TAVILY_API_KEY=tvly-...   # free tier at https://app.tavily.com
+export KEENABLE_API_KEY=...     # key at https://keenable.ai
+# or: export TAVILY_API_KEY=tvly-...   # free tier at https://app.tavily.com
 
 go run .
 ```
 
 Type a question; `exit` or `quit` to leave.
+
+## Search provider
+
+`web_search` uses [Keenable](https://docs.keenable.ai/api-reference/search) when
+`KEENABLE_API_KEY` is set, and otherwise [Tavily](https://tavily.com).
+Set `WEB_SEARCH_PROVIDER=tavily` or `WEB_SEARCH_PROVIDER=keenable` to choose one
+explicitly (`auto` is the default). A pinned provider requires its own key.
 
 ## Tracing (optional)
 

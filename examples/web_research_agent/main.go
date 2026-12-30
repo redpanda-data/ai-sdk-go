@@ -13,7 +13,7 @@
 // limitations under the License.
 
 // Command web_research_agent is an interactive research assistant that answers
-// questions by issuing parallel web searches (Tavily) and page fetches, then
+// questions by issuing parallel web searches (Keenable or Tavily) and page fetches, then
 // synthesizing an answer with citations.
 //
 // It demonstrates three things the other examples don't: several tool calls
@@ -71,10 +71,9 @@ func main() {
 		log.Fatal("OPENAI_API_KEY environment variable is required")
 	}
 
-	// web_search hits the Tavily API (https://tavily.com — free tier available).
-	tavilyKey := os.Getenv("TAVILY_API_KEY")
-	if tavilyKey == "" {
-		log.Fatal("TAVILY_API_KEY is required for web_search (get a key at https://app.tavily.com)")
+	searchTool, searchErr := searchToolFromEnv(os.Getenv)
+	if searchErr != nil {
+		log.Fatal(searchErr)
 	}
 
 	ctx := context.Background()
@@ -108,7 +107,7 @@ func main() {
 	}
 
 	registry := tool.NewRegistry(tool.RegistryConfig{})
-	for _, t := range []tool.Tool{NewWebSearchTool(tavilyKey), webfetch.New()} {
+	for _, t := range []tool.Tool{searchTool, webfetch.New()} {
 		if err := registry.Register(t); err != nil {
 			log.Fatalf("Failed to register tool: %v", err)
 		}
@@ -246,7 +245,7 @@ func otlpTarget() string {
 // no options to otlptracehttp.New is what makes the exporter read them.
 //
 // It returns (nil, nil) when no endpoint is configured, so tracing stays opt-in
-// and the example runs with nothing but an OpenAI and a Tavily key.
+// and the example runs with nothing but an OpenAI key and a search API key.
 func setupTracing(ctx context.Context) (*sdktrace.TracerProvider, error) {
 	if os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") == "" &&
 		os.Getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") == "" {
