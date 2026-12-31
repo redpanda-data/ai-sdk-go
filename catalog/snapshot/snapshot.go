@@ -40,7 +40,15 @@ import (
 // rename, removal, or semantic change of an existing field — additions
 // are not version bumps. Tolerant-reader contract: consumers MUST ignore
 // unknown fields and MUST NOT require optional ones.
-const SchemaVersion = 1
+//
+// v2: the value domain of "id"/"model" changed without the field shape
+// changing. A model ID is no longer unique across the snapshot — Vertex
+// resells Anthropic's "claude-sonnet-5" under its own provider, so the
+// same ID now appears under two providers with different pricing.
+// Consumers MUST key an offering by {provider, id}, never by id alone.
+// The shared "facts" map stays keyed by model ID because facts are
+// provider-independent (Encode rejects any conflict).
+const SchemaVersion = 3
 
 // Encode writes the deterministic JSON snapshot of the given catalogs:
 // providers sorted by name, offerings sorted by ID, facts sorted by
@@ -68,14 +76,18 @@ func Encode(w io.Writer, catalogs ...*catalog.Catalog) error {
 			continue
 		}
 
+		// The DTO keeps primitives: Provider flattens llm.ProviderID the
+		// same way Model flattens catalog.ModelID, so the wire contract
+		// does not move when a Go type does.
 		prov := providerDTO{
-			Provider: c.Provider(),
+			Provider: string(c.Provider()),
 		}
 
 		for _, o := range c.All() {
 			f := o.Facts()
 			dto := factsDTO{
 				DisplayName: f.DisplayName,
+				Publisher:   string(f.Publisher),
 				Description: f.Description,
 				Series:      f.Series,
 				Released:    dateString(f.Released),
@@ -95,11 +107,15 @@ func Encode(w io.Writer, catalogs ...*catalog.Catalog) error {
 			}
 
 			prov.Offerings = append(prov.Offerings, offeringDTO{
-				ID:           o.ID,
-				Model:        string(o.Model),
-				DisplayName:  o.DisplayName,
-				Aliases:      o.Aliases,
-				Capabilities: capabilitiesDTO(o.Capabilities),
+				ID:               o.ID,
+				Model:            string(o.Model),
+				DisplayName:      o.DisplayName,
+				Aliases:          o.Aliases,
+				ResolutionPolicy: string(o.ResolutionPolicy),
+				WireAPIs:         wireAPIsDTO(o.WireAPIs),
+				TokenCounting:    wireAPIsDTO(o.TokenCounting),
+				WireAPISupport:   wireAPISupportDTOs(o.WireAPISupport),
+				Capabilities:     capabilitiesDTO(o.Capabilities),
 				Constraints: constraintsDTO{
 					MaxInputTokens:    o.Constraints.MaxInputTokens,
 					MaxOutputTokens:   o.Constraints.MaxOutputTokens,
@@ -113,9 +129,10 @@ func Encode(w io.Writer, catalogs ...*catalog.Catalog) error {
 					Output: o.Modalities.Output,
 				},
 				Reasoning: reasoningDTO{
-					Efforts:  o.Reasoning.Efforts,
-					Adaptive: o.Reasoning.Adaptive,
-					Budget:   o.Reasoning.Budget,
+					Efforts:             o.Reasoning.Efforts,
+					Adaptive:            o.Reasoning.Adaptive,
+					Budget:              o.Reasoning.Budget,
+					ThinkingPrefixCheck: o.Reasoning.ThinkingPrefixCheck,
 				},
 				Speeds:     o.Speeds,
 				Pricing:    pricingDTOFrom(o.Pricing),
@@ -162,6 +179,7 @@ type snapshotDTO struct {
 
 type factsDTO struct {
 	DisplayName string `json:"display_name"`
+	Publisher   string `json:"publisher"`
 	Description string `json:"description,omitempty"`
 	Series      string `json:"series"`
 	Released    string `json:"released"`
@@ -175,19 +193,73 @@ type providerDTO struct {
 }
 
 type offeringDTO struct {
-	ID           string          `json:"id"`
-	Model        string          `json:"model"`
-	DisplayName  string          `json:"display_name"`
-	Aliases      []string        `json:"aliases,omitempty"`
-	Capabilities map[string]bool `json:"capabilities"`
-	Constraints  constraintsDTO  `json:"constraints"`
-	Modalities   modalitiesDTO   `json:"modalities"`
-	Reasoning    reasoningDTO    `json:"reasoning"`
-	Speeds       []llm.Speed     `json:"speeds,omitempty"`
-	Pricing      pricingDTO      `json:"pricing"`
-	Lifecycle    lifecycleDTO    `json:"lifecycle"`
-	Attributes   []attributeDTO  `json:"attributes,omitempty"`
-	Derived      derivedDTO      `json:"derived"`
+	ID               string              `json:"id"`
+	Model            string              `json:"model"`
+	DisplayName      string              `json:"display_name"`
+	Aliases          []string            `json:"aliases,omitempty"`
+	ResolutionPolicy string              `json:"resolution_policy,omitempty"`
+	WireAPIs         []wireAPIDTO        `json:"wire_apis,omitempty"`
+	TokenCounting    []wireAPIDTO        `json:"token_counting,omitempty"`
+	WireAPISupport   []wireAPISupportDTO `json:"wire_api_support,omitempty"`
+	Capabilities     map[string]bool     `json:"capabilities"`
+	Constraints      constraintsDTO      `json:"constraints"`
+	Modalities       modalitiesDTO       `json:"modalities"`
+	Reasoning        reasoningDTO        `json:"reasoning"`
+	Speeds           []llm.Speed         `json:"speeds,omitempty"`
+	Pricing          pricingDTO          `json:"pricing"`
+	Lifecycle        lifecycleDTO        `json:"lifecycle"`
+	Attributes       []attributeDTO      `json:"attributes,omitempty"`
+	Derived          derivedDTO          `json:"derived"`
+}
+
+type wireAPIDTO struct {
+	Protocol  string `json:"protocol"`
+	Transport string `json:"transport"`
+}
+
+func wireAPIsDTO(apis []catalog.WireAPI) []wireAPIDTO {
+	if len(apis) == 0 {
+		return nil
+	}
+
+	out := make([]wireAPIDTO, len(apis))
+	for i, api := range apis {
+		out[i] = wireAPIDTO{Protocol: string(api.Protocol), Transport: string(api.Transport)}
+	}
+
+	return out
+}
+
+type wireAPISupportDTO struct {
+	Protocol           string          `json:"protocol"`
+	Transport          string          `json:"transport"`
+	Capabilities       map[string]bool `json:"capabilities"`
+	ToolSearchProtocol string          `json:"tool_search_protocol,omitempty"`
+	Reasoning          reasoningDTO    `json:"reasoning"`
+}
+
+func wireAPISupportDTOs(support []catalog.WireAPISupport) []wireAPISupportDTO {
+	if len(support) == 0 {
+		return nil
+	}
+
+	out := make([]wireAPISupportDTO, len(support))
+	for i, s := range support {
+		out[i] = wireAPISupportDTO{
+			Protocol:           string(s.API.Protocol),
+			Transport:          string(s.API.Transport),
+			Capabilities:       capabilitiesDTO(s.Capabilities),
+			ToolSearchProtocol: string(s.Capabilities.ToolSearchProtocol),
+			Reasoning: reasoningDTO{
+				Efforts:             s.Reasoning.Efforts,
+				Adaptive:            s.Reasoning.Adaptive,
+				Budget:              s.Reasoning.Budget,
+				ThinkingPrefixCheck: s.Reasoning.ThinkingPrefixCheck,
+			},
+		}
+	}
+
+	return out
 }
 
 func capabilitiesDTO(c llm.ModelCapabilities) map[string]bool {
@@ -196,6 +268,7 @@ func capabilitiesDTO(c llm.ModelCapabilities) map[string]bool {
 	return map[string]bool{
 		"streaming":         c.Streaming,
 		"tools":             c.Tools,
+		"tool_search":       c.ToolSearchProtocol != "",
 		"json_mode":         c.JSONMode,
 		"structured_output": c.StructuredOutput,
 		"vision":            c.Vision,
@@ -249,9 +322,10 @@ type modalitiesDTO struct {
 }
 
 type reasoningDTO struct {
-	Efforts  []llm.ReasoningEffort `json:"efforts,omitempty"`
-	Adaptive bool                  `json:"adaptive,omitempty"`
-	Budget   bool                  `json:"budget,omitempty"`
+	Efforts             []llm.ReasoningEffort `json:"efforts,omitempty"`
+	Adaptive            bool                  `json:"adaptive,omitempty"`
+	Budget              bool                  `json:"budget,omitempty"`
+	ThinkingPrefixCheck bool                  `json:"thinking_prefix_check,omitempty"`
 }
 
 type pricingDTO struct {

@@ -16,6 +16,7 @@ package openai
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/openai/openai-go/v3/responses"
@@ -25,6 +26,11 @@ import (
 
 // ResponseMapper converts OpenAI Responses API payloads to llm.Response.
 type ResponseMapper struct{}
+
+// reasoningMetadataSummaryIndex records a reasoning part's position in its
+// reasoning item's summary list. Every summary part of one item shares the
+// item's ID, so the request mapper can send the item back as OpenAI issued it.
+const reasoningMetadataSummaryIndex = "summary_index"
 
 // NewResponseMapper returns a ready-to-use mapper.
 func NewResponseMapper() *ResponseMapper {
@@ -40,16 +46,7 @@ func (m *ResponseMapper) FromProvider(r *responses.Response) (*llm.Response, err
 	// 1. Authoritative and non-final statuses.
 	switch r.Status {
 	case responses.ResponseStatusFailed:
-		// Surface a deterministic error even if the provider omitted details.
-		if r.Error.Message == "" && r.Error.Code == "" {
-			return nil, &llm.ProviderError{
-				Base:    llm.ErrAPICall,
-				Code:    "failed",
-				Message: "provider status=failed without error payload",
-			}
-		}
-
-		return nil, m.providerErrorFrom(r.Error)
+		return nil, m.failedResponseError(r.Error)
 
 	case responses.ResponseStatusInProgress, responses.ResponseStatusQueued:
 		return nil, &llm.ProviderError{
@@ -98,19 +95,33 @@ func (m *ResponseMapper) FromProvider(r *responses.Response) (*llm.Response, err
 
 			hasToolCalls = true
 
-			content = append(content, llm.NewToolRequestPart(fc.CallID, fc.Name, normalizeToolArguments(fc.Arguments)))
+			content = append(content, mapFunctionCall(fc))
+
+		case outputTypeToolSearchCall, outputTypeToolSearchOutput:
+			content = append(content, mapToolSearch(out))
 
 		case outputTypeReasoning:
+			// One part per summary, each carrying the item's own ID, so the
+			// request mapper can send the item back as OpenAI issued it. The
+			// encrypted reasoning (stateless requests) rides on the first part.
+			encrypted := out.EncryptedContent
+
 			for i, s := range out.Summary {
 				if s.Text == "" {
 					continue
 				}
 
 				content = append(content, &llm.ReasoningPart{
-					ID:       fmt.Sprintf("%s-%d", out.ID, i),
-					Text:     s.Text,
-					Metadata: map[string]any{"summary_index": i},
+					ID:        out.ID,
+					Text:      s.Text,
+					Signature: encrypted,
+					Metadata:  map[string]any{reasoningMetadataSummaryIndex: i},
 				})
+				encrypted = ""
+			}
+
+			if encrypted != "" {
+				content = append(content, &llm.ReasoningPart{ID: out.ID, Signature: encrypted})
 			}
 
 		default:
@@ -182,6 +193,21 @@ func resolveInvokedModelID(model string) string {
 	return model
 }
 
+// failedResponseError returns the error for a response with status failed,
+// from Generate or from a response.failed stream event. It returns an error
+// even when the provider sent no error details.
+func (m *ResponseMapper) failedResponseError(e responses.ResponseError) *llm.ProviderError {
+	if e.Message == "" && e.Code == "" {
+		return &llm.ProviderError{
+			Base:    llm.ErrAPICall,
+			Code:    "failed",
+			Message: "provider status=failed without error payload",
+		}
+	}
+
+	return m.providerErrorFrom(e)
+}
+
 func (*ResponseMapper) providerErrorFrom(e responses.ResponseError) *llm.ProviderError {
 	// response.failed can carry context_length_exceeded, which the typed
 	// ResponseErrorCode enum lacks.
@@ -193,18 +219,16 @@ func (*ResponseMapper) providerErrorFrom(e responses.ResponseError) *llm.Provide
 		}
 	}
 
-	if base, ok := codeToBaseErr[e.Code]; ok {
-		return &llm.ProviderError{
-			Base:    base,
-			Code:    string(e.Code),
-			Message: e.Message,
-		}
+	base, ok := codeToBaseErr[e.Code]
+	if !ok {
+		base = llm.ErrAPICall
 	}
 
 	return &llm.ProviderError{
-		Base:    llm.ErrAPICall,
-		Code:    string(e.Code),
-		Message: e.Message,
+		Base:      base,
+		Code:      string(e.Code),
+		Message:   e.Message,
+		Retryable: errors.Is(base, llm.ErrServerError) || errors.Is(base, llm.ErrRateLimitExceeded),
 	}
 }
 

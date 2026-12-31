@@ -39,7 +39,7 @@ import (
 type simpleModel struct{}
 
 func (simpleModel) Name() string                        { return "test-model" }
-func (simpleModel) Provider() string                    { return "test" }
+func (simpleModel) Provider() llm.ProviderID            { return "test" }
 func (simpleModel) Capabilities() llm.ModelCapabilities { return llm.ModelCapabilities{} }
 func (simpleModel) Constraints() llm.ModelConstraints {
 	return llm.ModelConstraints{
@@ -1104,10 +1104,11 @@ func (m *mockTool) Definition() llm.ToolDefinition {
 	return m.definition
 }
 
-func (m *mockTool) Execute(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+func (m *mockTool) Execute(ctx context.Context, args json.RawMessage) (tool.Result, error) {
 	if m.executeFn != nil {
-		return m.executeFn(ctx, args)
+		out, err := m.executeFn(ctx, args)
+		return tool.Result{Output: out}, err
 	}
 
-	return json.RawMessage(`{}`), nil
+	return tool.Result{Output: json.RawMessage(`{}`)}, nil
 }

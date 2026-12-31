@@ -15,6 +15,7 @@
 package kvstore
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 
@@ -214,14 +215,40 @@ func toProtoPart(p llm.Part) (*llmpb.Part, error) {
 			errStr = string(v.Result)
 		}
 
+		// Attachment bytes are not persisted; retain per-attachment metadata
+		// marked omitted so reloaded sessions know which attachments existed.
+		var pbAttachments []*llmpb.Attachment
+		if len(v.Attachments) > 0 {
+			pbAttachments = make([]*llmpb.Attachment, len(v.Attachments))
+			for i, att := range v.Attachments {
+				pbAttachments[i] = &llmpb.Attachment{
+					Name:          att.Name,
+					MimeType:      att.MIMEType,
+					Omitted:       true,
+					OmittedReason: string(att.WithoutData(llm.OmissionNotPersisted).Omitted),
+				}
+			}
+		}
+
 		pbPart.Data = &llmpb.Part_ToolResponse{
 			ToolResponse: &llmpb.ToolResponse{
-				Id:     v.ID,
-				Name:   v.Name,
-				Result: []byte(v.Result),
-				Error:  errStr,
+				Id:          v.ID,
+				Name:        v.Name,
+				Result:      []byte(v.Result),
+				Error:       errStr,
+				Attachments: pbAttachments,
 			},
 		}
+
+	case *llm.ToolSearchPart:
+		if v == nil {
+			return nil, errors.New("nil *ToolSearchPart")
+		}
+
+		pbPart.Kind = llmpb.PartKind_PART_KIND_TOOL_SEARCH
+		pbPart.Data = &llmpb.Part_ToolSearch{ToolSearch: &llmpb.ToolSearch{
+			Provider: string(v.Provider), Data: v.Data, Tools: v.Tools,
+		}}
 
 	case *llm.ReasoningPart:
 		if v == nil {
@@ -289,10 +316,27 @@ func fromProtoPart(pb *llmpb.Part) (llm.Part, error) {
 			return nil, errors.New("Part_ToolResponse has nil ToolResponse")
 		}
 
+		var attachments []llm.Attachment
+		if len(data.ToolResponse.Attachments) > 0 {
+			attachments = make([]llm.Attachment, len(data.ToolResponse.Attachments))
+			for i, att := range data.ToolResponse.Attachments {
+				if att == nil {
+					continue
+				}
+
+				attachments[i] = llm.Attachment{
+					Name:     att.Name,
+					MIMEType: att.MimeType,
+					Omitted:  cmp.Or(llm.OmissionReason(att.OmittedReason), llm.OmissionNotPersisted),
+				}
+			}
+		}
+
 		out := &llm.ToolResponsePart{
-			ID:     data.ToolResponse.Id,
-			Name:   data.ToolResponse.Name,
-			Result: data.ToolResponse.Result,
+			ID:          data.ToolResponse.Id,
+			Name:        data.ToolResponse.Name,
+			Result:      data.ToolResponse.Result,
+			Attachments: attachments,
 		}
 
 		// Older payloads stored error text in Error and result in Result; rehydrate as IsError.
@@ -304,6 +348,15 @@ func fromProtoPart(pb *llmpb.Part) (llm.Part, error) {
 		}
 
 		return out, nil
+
+	case *llmpb.Part_ToolSearch:
+		if data.ToolSearch == nil {
+			return nil, errors.New("Part_ToolSearch has nil ToolSearch")
+		}
+
+		return &llm.ToolSearchPart{
+			Provider: llm.ProviderID(data.ToolSearch.Provider), Data: data.ToolSearch.Data, Tools: data.ToolSearch.Tools,
+		}, nil
 
 	case *llmpb.Part_ReasoningTrace:
 		if data.ReasoningTrace == nil {

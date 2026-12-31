@@ -91,17 +91,17 @@ IMPORTANT:
 }
 
 // Execute processes the require input request.
-func (*RequireInputTool) Execute(_ context.Context, args json.RawMessage) (json.RawMessage, error) {
+func (*RequireInputTool) Execute(_ context.Context, args json.RawMessage) (tool.Result, error) {
 	var req RequireInputRequest
 
 	err := json.Unmarshal(args, &req)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse require input request: %w", err)
+		return tool.Result{}, fmt.Errorf("failed to parse require input request: %w", err)
 	}
 
 	// Validate the request
 	if req.Message == "" {
-		return nil, errors.New("message cannot be empty")
+		return tool.Result{}, errors.New("message cannot be empty")
 	}
 
 	// Set default type if not provided
@@ -117,7 +117,7 @@ func (*RequireInputTool) Execute(_ context.Context, args json.RawMessage) (json.
 		"approval":      true,
 	}
 	if !validTypes[req.Type] {
-		return nil, fmt.Errorf("invalid type %q", req.Type)
+		return tool.Result{}, fmt.Errorf("invalid type %q", req.Type)
 	}
 
 	response := RequireInputResponse{
@@ -135,5 +135,5 @@ func (*RequireInputTool) Execute(_ context.Context, args json.RawMessage) (json.
 		"input_type":    req.Type,
 	}
 
-	return json.Marshal(responseWithDetails)
+	return tool.JSONResult(responseWithDetails)
 }

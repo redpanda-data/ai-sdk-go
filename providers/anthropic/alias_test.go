@@ -215,7 +215,7 @@ func TestWithThinkingBudget(t *testing.T) {
 	t.Run("rejected on model without thinking_budget support", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := provider.NewModel(ModelClaudeSonnet45, WithThinkingBudget(2048))
+		_, err := provider.NewModel(ModelClaudeOpus48, WithThinkingBudget(2048))
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "thinking_budget")
 	})
@@ -265,12 +265,12 @@ func TestWithReasoningEffort(t *testing.T) {
 		}
 	})
 
-	t.Run("ReasoningEffortMax rejected on Sonnet 4.6", func(t *testing.T) {
+	t.Run("ReasoningEffortXHigh rejected on Sonnet 4.6", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := provider.NewModel(ModelClaudeSonnet46, WithReasoningEffort(ReasoningEffortMax))
+		_, err := provider.NewModel(ModelClaudeSonnet46, WithReasoningEffort(ReasoningEffortXHigh))
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "does not support reasoning effort \"max\"")
+		assert.Contains(t, err.Error(), "does not support reasoning effort \"xhigh\"")
 	})
 
 	t.Run("ReasoningEffortMax accepted on Opus 4.6", func(t *testing.T) {
@@ -342,22 +342,18 @@ func TestWithSpeed(t *testing.T) {
 	provider, err := NewProvider("test-key")
 	require.NoError(t, err)
 
-	t.Run("fast speed on Opus 4.6", func(t *testing.T) {
+	t.Run("rejected on Opus 4.6", func(t *testing.T) {
 		t.Parallel()
 
-		model, err := provider.NewModel(ModelClaudeOpus46, WithSpeed(SpeedFast))
-		require.NoError(t, err)
-
-		m, ok := model.(*Model)
-		require.True(t, ok)
-		require.NotNil(t, m.config.Speed)
-		assert.Equal(t, SpeedFast, *m.config.Speed)
+		_, err := provider.NewModel(ModelClaudeOpus46, WithSpeed(SpeedFast))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "speed")
 	})
 
-	t.Run("standard speed on Opus 4.6", func(t *testing.T) {
+	t.Run("standard speed on Opus 5", func(t *testing.T) {
 		t.Parallel()
 
-		model, err := provider.NewModel(ModelClaudeOpus46, WithSpeed(SpeedStandard))
+		model, err := provider.NewModel(ModelClaudeOpus5, WithSpeed(SpeedStandard))
 		require.NoError(t, err)
 
 		m, ok := model.(*Model)

@@ -47,6 +47,10 @@ type ContextUsage struct {
 
 	// Framing is the per-message protocol overhead.
 	Framing int `json:"framing"`
+
+	// MaxContextSize is the model's input context window the footprint is
+	// measured against; zero when the runtime does not know it.
+	MaxContextSize int `json:"max_context_size"`
 }
 
 // CompactionPhase identifies which pass produced a CompactionReport.
@@ -68,8 +72,11 @@ const (
 // Aggregate only - applications needing a full transcript must persist the
 // event stream separately.
 type CompactionReport struct {
-	// At is when the pass ran.
+	// At is when the pass started.
 	At time.Time `json:"at"`
+
+	// Duration is how long the pass took.
+	Duration time.Duration `json:"duration"`
 
 	// Phase is CompactionPhaseProactive or CompactionPhaseReactive.
 	Phase CompactionPhase `json:"phase"`
@@ -79,6 +86,10 @@ type CompactionReport struct {
 
 	// DroppedMessages is how many whole messages were removed.
 	DroppedMessages int `json:"dropped_messages"`
+
+	// DroppedAttachments is how many tool result attachments the pass removed
+	// from the session, including those of dropped messages.
+	DroppedAttachments int `json:"dropped_attachments"`
 
 	// Before and After are the request footprint around the pass.
 	Before ContextUsage `json:"before"`
@@ -90,6 +101,10 @@ type CompactionReport struct {
 func (r CompactionReport) String() string {
 	s := fmt.Sprintf("pruned %d results, dropped %d messages, %dk -> %dk tokens",
 		r.PrunedResults, r.DroppedMessages, r.Before.Total/1000, r.After.Total/1000)
+
+	if r.DroppedAttachments > 0 {
+		s += fmt.Sprintf(", dropped %d attachments", r.DroppedAttachments)
+	}
 
 	if r.Phase == CompactionPhaseReactive {
 		s += " (after provider overflow)"

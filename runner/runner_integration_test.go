@@ -62,14 +62,14 @@ func (*calculatorTool) Definition() llm.ToolDefinition {
 	}
 }
 
-func (*calculatorTool) Execute(_ context.Context, args json.RawMessage) (json.RawMessage, error) {
+func (*calculatorTool) Execute(_ context.Context, args json.RawMessage) (tool.Result, error) {
 	// Parse arguments
 	var params struct {
 		A float64 `json:"a"`
 		B float64 `json:"b"`
 	}
 	if err := json.Unmarshal(args, &params); err != nil {
-		return nil, err
+		return tool.Result{}, err
 	}
 
 	// Calculate result
@@ -82,7 +82,7 @@ func (*calculatorTool) Execute(_ context.Context, args json.RawMessage) (json.Ra
 		"b":      params.B,
 	}
 
-	return json.Marshal(response)
+	return tool.JSONResult(response)
 }
 
 // TestRunner_Integration_WithTools tests runner with agent that uses tools.
@@ -126,7 +126,7 @@ func TestRunner_Integration_WithTools(t *testing.T) {
 	t.Log("Executing with tool calling...")
 
 	userMsg := llm.NewMessage(llm.RoleUser, llm.NewTextPart("Please calculate 10 + 20 for me."))
-	events := collectEventsIntegration(t, r.Run(ctx, "", "test-session-tools", userMsg))
+	events := collectEventsIntegration(t, r.Run(ctx, "test-session-tools", userMsg))
 
 	// Verify tool was called
 	toolCallEvents := filterEventsIntegration[agent.ToolRequestEvent](events)

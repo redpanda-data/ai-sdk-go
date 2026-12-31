@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/redpanda-data/ai-sdk-go/llm"
 	"github.com/redpanda-data/ai-sdk-go/tool"
 )
 
@@ -33,9 +34,8 @@ func WithRegistry(registry tool.Registry) ClientOption {
 	}
 }
 
-// WithAutoSync enables automatic periodic tool syncing from the MCP server.
-// Setting interval to 0 or negative disables auto-sync.
-// Requires a registry configured via WithRegistry.
+// WithAutoSync enables periodic tool syncing. Non-positive intervals disable it.
+// Requires WithRegistry. Changes to registered tools can invalidate prompt caches.
 func WithAutoSync(interval time.Duration) ClientOption {
 	return func(c *clientImpl) {
 		if interval < 0 {
@@ -75,6 +75,20 @@ func WithToolFilter(filter ToolFilterFunc) ClientOption {
 	}
 }
 
+// WithReadOnly keeps only the tools that the server marks with the
+// readOnlyHint annotation, in ListTools() and in the registry. A tool without
+// the hint counts as a tool that can write, as the MCP specification says.
+// ExecuteTool() refuses any tool that is not in the synced read-only set.
+//
+// The hint comes from the server. This option limits what the model can call,
+// but it cannot stop a server that marks a write tool as read-only. Give the
+// server read-only credentials when the guarantee matters.
+func WithReadOnly() ClientOption {
+	return func(c *clientImpl) {
+		c.readOnly = true
+	}
+}
+
 // WithShutdownTimeout sets the maximum duration to wait for in-flight operations
 // during graceful shutdown. If the timeout expires, Stop() proceeds to close the
 // session anyway. Defaults to 30 seconds if not set.
@@ -100,5 +114,66 @@ func WithShutdownTimeout(timeout time.Duration) ClientOption {
 func WithToolTimeout(timeout time.Duration) ClientOption {
 	return func(c *clientImpl) {
 		c.toolTimeout = timeout
+	}
+}
+
+// WithSessionWait sets how long ExecuteTool and SyncTools wait for the client
+// to reconnect after it loses its MCP session. When the wait ends with no
+// session, the call returns an error wrapping ErrNoSession, while the client
+// keeps reconnecting in the background. Defaults to 5 seconds. Zero or a
+// negative duration fails such calls at once. A caller's own deadline still
+// applies when it is shorter.
+//
+// Example:
+//
+//	client, err := NewClient(serverID, transport, WithSessionWait(15*time.Second))
+func WithSessionWait(wait time.Duration) ClientOption {
+	return func(c *clientImpl) {
+		c.sessionWait = wait
+	}
+}
+
+// WithDeferredTools registers the server's tools with tool.WithDeferred, so an
+// llmagent using the registry loads their schemas on demand. Keep one entry
+// point per server always loaded, typically its search or list tool:
+//
+//	client, err := NewClient("servicenow", transport,
+//	    WithRegistry(registry),
+//	    WithDeferredTools(),
+//	    WithAlwaysLoad("search_incidents"),
+//	)
+func WithDeferredTools() ClientOption {
+	return func(c *clientImpl) {
+		c.deferTools = true
+	}
+}
+
+// WithAlwaysLoad exempts tools from WithDeferredTools, keeping their schemas in
+// the model's context at all times. Names are server-side tool names, before
+// namespacing.
+func WithAlwaysLoad(names ...string) ClientOption {
+	return func(c *clientImpl) {
+		if c.alwaysLoad == nil {
+			c.alwaysLoad = make(map[string]bool, len(names))
+		}
+
+		for _, name := range names {
+			c.alwaysLoad[name] = true
+		}
+	}
+}
+
+// WithToolGroup sets the group metadata for the server's tools. Every server
+// is already a group named after its ID; this option adds the Description and
+// Instructions the model reads. See llm.ToolGroup. An empty Name keeps the
+// server ID:
+//
+//	WithToolGroup(llm.ToolGroup{
+//	    Description:  "ServiceNow incidents and CMDB lookups",
+//	    Instructions: "Resolve the caller's sys_id before opening an incident.",
+//	})
+func WithToolGroup(group llm.ToolGroup) ClientOption {
+	return func(c *clientImpl) {
+		c.toolGroup = group
 	}
 }

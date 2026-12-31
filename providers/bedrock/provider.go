@@ -27,6 +27,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
 
 	"github.com/redpanda-data/ai-sdk-go/catalog"
+	"github.com/redpanda-data/ai-sdk-go/internal/shouldretry"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
@@ -99,12 +100,18 @@ func NewProvider(ctx context.Context, opts ...ProviderOption) (*Provider, error)
 	}
 
 	// Build bedrockruntime client options
-	var clientOpts []func(*bedrockruntime.Options)
+	clientOpts := []func(*bedrockruntime.Options){func(o *bedrockruntime.Options) {
+		o.Retryer = shouldRetryRetryer{Retryer: o.Retryer}
+	}}
 	if cfg.httpClient != nil {
 		clientOpts = append(clientOpts, func(o *bedrockruntime.Options) {
 			o.HTTPClient = cfg.httpClient
 		})
 	}
+
+	clientOpts = append(clientOpts, func(o *bedrockruntime.Options) {
+		o.HTTPClient = shouldretry.WrapDoer(o.HTTPClient)
+	})
 
 	client := bedrockruntime.NewFromConfig(awsCfg, clientOpts...)
 
@@ -137,11 +144,14 @@ func NewProvider(ctx context.Context, opts ...ProviderOption) (*Provider, error)
 }
 
 // Name returns the provider identifier.
-func (*Provider) Name() string {
-	return "aws.bedrock"
+func (*Provider) Name() llm.ProviderID {
+	return ProviderName
 }
 
-// WithAWSConfig sets a pre-loaded AWS configuration.
+// WithAWSConfig sets a pre-loaded AWS configuration. Its Region supplies
+// direct-response InferenceRegion metadata; WithRegion is ignored when an
+// explicit AWS configuration is supplied.
+// A custom endpoint or proxy may execute in a different region.
 func WithAWSConfig(awsCfg aws.Config) ProviderOption {
 	return func(cfg *providerConfig) error {
 		cfg.awsCfg = &awsCfg
@@ -162,7 +172,9 @@ func WithHTTPClient(client *http.Client) ProviderOption {
 	}
 }
 
-// WithRegion sets the AWS region for the Bedrock endpoint.
+// WithRegion sets the AWS region for the Bedrock endpoint. Direct responses
+// report this configured region; custom endpoints or proxies may execute
+// elsewhere. Cross-region profiles do not report it as InferenceRegion.
 func WithRegion(region string) ProviderOption {
 	return func(cfg *providerConfig) error {
 		if region == "" {
@@ -252,7 +264,7 @@ func (p *Provider) NewModel(modelName string, opts ...Option) (llm.Model, error)
 		ModelName:     modelName,
 		APIModelID:    apiModelID,
 		Constraints:   modelDef.Constraints,
-		EnableCaching: p.enableCaching,
+		EnableCaching: p.enableCaching && !noCachePointModelIDs[apiModelID],
 		setOptions:    make(map[string]bool),
 	}
 
@@ -274,19 +286,29 @@ func (p *Provider) NewModel(modelName string, opts ...Option) (llm.Model, error)
 		return nil, fmt.Errorf("model %s does not support a manual thinking budget", modelName)
 	}
 
-	// Mantle-only models (Gemma 4, gpt-5.x) are not served by the Converse API;
-	// route them through the SigV4-signed OpenAI Responses transport instead.
+	if cfg.ServiceTier != nil && !IsMantleModel(apiModelID) {
+		return nil, fmt.Errorf("model %s does not support a service tier: only bedrock-mantle models forward one", modelName)
+	}
+
+	// Mantle model IDs (bare IDs of Mantle: true families) are not served by
+	// the Converse API; route them through the SigV4-signed OpenAI Responses
+	// transport instead.
 	if IsMantleModel(apiModelID) {
 		return newMantleModel(p, cfg, modelDef)
 	}
+
+	responseMapper := NewResponseMapper(modelDef, WithResponseMapperRegion(p.region))
+
+	requestMapper := NewRequestMapper(cfg)
+	requestMapper.noImageInput = !modelDef.Capabilities.Vision || !acceptsToolResultImages(apiModelID)
 
 	return &Model{
 		provider:       p,
 		config:         cfg,
 		definition:     modelDef,
 		client:         p.client,
-		requestMapper:  NewRequestMapper(cfg),
-		responseMapper: NewResponseMapper(modelDef),
+		requestMapper:  requestMapper,
+		responseMapper: responseMapper,
 	}, nil
 }
 

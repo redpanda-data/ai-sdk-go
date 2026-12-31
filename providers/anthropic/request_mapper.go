@@ -15,6 +15,7 @@
 package anthropic
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/shared/constant"
 
 	"github.com/redpanda-data/ai-sdk-go/internal/jsonschema"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
@@ -42,6 +44,8 @@ type RequestOptions struct {
 type RequestMapper struct {
 	config       *Config
 	schemaMapper *SchemaMapper
+	// noImageInput is set for models whose capabilities lack Vision.
+	noImageInput bool
 }
 
 // NewRequestMapper creates a new RequestMapper with the given configuration.
@@ -111,6 +115,16 @@ func (rm *RequestMapper) ToProvider(req *llm.Request) (anthropic.BetaMessageNewP
 			return apiReq, fmt.Errorf("%w: tool mapping failed: %w", llm.ErrRequestMapping, err)
 		}
 
+		if req.ToolSearch {
+			for i, def := range req.Tools {
+				tools[i].OfTool.DeferLoading = param.NewOpt(def.Deferred)
+			}
+
+			tools = append(tools, anthropic.BetaToolUnionParam{
+				OfToolSearchToolBm25_20251119: &anthropic.BetaToolSearchToolBm25_20251119Param{Type: anthropic.BetaToolSearchToolBm25_20251119TypeToolSearchToolBm25_20251119},
+			})
+		}
+
 		apiReq.Tools = tools
 
 		// Apply tool choice if specified
@@ -124,16 +138,22 @@ func (rm *RequestMapper) ToProvider(req *llm.Request) (anthropic.BetaMessageNewP
 		}
 	}
 
-	// Enable extended thinking if configured
-	if rm.config.EnableThinking {
+	// Enable extended thinking if configured. On adaptive models a reasoning
+	// effort alone also requests thinking, matching the Bedrock provider,
+	// unless a sampling parameter is set that the API rejects with thinking.
+	implicitThinking := rm.config.AdaptiveThinking && rm.config.ReasoningEffort != nil && !rm.hasThinkingSamplingConflict()
+	if rm.config.EnableThinking || implicitThinking {
 		switch {
 		case rm.config.ThinkingBudget != nil:
 			// Explicit budget: manual thinking with user-specified tokens
 			apiReq.Thinking = anthropic.BetaThinkingConfigParamOfEnabled(*rm.config.ThinkingBudget)
 		case rm.config.AdaptiveThinking:
-			// Model supports adaptive thinking: let the API decide the budget
+			// Model supports adaptive thinking: let the API decide the budget.
+			// Newer models omit the thinking text unless display is set.
 			apiReq.Thinking = anthropic.BetaThinkingConfigParamUnion{
-				OfAdaptive: &anthropic.BetaThinkingConfigAdaptiveParam{},
+				OfAdaptive: &anthropic.BetaThinkingConfigAdaptiveParam{
+					Display: anthropic.BetaThinkingConfigAdaptiveDisplaySummarized,
+				},
 			}
 		default:
 			// Legacy fallback: 25% of max tokens with minimum of 1024
@@ -141,6 +161,8 @@ func (rm *RequestMapper) ToProvider(req *llm.Request) (anthropic.BetaMessageNewP
 			apiReq.Thinking = anthropic.BetaThinkingConfigParamOfEnabled(budgetTokens)
 		}
 	}
+
+	applyThinkingBlockBinding(&apiReq, rm.config)
 
 	// Effort and response format share output_config, so build it once.
 	if rm.config.ReasoningEffort != nil {
@@ -161,6 +183,58 @@ func (rm *RequestMapper) ToProvider(req *llm.Request) (anthropic.BetaMessageNewP
 	return apiReq, nil
 }
 
+// betaThinkingBindingControls enables thinking.block_binding.
+const betaThinkingBindingControls = "thinking-binding-controls-2026-08-01"
+
+// applyThinkingBlockBinding asks the API to drop, rather than reject,
+// replayed thinking blocks that fail the preserved-thinking prefix check.
+//
+// On Claude Fable 5.1, Opus 5.5, Sonnet 5.5 and Haiku 5.5 a thinking block
+// stays valid only while the system prompt, the tools and every earlier
+// message are unchanged since it was produced. Accounts created on or after 2026-08-31
+// get a 400 by default when the check fails, and llmagent edits the prefix in
+// normal operation: compaction prunes tool results and drops leading turns,
+// and lazy tool loading changes the tools and the system prompt. With
+// prefix_mismatch_behavior "drop_block" the API drops each failing block
+// instead (unbilled; the model answers without that reasoning), the request
+// succeeds, and the drop is listed in the response's input_transformations.
+//
+// These models think adaptively by default, so sending adaptive explicitly
+// changes nothing else, and adaptive fields already set are kept.
+// WithThinkingBlockBinding(false) turns the binding off. block_binding is
+// invalid with a manual budget, so enabled thinking is left as is; that check
+// is defensive, since NewModel rejects WithThinkingBudget for these models and
+// their thinking is adaptive, so only a hand-built Config can reach it. The
+// SDK has no block_binding field yet, hence SetExtraFields.
+//
+// https://platform.claude.com/docs/en/build-with-claude/preserved-thinking
+func applyThinkingBlockBinding(apiReq *anthropic.BetaMessageNewParams, cfg *Config) {
+	if !cfg.ThinkingPrefixCheck || cfg.DisableThinkingBlockBinding || apiReq.Thinking.OfEnabled != nil {
+		return
+	}
+
+	adaptive := apiReq.Thinking.OfAdaptive
+	if adaptive == nil {
+		adaptive = &anthropic.BetaThinkingConfigAdaptiveParam{}
+		apiReq.Thinking = anthropic.BetaThinkingConfigParamUnion{OfAdaptive: adaptive}
+	}
+
+	adaptive.SetExtraFields(map[string]any{
+		"block_binding": map[string]any{"prefix_mismatch_behavior": "drop_block"},
+	})
+
+	apiReq.Betas = append(apiReq.Betas, betaThinkingBindingControls)
+}
+
+// hasThinkingSamplingConflict reports whether the configured sampling
+// parameters are incompatible with thinking: the API rejects temperature
+// and top_k alongside thinking, and top_p below 0.95.
+func (rm *RequestMapper) hasThinkingSamplingConflict() bool {
+	return rm.config.Temperature != nil ||
+		rm.config.TopK != nil ||
+		(rm.config.TopP != nil && *rm.config.TopP < 0.95)
+}
+
 // mapMessages converts our unified messages to Anthropic format.
 // It separates system messages from user/assistant messages.
 // TODO: only text/tool/reasoning parts are mapped. The catalog
@@ -170,6 +244,11 @@ func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]anthropic.BetaMe
 	apiMessages := make([]anthropic.BetaMessageParam, 0, len(messages))
 
 	var systemBlocks []anthropic.BetaTextBlockParam
+
+	var images toolimage.Selection
+	if !rm.noImageInput {
+		images = toolimage.Select(messages)
+	}
 
 	for _, msg := range messages {
 		switch msg.Role {
@@ -185,7 +264,7 @@ func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]anthropic.BetaMe
 			}
 
 		case llm.RoleUser:
-			apiMsg, err := rm.mapUserMessage(msg)
+			apiMsg, err := rm.mapUserMessage(msg, images)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -275,7 +354,7 @@ func markLastCacheableBlock(msg *anthropic.BetaMessageParam) {
 }
 
 // mapUserMessage converts a user message to Anthropic format.
-func (rm *RequestMapper) mapUserMessage(msg llm.Message) (anthropic.BetaMessageParam, error) {
+func (rm *RequestMapper) mapUserMessage(msg llm.Message, images toolimage.Selection) (anthropic.BetaMessageParam, error) {
 	apiMsg := anthropic.BetaMessageParam{
 		Role: anthropic.BetaMessageParamRoleUser,
 	}
@@ -291,7 +370,7 @@ func (rm *RequestMapper) mapUserMessage(msg llm.Message) (anthropic.BetaMessageP
 			})
 
 		case *llm.ToolResponsePart:
-			block, err := rm.mapToolResultBlock(p)
+			block, err := rm.mapToolResultBlock(p, images)
 			if err != nil {
 				return apiMsg, err
 			}
@@ -314,6 +393,11 @@ func (rm *RequestMapper) mapAssistantMessage(msg llm.Message) (anthropic.BetaMes
 
 	for _, part := range msg.Content {
 		switch p := part.(type) {
+		case *llm.ToolSearchPart:
+			if p != nil && p.Provider == ProviderName {
+				apiMsg.Content = append(apiMsg.Content, param.Override[anthropic.BetaContentBlockParamUnion](p.Data))
+			}
+
 		case *llm.TextPart:
 			apiMsg.Content = append(apiMsg.Content, anthropic.BetaContentBlockParamUnion{
 				OfText: &anthropic.BetaTextBlockParam{
@@ -339,7 +423,28 @@ func (rm *RequestMapper) mapAssistantMessage(msg llm.Message) (anthropic.BetaMes
 			})
 
 		case *llm.ReasoningPart:
-			// Map reasoning to thinking block
+			// Replay reasoning exactly as the response mapper recorded it.
+			// An omitted-display thinking block goes back with its empty
+			// text and signature, which Anthropic accepts as-is.
+			if redacted, _ := p.Metadata[reasoningMetadataRedacted].(bool); redacted {
+				// Only data this provider recorded can go back; see
+				// reasoningMetadataRedactedProvider. Sessions persisted
+				// before redacted data was recorded hold only the
+				// placeholder text, so there is nothing to replay either.
+				if producer, _ := p.Metadata[reasoningMetadataRedactedProvider].(string); producer != ProviderName || p.Signature == "" {
+					continue
+				}
+
+				apiMsg.Content = append(apiMsg.Content, anthropic.BetaContentBlockParamUnion{
+					OfRedactedThinking: &anthropic.BetaRedactedThinkingBlockParam{
+						Type: constant.RedactedThinking(""),
+						Data: p.Signature,
+					},
+				})
+
+				continue
+			}
+
 			apiMsg.Content = append(apiMsg.Content, anthropic.BetaContentBlockParamUnion{
 				OfThinking: &anthropic.BetaThinkingBlockParam{
 					Type:      constant.Thinking(""),
@@ -385,7 +490,7 @@ func (rm *RequestMapper) mapAssistantMessage(msg llm.Message) (anthropic.BetaMes
 }
 
 // mapToolResultBlock converts a tool response to Anthropic's tool_result format.
-func (rm *RequestMapper) mapToolResultBlock(part *llm.ToolResponsePart) (anthropic.BetaContentBlockParamUnion, error) {
+func (rm *RequestMapper) mapToolResultBlock(part *llm.ToolResponsePart, images toolimage.Selection) (anthropic.BetaContentBlockParamUnion, error) {
 	if part == nil {
 		return anthropic.BetaContentBlockParamUnion{}, errors.New("nil ToolResponsePart")
 	}
@@ -395,6 +500,25 @@ func (rm *RequestMapper) mapToolResultBlock(part *llm.ToolResponsePart) (anthrop
 			Type: constant.Text(""),
 			Text: string(part.Result),
 		}},
+	}
+
+	for _, note := range images.Notes(part) {
+		content = append(content, anthropic.BetaToolResultBlockParamContentUnion{
+			OfText: &anthropic.BetaTextBlockParam{Type: constant.Text(""), Text: note},
+		})
+	}
+
+	for _, img := range images.Images(part) {
+		content = append(content, anthropic.BetaToolResultBlockParamContentUnion{
+			OfImage: &anthropic.BetaImageBlockParam{
+				Type: constant.Image(""),
+				Source: anthropic.BetaImageBlockParamSourceUnion{OfBase64: &anthropic.BetaBase64ImageSourceParam{
+					Type:      constant.Base64(""),
+					MediaType: anthropic.BetaBase64ImageSourceMediaType(img.MIMEType),
+					Data:      base64.StdEncoding.EncodeToString(img.Data),
+				}},
+			},
+		})
 	}
 
 	return anthropic.BetaContentBlockParamUnion{

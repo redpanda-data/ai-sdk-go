@@ -59,14 +59,15 @@ func TestRegistry_BasicOperations(t *testing.T) {
 	require.NoError(t, err)
 
 	// Test listing
-	definitions := registry.List()
+	definitions, err := registry.List(t.Context())
+	require.NoError(t, err)
 	assert.Len(t, definitions, 1)
 	assert.Equal(t, "webfetch", definitions[0].Name)
 	assert.NotEmpty(t, definitions[0].Description)
 	assert.NotNil(t, definitions[0].Parameters)
 
 	// Test retrieval
-	retrievedTool, err := registry.Get("webfetch")
+	retrievedTool, err := registry.Get(t.Context(), "webfetch")
 	require.NoError(t, err)
 	assert.NotNil(t, retrievedTool)
 
@@ -100,9 +101,11 @@ func TestRegistry_BasicOperations(t *testing.T) {
 	// Test unregistration
 	err = registry.Unregister("webfetch")
 	require.NoError(t, err)
-	assert.Empty(t, registry.List())
+	definitions, err = registry.List(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, definitions)
 
-	_, err = registry.Get("webfetch")
+	_, err = registry.Get(t.Context(), "webfetch")
 	assert.ErrorIs(t, err, tool.ErrToolNotFound)
 }
 
@@ -140,7 +143,7 @@ func TestRegistry_ErrorConditions(t *testing.T) {
 		registry := tool.NewRegistry(tool.RegistryConfig{})
 
 		// Tool not found
-		_, err := registry.Get("nonexistent")
+		_, err := registry.Get(t.Context(), "nonexistent")
 		require.ErrorIs(t, err, tool.ErrToolNotFound)
 
 		// Unregister non-existent
@@ -319,11 +322,12 @@ func TestRegistry_ConcurrentAccess(t *testing.T) {
 			defer wg.Done()
 
 			// Test concurrent read operations
-			tool, err := registry.Get("webfetch")
+			tool, err := registry.Get(t.Context(), "webfetch")
 			assert.NoError(t, err)
 			assert.NotNil(t, tool)
 
-			definitions := registry.List()
+			definitions, err := registry.List(t.Context())
+			assert.NoError(t, err)
 			assert.Len(t, definitions, 1)
 
 			// Test concurrent execution
@@ -386,7 +390,8 @@ func TestRegistry_WebfetchToolWithLLM_Integration(t *testing.T) {
 	require.NoError(t, err)
 
 	// Get tool definitions for LLM
-	toolDefinitions := registry.List()
+	toolDefinitions, err := registry.List(t.Context())
+	require.NoError(t, err)
 	require.Len(t, toolDefinitions, 1)
 	require.Equal(t, "webfetch", toolDefinitions[0].Name)
 
@@ -535,20 +540,21 @@ func (m *mockTool) Definition() llm.ToolDefinition {
 	}
 }
 
-func (m *mockTool) Execute(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+func (m *mockTool) Execute(ctx context.Context, args json.RawMessage) (tool.Result, error) {
 	if m.delay > 0 {
 		select {
 		case <-time.After(m.delay):
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return tool.Result{}, ctx.Err()
 		}
 	}
 
 	if m.execFunc != nil {
-		return m.execFunc(ctx, args)
+		out, err := m.execFunc(ctx, args)
+		return tool.Result{Output: out}, err
 	}
 
-	return json.Marshal(map[string]string{"result": "success"})
+	return tool.JSONResult(map[string]string{"result": "success"})
 }
 
 // TestRegistry_ExecuteAll tests batch execution functionality.
@@ -715,9 +721,16 @@ func TestRegistry_ExecuteAll(t *testing.T) {
 
 		registry := tool.NewRegistry(tool.RegistryConfig{})
 
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		// Cancel during execution without racing two wall-clock timers.
 		mockTool := &mockTool{
-			name:  "test-tool",
-			delay: 200 * time.Millisecond,
+			name: "test-tool",
+			execFunc: func(callCtx context.Context, _ json.RawMessage) (json.RawMessage, error) {
+				cancel()
+				return nil, callCtx.Err()
+			},
 		}
 		require.NoError(t, registry.Register(mockTool))
 
@@ -731,19 +744,14 @@ func TestRegistry_ExecuteAll(t *testing.T) {
 			}
 		}
 
-		// Cancel context after 100ms
-		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-		defer cancel()
-
 		results := registry.ExecuteAll(ctx, requests)
 
 		// ExecuteAll always returns len(reqs) responses, even on cancellation
 		require.Len(t, results, 5)
 
-		// All results should have errors (either execution errors or cancellation errors)
-		// Context cancellation errors are encoded in ToolResponse.Error, not as a top-level error
 		for _, result := range results {
-			assert.True(t, result.IsError, "All requests should have errors due to cancellation")
+			require.True(t, result.IsError)
+			assert.Contains(t, string(result.Result), context.Canceled.Error())
 		}
 	})
 }

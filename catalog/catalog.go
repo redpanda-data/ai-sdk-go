@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/redpanda-data/ai-sdk-go/llm"
 	"github.com/redpanda-data/ai-sdk-go/pricing"
 )
 
@@ -30,7 +31,7 @@ import (
 // follows the context.Context / pricing.Catalog convention: it is the
 // package's central concept.
 type Catalog struct {
-	provider  string
+	provider  llm.ProviderID
 	offerings []Offering     // sorted by ID
 	byID      map[string]int // offering ID -> index into offerings
 	byAlias   map[string]int // alias -> index into offerings
@@ -53,7 +54,8 @@ type prefixCandidate struct {
 type Option func(*config)
 
 type config struct {
-	registry Registry
+	registry         Registry
+	requiredWireAPIs bool
 }
 
 // WithRegistry overrides the Facts registry used to resolve each entry's
@@ -62,6 +64,15 @@ type config struct {
 func WithRegistry(r Registry) Option {
 	return func(c *config) {
 		c.registry = maps.Clone(r)
+	}
+}
+
+// WithRequiredWireAPIs requires every entry to explicitly declare at least
+// one wire API binding. Without it, empty bindings retain their legacy meaning
+// of unknown support.
+func WithRequiredWireAPIs() Option {
+	return func(c *config) {
+		c.requiredWireAPIs = true
 	}
 }
 
@@ -85,7 +96,7 @@ func WithRegistry(r Registry) Option {
 // Errors are joined and path-qualified:
 //
 //	catalog: anthropic: entries[2] "claude-sonnet-5": Constraints.MaxInputTokens must be > 0
-func New(provider string, entries []Entry, opts ...Option) (*Catalog, error) {
+func New(provider llm.ProviderID, entries []Entry, opts ...Option) (*Catalog, error) {
 	cfg := config{}
 	for _, opt := range opts {
 		opt(&cfg)
@@ -137,6 +148,8 @@ func New(provider string, entries []Entry, opts ...Option) (*Catalog, error) {
 			fail(i, e, "Facts for %q have a zero Released date", e.Model)
 		case facts.Series == "":
 			fail(i, e, "Facts for %q have an empty Series", e.Model)
+		case facts.Publisher == "":
+			fail(i, e, "Facts for %q have an empty Publisher", e.Model)
 		case !isDateOnly(facts.Released) || !isDateOnly(facts.Knowledge):
 			fail(i, e, "Facts dates for %q must be date-only (midnight UTC): construct with catalog.MustDate", e.Model)
 		}
@@ -167,6 +180,10 @@ func New(provider string, entries []Entry, opts ...Option) (*Catalog, error) {
 		// then normalize it into the exact contradiction validateShape
 		// exists to reject.
 		normalized := normalizeEntry(e, facts)
+
+		if cfg.requiredWireAPIs && len(normalized.WireAPIs) == 0 {
+			fail(i, e, "WireAPIs must declare at least one binding when WithRequiredWireAPIs is enabled")
+		}
 
 		validateLifecycle(normalized, func(format string, args ...any) { fail(i, e, format, args...) })
 		validateShape(normalized, func(format string, args ...any) { fail(i, e, format, args...) })
@@ -220,6 +237,7 @@ func New(provider string, entries []Entry, opts ...Option) (*Catalog, error) {
 
 	// Pricing is validated by the pricing builder, which enforces rate
 	// sanity and override consistency; its errors carry the model ID.
+	// WithProvider, not WithSource: c is still mid-construction.
 	if _, err := pricing.NewCatalog(pricing.WithProvider(provider, pricingMap(c.offerings))); err != nil {
 		errs = append(errs, fmt.Errorf("catalog: %s: %w", provider, err))
 	}
@@ -236,7 +254,7 @@ func New(provider string, entries []Entry, opts ...Option) (*Catalog, error) {
 // MustNew is New that panics on error. Intended for provider package
 // initialization, where the entries are compile-time literals and every
 // catalog is constructed by tests.
-func MustNew(provider string, entries []Entry, opts ...Option) *Catalog {
+func MustNew(provider llm.ProviderID, entries []Entry, opts ...Option) *Catalog {
 	c, err := New(provider, entries, opts...)
 	if err != nil {
 		panic(err) //nolint:forbidigo // authoring error, not runtime
@@ -290,6 +308,16 @@ func validateLifecycle(e Entry, fail func(string, ...any)) {
 // populated — declaring Vision without listing ModalityImage is an
 // authoring error even when the modality list was left implicit.
 func validateShape(e Entry, fail func(string, ...any)) {
+	validateWireAPIs("WireAPIs", e.WireAPIs, fail)
+	validateWireAPIs("TokenCounting", e.TokenCounting, fail)
+	validateWireAPISupport(e, fail)
+
+	switch e.ResolutionPolicy {
+	case ResolutionPolicyVersionStamp, ResolutionPolicyExact:
+	default:
+		fail("ResolutionPolicy %q is not a valid resolution policy", e.ResolutionPolicy)
+	}
+
 	// Reasoning without effort knobs exists (Claude Sonnet 4.5), so only
 	// the reverse — controls without the capability — is impossible.
 	if len(e.Reasoning.Efforts) > 0 && !e.Capabilities.Reasoning {
@@ -309,9 +337,18 @@ func validateShape(e Entry, fail func(string, ...any)) {
 	}
 }
 
-// normalizeEntry applies authored-shape defaults: display label, explicit
-// modalities, and GA stage.
+// normalizeEntry applies authored-shape defaults and canonical wire API order:
+// display label, explicit modalities, and GA stage.
 func normalizeEntry(e Entry, facts Facts) Entry {
+	e.WireAPIs = slices.Clone(e.WireAPIs)
+	slices.SortFunc(e.WireAPIs, compareWireAPIs)
+	e.TokenCounting = slices.Clone(e.TokenCounting)
+	slices.SortFunc(e.TokenCounting, compareWireAPIs)
+	e.WireAPISupport = slices.Clone(e.WireAPISupport)
+	slices.SortFunc(e.WireAPISupport, func(a, b WireAPISupport) int {
+		return compareWireAPIs(a.API, b.API)
+	})
+
 	if e.DisplayName == "" {
 		e.DisplayName = facts.DisplayName
 	}
@@ -338,8 +375,8 @@ func normalizeEntry(e Entry, facts Facts) Entry {
 	return e
 }
 
-// Provider returns the provider name this catalog was built for.
-func (c *Catalog) Provider() string {
+// Provider returns the provider this catalog was built for.
+func (c *Catalog) Provider() llm.ProviderID {
 	if c == nil {
 		return ""
 	}
@@ -379,7 +416,8 @@ func (c *Catalog) Lookup(offeringID string) (Offering, bool) {
 //
 //  1. exact offering ID
 //  2. exact alias
-//  3. longest prefix over IDs and aliases whose remainder is a version
+//  3. for offerings with ResolutionPolicyVersionStamp, longest prefix over
+//     IDs and aliases whose remainder is a version
 //     stamp, so snapshot forms resolve to their family
 //     ("claude-sonnet-4-5-20250929" → "claude-sonnet-4-5",
 //     "o3-2025-04-16" → "o3", "gemini-2.5-flash-001" → "gemini-2.5-flash")
@@ -520,11 +558,11 @@ func (c *Catalog) Offerings(id ModelID) []Offering {
 	return out
 }
 
+var _ pricing.Source = (*Catalog)(nil)
+
 // PricingByID returns a model ID → pricing map covering every offering
-// ID and every exact alias, in the shape pricing.NewCatalog's
-// WithProvider expects:
-//
-//	pricing.NewCatalog(pricing.WithProvider(prov.Name(), prov.Catalog().PricingByID()))
+// ID and every exact alias, so a catalog registers straight through
+// pricing.WithSource(prov.Catalog()).
 //
 // Aliases are included so exact-ID billing lookups keep working for
 // alias requests; snapshot/timestamped IDs are not enumerable and must
@@ -614,11 +652,15 @@ func (c *Catalog) freeze() {
 
 	c.prefixIDs = make([]prefixCandidate, 0, len(c.byID)+len(c.byAlias))
 	for id, idx := range c.byID {
-		c.prefixIDs = append(c.prefixIDs, prefixCandidate{id: id, idx: idx})
+		if c.offerings[idx].ResolutionPolicy == ResolutionPolicyVersionStamp {
+			c.prefixIDs = append(c.prefixIDs, prefixCandidate{id: id, idx: idx})
+		}
 	}
 
 	for alias, idx := range c.byAlias {
-		c.prefixIDs = append(c.prefixIDs, prefixCandidate{id: alias, idx: idx})
+		if c.offerings[idx].ResolutionPolicy == ResolutionPolicyVersionStamp {
+			c.prefixIDs = append(c.prefixIDs, prefixCandidate{id: alias, idx: idx})
+		}
 	}
 
 	slices.SortFunc(c.prefixIDs, func(a, b prefixCandidate) int {
@@ -670,6 +712,14 @@ func pricingMap(offerings []Offering) map[string]pricing.Info {
 
 func cloneOffering(o Offering) Offering {
 	o.Aliases = slices.Clone(o.Aliases)
+	o.WireAPIs = slices.Clone(o.WireAPIs)
+	o.TokenCounting = slices.Clone(o.TokenCounting)
+
+	o.WireAPISupport = slices.Clone(o.WireAPISupport)
+	for i := range o.WireAPISupport {
+		o.WireAPISupport[i].Reasoning.Efforts = slices.Clone(o.WireAPISupport[i].Reasoning.Efforts)
+	}
+
 	o.Constraints.SupportedParams = slices.Clone(o.Constraints.SupportedParams)
 
 	// ConditionalRules nest a Disables slice; slices.Clone alone would

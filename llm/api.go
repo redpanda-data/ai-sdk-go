@@ -19,6 +19,16 @@ import (
 	"iter"
 )
 
+// ProviderID is the provider identifier: the key a provider registers its
+// catalog and its pricing under ("openai", "anthropic", "aws.bedrock",
+// "gcp.gemini", "gcp.vertex"). It is a named type so a model ID cannot
+// reach a provider slot, and so the model catalog and the pricing catalog
+// name one concept instead of two.
+//
+// Take it from the provider package's ProviderName constant rather than
+// hand-typing it.
+type ProviderID string
+
 // ModelInfo provides metadata about a model.
 //
 // Use ModelInfo when you only need to query model properties without
@@ -45,9 +55,10 @@ type ModelInfo interface {
 	// display name; resolve it with Catalog().Resolve.
 	Name() string
 
-	// Provider returns the name of the AI provider (e.g., "openai", "anthropic", "google").
-	// This is useful for observability, routing decisions, and provider-specific handling.
-	Provider() string
+	// Provider returns the AI provider serving this model ("openai",
+	// "anthropic", "gcp.gemini"). This is useful for observability,
+	// routing decisions, and provider-specific handling.
+	Provider() ProviderID
 
 	// Capabilities returns what features this model supports.
 	// Use this to check if specific features are available before making requests
@@ -81,7 +92,11 @@ type Generator interface {
 	//   - ErrContextOverflow: A specific ErrInvalidInput — input does not fit
 	//     the context window; shorten or restart the conversation
 	//   - ErrContentPolicyViolation: Not retryable, policy violation
-	//   - ErrServerError: Retryable, transient provider issue
+	//   - ErrServerError: Transient provider issue, usually retryable
+	//
+	// Check retryability with IsRetryable, not with these sentinels. A
+	// provider marks an error not retryable when the response has
+	// x-should-retry: false, whatever its category.
 	//
 	// SDK errors return standard errors:
 	//   - ErrRequestMapping: Request conversion failed
@@ -151,7 +166,8 @@ type EventsGenerator interface {
 	//     * ErrContextOverflow: A specific ErrInvalidInput — shorten or
 	//       restart the conversation
 	//     * ErrContentPolicyViolation: Not retryable, policy violation
-	//     * ErrServerError: Retryable, transient issue
+	//     * ErrServerError: Transient issue, usually retryable (check with
+	//       IsRetryable)
 	//
 	// 3. Fatal transport/mapping errors:
 	//   - Yielded as (nil, err)
@@ -238,4 +254,16 @@ type Model interface {
 	ModelInfo
 	Generator
 	EventsGenerator
+}
+
+// ToolAttachmentSupport optionally narrows Vision support for tool results.
+// The agent passes normalized MIME types such as "image/png".
+type ToolAttachmentSupport interface {
+	SupportsToolAttachment(mimeType string) bool
+}
+
+// ThinkingPrefixChecker reports whether replayed reasoning depends on the
+// exact preceding messages. Agents must discard affected reasoning after edits.
+type ThinkingPrefixChecker interface {
+	ChecksThinkingPrefix() bool
 }

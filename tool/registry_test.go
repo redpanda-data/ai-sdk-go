@@ -15,6 +15,8 @@
 package tool_test
 
 import (
+	"context"
+	"encoding/json"
 	"sort"
 	"strings"
 	"testing"
@@ -56,7 +58,9 @@ func TestRegistryListSortedAndStable(t *testing.T) {
 	sort.Strings(want)
 
 	// Order must equal the name-sorted expectation.
-	assert.Equal(t, want, definitionNames(registry.List()),
+	defs, err := registry.List(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, want, definitionNames(defs),
 		"List() must return tool definitions sorted by name")
 
 	// Order must be identical across many calls (no map-iteration randomization).
@@ -64,8 +68,12 @@ func TestRegistryListSortedAndStable(t *testing.T) {
 	const iterations = 50
 
 	orderings := make(map[string]struct{})
+
 	for range iterations {
-		orderings[strings.Join(definitionNames(registry.List()), ",")] = struct{}{}
+		defs, err := registry.List(t.Context())
+		require.NoError(t, err)
+
+		orderings[strings.Join(definitionNames(defs), ",")] = struct{}{}
 	}
 
 	assert.Lenf(t, orderings, 1,
@@ -81,4 +89,42 @@ func definitionNames(defs []llm.ToolDefinition) []string {
 	}
 
 	return names
+}
+
+// TestRegistryExecuteResultError covers a tool that ran and reported a failure
+// in its own result (MCP isError): the response is flagged as an error but
+// keeps the tool's payload verbatim instead of the {"error": ...} wrapper used
+// for execution failures.
+func TestRegistryExecuteResultError(t *testing.T) {
+	t.Parallel()
+
+	payload := json.RawMessage(`[{"type":"text","text":"HTTP 400: missing field q"}]`)
+	registry := tool.NewRegistry(tool.RegistryConfig{})
+	require.NoError(t, registry.Register(&mockTool{
+		name: "search",
+		execFunc: func(context.Context, json.RawMessage) (json.RawMessage, error) {
+			return payload, &tool.ResultError{Result: payload}
+		},
+	}))
+
+	resp, err := registry.Execute(t.Context(), &llm.ToolRequestPart{ID: "call_1", Name: "search", Arguments: json.RawMessage(`{}`)})
+	require.NoError(t, err)
+	assert.True(t, resp.IsError)
+	assert.JSONEq(t, string(payload), string(resp.Result))
+	assert.NotContains(t, (&tool.ResultError{Result: payload}).Error(), "missing field q",
+		"the error string must not leak the tool payload into span status")
+}
+
+func TestJSONResult(t *testing.T) {
+	t.Parallel()
+
+	result, err := tool.JSONResult(map[string]int{"total": 42})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"total":42}`, string(result.Output))
+	assert.Empty(t, result.Attachments)
+
+	result, err = tool.JSONResult(make(chan int))
+	var unsupported *json.UnsupportedTypeError
+	require.ErrorAs(t, err, &unsupported)
+	assert.Equal(t, tool.Result{}, result)
 }

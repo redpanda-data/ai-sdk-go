@@ -35,6 +35,7 @@ enum PartKind {
   PART_KIND_TOOL_REQUEST = 2;
   PART_KIND_TOOL_RESPONSE = 3;
   PART_KIND_REASONING = 4;
+  PART_KIND_TOOL_SEARCH = 5;
 }
 
 // Message represents a single message in a conversation.
@@ -60,6 +61,7 @@ message Part {
     ToolRequest tool_request = 3;
     ToolResponse tool_response = 4;
     ReasoningTrace reasoning_trace = 5;
+    ToolSearch tool_search = 6;
   }
 
   // Metadata provides extensible key-value storage for additional information
@@ -91,6 +93,18 @@ message ToolResponse {
 
   // Error information if the tool execution failed
   string error = 4;
+
+  // Attachment metadata for attachments carried by the tool response.
+  // Raw binary bytes are not stored in session state.
+  repeated Attachment attachments = 5;
+}
+
+// Attachment represents metadata for a binary attachment on a tool response.
+message Attachment {
+  string name = 1;
+  string mime_type = 2;
+  bool omitted = 3;
+  string omitted_reason = 4;
 }
 
 // ReasoningTrace represents reasoning thoughts/traces from the model.
@@ -103,4 +117,11 @@ message ReasoningTrace {
 
   // Additional context about the reasoning trace
   google.protobuf.Struct metadata = 3;
+}
+
+// Provider-native discovery content, replayed in conversation order.
+message ToolSearch {
+  string provider = 1;
+  bytes data = 2;
+  repeated string tools = 3;
 }

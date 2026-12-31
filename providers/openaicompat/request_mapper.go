@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/openai/openai-go/v3"
@@ -25,6 +26,8 @@ import (
 	"github.com/openai/openai-go/v3/shared"
 	"github.com/openai/openai-go/v3/shared/constant"
 
+	"github.com/redpanda-data/ai-sdk-go/internal/jsonschema"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
@@ -32,6 +35,9 @@ import (
 type RequestMapper struct {
 	config       *Config
 	schemaMapper *SchemaMapper
+
+	// noImageInput is set for models whose capabilities lack Vision.
+	noImageInput bool
 }
 
 // NewRequestMapper creates a new RequestMapper with the given configuration.
@@ -64,6 +70,10 @@ func (rm *RequestMapper) ToProvider(req *llm.Request) (openai.ChatCompletionNewP
 
 	if rm.config.MaxTokens != nil {
 		apiReq.MaxTokens = openai.Int(int64(*rm.config.MaxTokens))
+	}
+
+	if rm.config.ReasoningEffort != nil {
+		apiReq.ReasoningEffort = shared.ReasoningEffort(*rm.config.ReasoningEffort)
 	}
 
 	if rm.config.TopP != nil {
@@ -133,12 +143,20 @@ func (rm *RequestMapper) ToProvider(req *llm.Request) (openai.ChatCompletionNewP
 func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]openai.ChatCompletionMessageParamUnion, error) {
 	apiMessages := make([]openai.ChatCompletionMessageParamUnion, 0, len(messages))
 
-	for _, msg := range messages {
+	var images toolimage.Selection
+	if !rm.noImageInput {
+		images = toolimage.Select(messages)
+	}
+
+	var imageSources []*llm.ToolResponsePart
+
+	for i, msg := range messages {
 		// Group parts by type for this message
 		var (
 			textParts     []*llm.TextPart
 			toolRequests  []*llm.ToolRequestPart
 			toolResponses []*llm.ToolResponsePart
+			reasoning     strings.Builder
 		)
 
 		for _, part := range msg.Content {
@@ -149,10 +167,13 @@ func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]openai.ChatCompl
 				toolRequests = append(toolRequests, p)
 			case *llm.ToolResponsePart:
 				toolResponses = append(toolResponses, p)
-			case *llm.ReasoningPart:
-				// Chat API doesn't have native reasoning support
-				// Skip reasoning parts
+			case *llm.ToolSearchPart:
 				continue
+
+			case *llm.ReasoningPart:
+				if rm.config.SupportsReasoning && p.ID == "" && p.Signature == "" && len(p.Metadata) == 0 {
+					reasoning.WriteString(p.Text)
+				}
 			default:
 				return nil, fmt.Errorf("unknown part type: %T", part)
 			}
@@ -170,13 +191,27 @@ func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]openai.ChatCompl
 			// Handle tool responses first (takes precedence)
 			if len(toolResponses) > 0 {
 				for _, part := range toolResponses {
-					apiMsg, err := rm.mapToolMessage(part)
+					apiMsg, err := mapToolMessage(part, images)
 					if err != nil {
 						return nil, err
 					}
 
 					apiMessages = append(apiMessages, apiMsg)
 				}
+
+				// Tool messages carry text only, and a user message between them
+				// would split the turn, so images follow the run's last one.
+				imageSources = append(imageSources, toolResponses...)
+
+				if i+1 < len(messages) && carriesToolResponses(messages[i+1]) {
+					continue
+				}
+
+				if imageMsg, ok := mapToolImagesMessage(imageSources, images); ok {
+					apiMessages = append(apiMessages, imageMsg)
+				}
+
+				imageSources = nil
 			} else if len(textParts) > 0 {
 				apiMsg := rm.mapUserMessage(textParts)
 				apiMessages = append(apiMessages, apiMsg)
@@ -184,9 +219,9 @@ func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]openai.ChatCompl
 
 		case llm.RoleAssistant:
 			// Equivalent to the anthropic mapper's empty-content guard, by
-			// construction: an assistant turn with neither tool calls nor text
-			// (e.g. a max_tokens cut whose only block was a dropped partial
-			// tool_use, or a reasoning-only turn) emits no message at all rather
+			// construction: an assistant turn without tool calls, text, or native
+			// reasoning (e.g. a max_tokens cut whose only block was a dropped partial
+			// tool_use, or an unsupported reasoning-only turn) emits no message at all rather
 			// than an invalid content-less assistant message. OpenAI's own Chat
 			// Completion API tolerates the resulting sequence (it does not require
 			// strict user/assistant alternation), so no placeholder substitution
@@ -195,19 +230,26 @@ func (rm *RequestMapper) mapMessages(messages []llm.Message) ([]openai.ChatCompl
 			// reject the consecutive user turns that dropping an empty assistant
 			// turn can leave behind — a pre-existing property of this mapper, not
 			// introduced by the empty-content handling.
+			var apiMsg openai.ChatCompletionMessageParamUnion
+
 			if len(toolRequests) > 0 {
-				// Assistant message with tool calls
-				apiMsg, err := rm.mapAssistantMessageWithTools(textParts, toolRequests)
+				var err error
+
+				apiMsg, err = rm.mapAssistantMessageWithTools(textParts, toolRequests)
 				if err != nil {
 					return nil, err
 				}
-
-				apiMessages = append(apiMessages, apiMsg)
-			} else if len(textParts) > 0 {
-				// Assistant message with text only
-				apiMsg := rm.mapAssistantMessage(textParts)
-				apiMessages = append(apiMessages, apiMsg)
+			} else if len(textParts) > 0 || reasoning.Len() > 0 {
+				apiMsg = rm.mapAssistantMessage(textParts)
+			} else {
+				continue
 			}
+
+			if reasoning.Len() > 0 {
+				apiMsg.OfAssistant.SetExtraFields(map[string]any{"reasoning_content": reasoning.String()})
+			}
+
+			apiMessages = append(apiMessages, apiMsg)
 
 		default:
 			return nil, fmt.Errorf("unsupported message role: %q", msg.Role)
@@ -342,18 +384,64 @@ func (rm *RequestMapper) mapAssistantMessageWithTools(textParts []*llm.TextPart,
 }
 
 // mapToolMessage converts a tool response to a tool message.
-func (rm *RequestMapper) mapToolMessage(part *llm.ToolResponsePart) (openai.ChatCompletionMessageParamUnion, error) {
+func mapToolMessage(part *llm.ToolResponsePart, images toolimage.Selection) (openai.ChatCompletionMessageParamUnion, error) {
 	if part == nil {
 		return openai.ChatCompletionMessageParamUnion{}, errors.New("nil ToolResponsePart")
 	}
 
+	content := strings.Join(append([]string{string(part.Result)}, images.Notes(part)...), "\n")
+
 	return openai.ChatCompletionMessageParamUnion{
 		OfTool: &openai.ChatCompletionToolMessageParam{
 			Role:       constant.Tool(""),
-			Content:    openai.ChatCompletionToolMessageParamContentUnion{OfString: param.NewOpt(string(part.Result))},
+			Content:    openai.ChatCompletionToolMessageParamContentUnion{OfString: param.NewOpt(content)},
 			ToolCallID: part.ID,
 		},
 	}, nil
+}
+
+func carriesToolResponses(msg llm.Message) bool {
+	return msg.Role == llm.RoleUser && slices.ContainsFunc(msg.Content, func(part llm.Part) bool {
+		_, ok := part.(*llm.ToolResponsePart)
+		return ok
+	})
+}
+
+// mapToolImagesMessage builds a user message holding the images of parts,
+// each group labelled with the tool call it came from.
+func mapToolImagesMessage(parts []*llm.ToolResponsePart, images toolimage.Selection) (openai.ChatCompletionMessageParamUnion, bool) {
+	var contentParts []openai.ChatCompletionContentPartUnionParam
+
+	for _, part := range parts {
+		sent := images.Images(part)
+		if len(sent) == 0 {
+			continue
+		}
+
+		contentParts = append(contentParts, openai.ChatCompletionContentPartUnionParam{
+			OfText: &openai.ChatCompletionContentPartTextParam{Type: constant.Text(""), Text: toolimage.CallLabel(part)},
+		})
+
+		for _, img := range sent {
+			contentParts = append(contentParts, openai.ChatCompletionContentPartUnionParam{
+				OfImageURL: &openai.ChatCompletionContentPartImageParam{
+					Type:     constant.ImageURL(""),
+					ImageURL: openai.ChatCompletionContentPartImageImageURLParam{URL: toolimage.DataURL(img)},
+				},
+			})
+		}
+	}
+
+	if len(contentParts) == 0 {
+		return openai.ChatCompletionMessageParamUnion{}, false
+	}
+
+	return openai.ChatCompletionMessageParamUnion{
+		OfUser: &openai.ChatCompletionUserMessageParam{
+			Role:    constant.User(""),
+			Content: openai.ChatCompletionUserMessageParamContentUnion{OfArrayOfContentParts: contentParts},
+		},
+	}, true
 }
 
 // mapToolDefinitions converts tool definitions to Chat API format.
@@ -361,23 +449,14 @@ func (rm *RequestMapper) mapToolDefinitions(tools []llm.ToolDefinition) ([]opena
 	apiTools := make([]openai.ChatCompletionToolUnionParam, 0, len(tools))
 
 	for _, tool := range tools {
-		// Parse the parameters JSON schema
-		var parametersMap map[string]any
-		if len(tool.Parameters) > 0 {
-			err := json.Unmarshal(tool.Parameters, &parametersMap)
-			if err != nil {
-				return nil, fmt.Errorf("invalid parameters JSON for tool %s: %w", tool.Name, err)
-			}
-		} else {
-			// If no parameters provided, use an empty object schema
-			parametersMap = map[string]any{
-				"type":       "object",
-				"properties": map[string]any{},
-			}
+		params, err := jsonschema.DecodeToolParameters(tool.Parameters, rm.config.nonStrictTools)
+		if err != nil {
+			return nil, fmt.Errorf("invalid parameters JSON for tool %s: %w", tool.Name, err)
 		}
 
-		// Transform schema for OpenAI strict mode
-		params := rm.schemaMapper.AdaptSchemaForOpenAI(parametersMap)
+		if !rm.config.nonStrictTools {
+			params = rm.schemaMapper.AdaptSchemaForOpenAI(params)
+		}
 
 		apiTools = append(apiTools, openai.ChatCompletionToolUnionParam{
 			OfFunction: &openai.ChatCompletionFunctionToolParam{
@@ -386,7 +465,7 @@ func (rm *RequestMapper) mapToolDefinitions(tools []llm.ToolDefinition) ([]opena
 					Name:        tool.Name,
 					Description: param.NewOpt(tool.Description),
 					Parameters:  params,
-					Strict:      param.NewOpt(true), // Enable strict mode for reliable parameter validation
+					Strict:      param.NewOpt(!rm.config.nonStrictTools),
 				},
 			},
 		})

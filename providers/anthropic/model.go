@@ -16,13 +16,16 @@ package anthropic
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"iter"
 	"slices"
 
 	"github.com/anthropics/anthropic-sdk-go"
+	"github.com/anthropics/anthropic-sdk-go/option"
 
 	"github.com/redpanda-data/ai-sdk-go/catalog"
+	"github.com/redpanda-data/ai-sdk-go/internal/shouldretry"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
@@ -33,7 +36,6 @@ var (
 
 // Model implements the llm.Model interface for Anthropic models.
 type Model struct {
-	provider       *Provider
 	config         *Config
 	offering       catalog.Offering
 	client         *anthropic.Client
@@ -46,9 +48,9 @@ func (m *Model) Name() string {
 	return m.config.ModelName
 }
 
-// Provider returns the provider name.
-func (m *Model) Provider() string {
-	return m.provider.Name()
+// Provider returns the provider of the model's offering.
+func (m *Model) Provider() llm.ProviderID {
+	return m.offering.Provider()
 }
 
 // Capabilities returns what features this model supports.
@@ -75,12 +77,14 @@ func (m *Model) Generate(ctx context.Context, req *llm.Request) (*llm.Response, 
 		return nil, fmt.Errorf("%w: %w", llm.ErrRequestMapping, err)
 	}
 
+	ctx, noRetry := shouldretry.Watch(ctx)
+
 	// Make the API call using Beta Messages API
-	response, err := m.client.Beta.Messages.New(ctx, apiReq)
+	response, err := m.client.Beta.Messages.New(ctx, apiReq, option.WithMiddleware(shouldretry.Middleware))
 	if err != nil {
 		// Double-wrap: ErrAPICall (for backward compat) + classified error (e.g.
 		// ErrRateLimitExceeded) so both errors.Is checks work on the same error.
-		return nil, llm.WrapAPICall(classifyError(err))
+		return nil, llm.WrapAPICall(shouldretry.Apply(classifyError(err), noRetry.Load()))
 	}
 
 	// Convert Beta Messages API response back to our format
@@ -100,14 +104,17 @@ func (m *Model) GenerateEvents(ctx context.Context, req *llm.Request) iter.Seq2[
 			return
 		}
 
+		ctx, noRetry := shouldretry.Watch(ctx)
+
 		// Create streaming request using Beta Messages API
-		stream := m.client.Beta.Messages.NewStreaming(ctx, apiReq)
+		stream := m.client.Beta.Messages.NewStreaming(ctx, apiReq, option.WithMiddleware(shouldretry.Middleware))
 		defer stream.Close() // Automatic cleanup, even on early break
 
 		// Track content blocks for aggregation
 		contentBlocks := make(map[int]*contentBlockAccumulator)
 
 		var finalMessage *anthropic.BetaMessage
+		stopped := false
 
 		// Process streaming events
 		for stream.Next() {
@@ -131,6 +138,9 @@ func (m *Model) GenerateEvents(ctx context.Context, req *llm.Request) iter.Seq2[
 
 				// For tool_use, save the initial data
 				switch e.ContentBlock.Type {
+				case blockTypeServerToolUse, blockTypeToolSearchResult:
+					acc.nativeSearch = json.RawMessage(e.ContentBlock.RawJSON())
+
 				case blockTypeToolUse:
 					acc.toolUse = &toolUseData{
 						ID:   e.ContentBlock.ID,
@@ -139,6 +149,9 @@ func (m *Model) GenerateEvents(ctx context.Context, req *llm.Request) iter.Seq2[
 				case blockTypeThinking:
 					acc.thinkingSignature = e.ContentBlock.Signature
 					acc.textContent = e.ContentBlock.Thinking
+				case blockTypeRedactedThinking:
+					// Redacted blocks arrive whole, with no deltas.
+					acc.redactedData = e.ContentBlock.Data
 				case blockTypeText:
 					acc.textContent = e.ContentBlock.Text
 				}
@@ -200,6 +213,21 @@ func (m *Model) GenerateEvents(ctx context.Context, req *llm.Request) iter.Seq2[
 					continue
 				}
 
+				if len(acc.nativeSearch) > 0 {
+					block, err := acc.searchBlock()
+					if err != nil {
+						yield(nil, fmt.Errorf("%w: native search block: %w", llm.ErrResponseMapping, err))
+						return
+					}
+
+					acc.completedSearch = &block
+					if part := mapToolSearch(block); part != nil {
+						if !yield(llm.ContentPartEvent{Index: int(e.Index), Part: part}, nil) {
+							return
+						}
+					}
+				}
+
 				// For tool use blocks, emit the complete tool request
 				if acc.blockType == blockTypeToolUse && acc.toolUse != nil {
 					argsJSON, ok := llm.FinalizeToolArgs([]byte(acc.toolArgs))
@@ -222,15 +250,15 @@ func (m *Model) GenerateEvents(ctx context.Context, req *llm.Request) iter.Seq2[
 				// Message-level metadata updates (usage, stop reason)
 				e := event.AsMessageDelta()
 				if finalMessage != nil {
-					finalMessage.StopReason = e.Delta.StopReason
-					if e.Usage.OutputTokens > 0 {
-						finalMessage.Usage.OutputTokens = e.Usage.OutputTokens
+					if e.Delta.JSON.StopReason.Valid() {
+						finalMessage.StopReason = e.Delta.StopReason
 					}
+
+					mergeDeltaUsage(&finalMessage.Usage, e.Usage)
 				}
 
 			case "message_stop":
-				// Stream completed successfully
-				// Will be handled after loop
+				stopped = true
 
 			default:
 				// Unknown event type - ignore.
@@ -244,7 +272,12 @@ func (m *Model) GenerateEvents(ctx context.Context, req *llm.Request) iter.Seq2[
 		// Check for transport/cancellation errors
 		if err := stream.Err(); err != nil {
 			// See Generate for ErrAPICall double-wrap rationale.
-			yield(nil, llm.WrapAPICall(classifyError(err)))
+			yield(nil, llm.WrapAPICall(shouldretry.Apply(classifyError(err), noRetry.Load())))
+			return
+		}
+
+		if !stopped || finalMessage == nil {
+			yield(nil, llm.WrapAPICall(fmt.Errorf("%w: missing message_start or message_stop", llm.ErrStreamClosed)))
 			return
 		}
 
@@ -260,6 +293,11 @@ func (m *Model) GenerateEvents(ctx context.Context, req *llm.Request) iter.Seq2[
 				}
 
 				switch acc.blockType {
+				case blockTypeServerToolUse, blockTypeToolSearchResult:
+					if acc.completedSearch != nil {
+						finalContent = append(finalContent, *acc.completedSearch)
+					}
+
 				case blockTypeText:
 					finalContent = append(finalContent, anthropic.BetaContentBlockUnion{
 						Type: blockTypeText,
@@ -271,6 +309,12 @@ func (m *Model) GenerateEvents(ctx context.Context, req *llm.Request) iter.Seq2[
 						Type:      blockTypeThinking,
 						Thinking:  acc.textContent,
 						Signature: acc.thinkingSignature,
+					})
+
+				case blockTypeRedactedThinking:
+					finalContent = append(finalContent, anthropic.BetaContentBlockUnion{
+						Type: blockTypeRedactedThinking,
+						Data: acc.redactedData,
 					})
 
 				case blockTypeToolUse:
@@ -313,18 +357,74 @@ func (m *Model) GenerateEvents(ctx context.Context, req *llm.Request) iter.Seq2[
 	}
 }
 
+// Delta counters are cumulative. Missing fields retain start usage; explicit
+// zero values replace it, including providers that report all input at the end.
+func mergeDeltaUsage(usage *anthropic.BetaUsage, delta anthropic.BetaMessageDeltaUsage) {
+	if delta.JSON.InputTokens.Valid() {
+		usage.InputTokens = delta.InputTokens
+	}
+
+	if delta.JSON.CacheReadInputTokens.Valid() {
+		usage.CacheReadInputTokens = delta.CacheReadInputTokens
+	}
+
+	if delta.JSON.CacheCreationInputTokens.Valid() {
+		usage.CacheCreationInputTokens = delta.CacheCreationInputTokens
+		if usage.CacheCreation.Ephemeral5mInputTokens+usage.CacheCreation.Ephemeral1hInputTokens > delta.CacheCreationInputTokens {
+			usage.CacheCreation = anthropic.BetaCacheCreation{}
+		}
+	}
+
+	if delta.JSON.OutputTokens.Valid() {
+		usage.OutputTokens = delta.OutputTokens
+	}
+}
+
 // contentBlockAccumulator tracks state for a single content block during streaming.
 type contentBlockAccumulator struct {
+	nativeSearch      json.RawMessage
+	completedSearch   *anthropic.BetaContentBlockUnion
 	index             int
-	blockType         string // "text", "tool_use", "thinking"
+	blockType         string // "text", "tool_use", "thinking", "redacted_thinking"
 	textContent       string
 	toolArgs          string
 	toolUse           *toolUseData // Store tool use data
 	thinkingSignature string
+	redactedData      string
 }
 
 // toolUseData stores tool use information during streaming.
 type toolUseData struct {
 	ID   string
 	Name string
+}
+
+// Search result blocks arrive whole; server search inputs can arrive as deltas.
+func (a *contentBlockAccumulator) searchBlock() (anthropic.BetaContentBlockUnion, error) {
+	raw := a.nativeSearch
+	var block anthropic.BetaContentBlockUnion
+
+	if a.blockType == blockTypeServerToolUse && a.toolArgs != "" {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			return block, err
+		}
+
+		fields["input"] = json.RawMessage(a.toolArgs)
+		var err error
+
+		raw, err = json.Marshal(fields)
+		if err != nil {
+			return block, err
+		}
+	}
+
+	err := json.Unmarshal(raw, &block)
+
+	return block, err
+}
+
+// ChecksThinkingPrefix reports whether reasoning is bound to the conversation prefix.
+func (m *Model) ChecksThinkingPrefix() bool {
+	return m.offering.Reasoning.ThinkingPrefixCheck
 }

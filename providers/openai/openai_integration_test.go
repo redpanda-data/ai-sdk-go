@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/redpanda-data/ai-sdk-go/llm"
+	"github.com/redpanda-data/ai-sdk-go/providers/testutil"
 )
 
 // llmFirstText returns the first TextPart's text, if any.
@@ -109,6 +110,8 @@ func TestGPT52ReasoningEffortIntegration(t *testing.T) {
 				return
 			}
 
+			testutil.SkipIfRetired(t, Catalog(), tc.model)
+
 			require.NoError(t, err, "Model creation should succeed")
 
 			// Verify supported reasoning efforts
@@ -143,6 +146,19 @@ func TestGPT52ReasoningEffortIntegration(t *testing.T) {
 	}
 }
 
+// reasoningEffortModels are the reasoning models TestAllModelsReasoningEffortsIntegration calls live.
+var reasoningEffortModels = []string{
+	ModelGPT5,
+	ModelGPT5Mini,
+	ModelGPT5_1,
+	ModelGPT5_2,
+	ModelGPT5_2Pro,
+	ModelGPT5_4,
+	ModelGPT5_4Mini,
+	ModelO3,
+	ModelO3Pro,
+}
+
 // TestAllModelsReasoningEffortsIntegration tests all reasoning models with all their supported reasoning efforts.
 // This makes actual API calls to validate that each model accepts its advertised reasoning efforts.
 //
@@ -161,24 +177,11 @@ func TestAllModelsReasoningEffortsIntegration(t *testing.T) {
 
 	ctx := context.Background()
 
-	// Get all reasoning models from the provider
-	reasoningModels := []string{
-		ModelGPT5,
-		ModelGPT5Mini,
-		ModelGPT5_1,
-		ModelGPT5_2,
-		ModelGPT5_2Pro,
-		ModelGPT5_4,
-		ModelGPT5_4Mini,
-		ModelO3,
-		ModelO4Mini,
-		ModelO1Pro,
-		ModelO3Pro,
-	}
-
-	for _, modelName := range reasoningModels {
+	for _, modelName := range reasoningEffortModels {
 		t.Run(modelName, func(t *testing.T) {
 			t.Parallel()
+
+			testutil.SkipIfRetired(t, Catalog(), modelName)
 
 			// Create model to get supported reasoning efforts
 			model, err := provider.NewModel(modelName)
@@ -225,6 +228,18 @@ func TestAllModelsReasoningEffortsIntegration(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+// TestReasoningEffortModelsAreCatalogued catches an uncatalogued name in
+// TestAllModelsReasoningEffortsIntegration without an API key: SkipIfRetired
+// fails on one too, but only in a live run.
+func TestReasoningEffortModelsAreCatalogued(t *testing.T) {
+	t.Parallel()
+
+	for _, modelName := range reasoningEffortModels {
+		_, ok := Catalog().Lookup(modelName)
+		assert.Truef(t, ok, "%s is not an OpenAI catalog offering ID", modelName)
 	}
 }
 

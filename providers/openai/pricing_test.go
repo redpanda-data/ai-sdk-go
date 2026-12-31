@@ -27,7 +27,7 @@ import (
 func TestGPT56Pricing(t *testing.T) {
 	t.Parallel()
 
-	catalog, err := pricing.NewCatalog(pricing.WithProvider("openai", Catalog().PricingByID()))
+	catalog, err := pricing.NewCatalog(pricing.WithSource(Catalog()))
 	require.NoError(t, err)
 
 	usage := &llm.TokenUsage{
@@ -88,20 +88,20 @@ func TestGPT56Pricing(t *testing.T) {
 			name:       "Sol at 272K uses base rates",
 			model:      ModelGPT5_6Sol,
 			context:    272_000,
-			wantInput:  400_000_000,
-			wantCached: 40_000_000,
-			wantWrite:  500_000_000,
-			wantOutput: 2_000_000_000,
+			wantInput:  500_000_000,
+			wantCached: 50_000_000,
+			wantWrite:  625_000_000,
+			wantOutput: 3_000_000_000,
 		},
 		{
 			name:        "Sol above 272K uses long-context rates",
 			model:       ModelGPT5_6Sol,
 			context:     272_001,
 			wantBracket: 272_001,
-			wantInput:   800_000_000,
-			wantCached:  80_000_000,
-			wantWrite:   1_000_000_000,
-			wantOutput:  3_000_000_000,
+			wantInput:   1_000_000_000,
+			wantCached:  100_000_000,
+			wantWrite:   1_250_000_000,
+			wantOutput:  4_500_000_000,
 		},
 	}
 
@@ -109,7 +109,7 @@ func TestGPT56Pricing(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			cost, err := catalog.Calculate(tt.model, usage, pricing.CalcRequest{ContextTokens: tt.context})
+			cost, err := catalog.Calculate(ProviderName, tt.model, usage, pricing.CalcRequest{ContextTokens: tt.context})
 			require.NoError(t, err)
 			assert.Empty(t, cost.Unpriced)
 			assert.Equal(t, tt.wantBracket, cost.AppliedBracketMinContextTokens)
@@ -130,6 +130,7 @@ func TestAllModelsHavePricing(t *testing.T) {
 		ModelGPT35Turbo: true, // Legacy model, no prompt caching.
 		ModelGPT5_2Pro:  true, // Pro tier, no caching listed.
 		ModelO3Pro:      true, // Pro tier, no caching listed.
+		ModelO1Pro:      true, // Pro tier, no caching listed.
 	}
 
 	for _, def := range Catalog().All() {
@@ -171,33 +172,33 @@ func TestBillingResolvesInvokedModelIDs(t *testing.T) {
 	t.Parallel()
 
 	priceCat, err := pricing.NewCatalog(
-		pricing.WithProvider("openai", Catalog().PricingByID()),
+		pricing.WithSource(Catalog()),
 	)
 	require.NoError(t, err)
 
 	usage := &llm.TokenUsage{InputTokens: 1_000_000, OutputTokens: 1_000_000}
 
 	// Timestamped snapshot: unpriceable directly, priceable after Resolve.
-	_, err = priceCat.Calculate("gpt-4o-2024-11-20", usage, pricing.CalcRequest{})
+	_, err = priceCat.Calculate(ProviderName, "gpt-4o-2024-11-20", usage, pricing.CalcRequest{})
 	require.ErrorIs(t, err, pricing.ErrUnknownModel)
 
 	offering, ok := Catalog().Resolve("gpt-4o-2024-11-20")
 	require.True(t, ok)
 
-	resolved, err := priceCat.Calculate(offering.ID, usage, pricing.CalcRequest{})
+	resolved, err := priceCat.Calculate(ProviderName, offering.ID, usage, pricing.CalcRequest{})
 	require.NoError(t, err)
-	direct, err := priceCat.Calculate(ModelGPT4O, usage, pricing.CalcRequest{})
+	direct, err := priceCat.Calculate(ProviderName, ModelGPT4O, usage, pricing.CalcRequest{})
 	require.NoError(t, err)
 	assert.Equal(t, direct.Total, resolved.Total)
 
 	// Official alias: exact-ID lookup works without resolving.
-	aliased, err := priceCat.Calculate(ModelGPT5_6, usage, pricing.CalcRequest{})
+	aliased, err := priceCat.Calculate(ProviderName, ModelGPT5_6, usage, pricing.CalcRequest{})
 	require.NoError(t, err)
-	sol, err := priceCat.Calculate(ModelGPT5_6Sol, usage, pricing.CalcRequest{})
+	sol, err := priceCat.Calculate(ProviderName, ModelGPT5_6Sol, usage, pricing.CalcRequest{})
 	require.NoError(t, err)
 	assert.Equal(t, sol.Total, aliased.Total)
 
 	// Unknown model: unpriced, never free.
-	_, err = priceCat.Calculate("gpt-99-experimental", usage, pricing.CalcRequest{})
+	_, err = priceCat.Calculate(ProviderName, "gpt-99-experimental", usage, pricing.CalcRequest{})
 	require.ErrorIs(t, err, pricing.ErrUnknownModel)
 }

@@ -26,6 +26,7 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/redpanda-data/ai-sdk-go/llm"
+	"github.com/redpanda-data/ai-sdk-go/tool"
 )
 
 // web_search makes REAL network calls via the Tavily API.
@@ -80,13 +81,13 @@ func (t *WebSearchTool) Definition() llm.ToolDefinition {
 	}
 }
 
-func (t *WebSearchTool) Execute(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+func (t *WebSearchTool) Execute(ctx context.Context, args json.RawMessage) (tool.Result, error) {
 	var in WebSearchInput
 	if err := json.Unmarshal(args, &in); err != nil {
-		return nil, fmt.Errorf("invalid input: %w", err)
+		return tool.Result{}, fmt.Errorf("invalid input: %w", err)
 	}
 	if strings.TrimSpace(in.Query) == "" {
-		return nil, fmt.Errorf("query must not be empty")
+		return tool.Result{}, fmt.Errorf("query must not be empty")
 	}
 
 	reqBody, _ := json.Marshal(map[string]any{
@@ -97,18 +98,18 @@ func (t *WebSearchTool) Execute(ctx context.Context, args json.RawMessage) (json
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.tavily.com/search", bytes.NewReader(reqBody))
 	if err != nil {
-		return nil, err
+		return tool.Result{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := t.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("tavily search failed: %w", err)
+		return tool.Result{}, fmt.Errorf("tavily search failed: %w", err)
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxFetchBytes))
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("tavily search returned %s: %s", resp.Status, strings.TrimSpace(string(body)))
+		return tool.Result{}, fmt.Errorf("tavily search returned %s: %s", resp.Status, strings.TrimSpace(string(body)))
 	}
 
 	var tav struct {
@@ -119,11 +120,11 @@ func (t *WebSearchTool) Execute(ctx context.Context, args json.RawMessage) (json
 		} `json:"results"`
 	}
 	if err := json.Unmarshal(body, &tav); err != nil {
-		return nil, fmt.Errorf("decoding tavily response: %w", err)
+		return tool.Result{}, fmt.Errorf("decoding tavily response: %w", err)
 	}
 	out := WebSearchOutput{Query: in.Query}
 	for _, r := range tav.Results {
 		out.Results = append(out.Results, SearchResult{Title: r.Title, URL: r.URL, Snippet: r.Content})
 	}
-	return json.Marshal(out)
+	return tool.JSONResult(out)
 }

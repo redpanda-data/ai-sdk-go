@@ -24,12 +24,30 @@ import (
 
 // Model ID constants for Google Gemini models.
 const (
-	ModelGemini38Flash      = "gemini-3.8-flash"
-	ModelGemini37Flash      = "gemini-3.7-flash"
-	ModelGemini36Flash      = "gemini-3.6-flash"
-	ModelGemini35FlashLite  = "gemini-3.5-flash-lite"
+	ModelGeminiHelium    = "gemini-helium"
+	ModelGemini4Neon     = "gemini-4-neon"
+	ModelGemini4Hydrogen = "gemini-4-hydrogen"
+	ModelGemini4Carbon   = "gemini-4-carbon"
+	// ModelGemini4Argon is Gemini 4 Argon.
+	//
+	// Deprecated: deprecated by Google on 2026-12-01; from 2026-12-15
+	// requests route to gemini-4-carbon. Use [ModelGemini4Carbon].
+	ModelGemini4Argon  = "gemini-4-argon"
+	ModelGemini38Flash = "gemini-3.8-flash"
+	// ModelGemini37Flash is Gemini 3.7 Flash.
+	//
+	// Deprecated: deprecated by Google on 2026-10-08; requests route to
+	// gemini-3.8-flash. Use [ModelGemini38Flash].
+	ModelGemini37Flash     = "gemini-3.7-flash"
+	ModelGemini36Flash     = "gemini-3.6-flash"
+	ModelGemini35FlashLite = "gemini-3.5-flash-lite"
+	// ModelGemini35Flash is Gemini 3.5 Flash.
+	//
+	// Deprecated: deprecated by Google on 2026-10-08; requests route to
+	// gemini-3.6-flash. Use [ModelGemini36Flash].
 	ModelGemini35Flash      = "gemini-3.5-flash"
 	ModelGemini31ProPreview = "gemini-3.1-pro-preview"
+	ModelGemini31FlashLite  = "gemini-3.1-flash-lite"
 	// ModelGemini3ProPreview is Gemini 3 Pro Preview.
 	//
 	// Deprecated: retired by Google on 2026-03-09 and no longer listed by
@@ -37,13 +55,25 @@ const (
 	// catalog entry remains so historical usage stays priceable.
 	ModelGemini3ProPreview   = "gemini-3-pro-preview"
 	ModelGemini3FlashPreview = "gemini-3-flash-preview"
-	ModelGemini25Pro         = "gemini-2.5-pro"
-	ModelGemini25Flash       = "gemini-2.5-flash"
-	ModelGemini25FlashLite   = "gemini-2.5-flash-lite"
+	// ModelGemini25Pro is Gemini 2.5 Pro.
+	//
+	// Deprecated: deprecated by Google on 2026-11-02; from 2026-12-01
+	// requests route to gemini-3.8-flash. Use [ModelGemini38Flash].
+	ModelGemini25Pro = "gemini-2.5-pro"
+	// ModelGemini25Flash is Gemini 2.5 Flash.
+	//
+	// Deprecated: deprecated by Google on 2026-11-02; from 2026-12-01
+	// requests route to gemini-3.5-flash-lite. Use [ModelGemini35FlashLite].
+	ModelGemini25Flash     = "gemini-2.5-flash"
+	ModelGemini25FlashLite = "gemini-2.5-flash-lite"
 )
 
+// ProviderName is the catalog key Provider.Name() returns; see
+// pricing.ProviderKey.
+const ProviderName = "gcp.gemini"
+
 var catalogOnce = sync.OnceValue(func() *catalog.Catalog {
-	return catalog.MustNew("google", entries())
+	return catalog.MustNew(ProviderName, entries())
 })
 
 // Catalog returns the validated Google model catalog: every offering with
@@ -101,9 +131,36 @@ var (
 		ReasoningEffortMedium,
 		ReasoningEffortHigh,
 	}
-	// Gemini 3.7 and 3.8 Flash reject "minimal" ("minimal is not supported
-	// and returns an error" — model pages).
+	// Gemini 3.7 Flash, 3.8 Flash, and 4 Argon reject "minimal" ("minimal
+	// is not supported and returns an error" — model pages); 4 Carbon's
+	// page lists only low, medium and high.
 	gemini37FlashReasoningEfforts = []ReasoningEffort{
+		ReasoningEffortLow,
+		ReasoningEffortMedium,
+		ReasoningEffortHigh,
+	}
+	// Gemini 4 Hydrogen and 4 Neon add xhigh and reject minimal
+	// (https://ai.google.dev/gemini-api/docs/thinking, read 2026-11-23).
+	gemini4XHighReasoningEfforts = []ReasoningEffort{
+		ReasoningEffortLow,
+		ReasoningEffortMedium,
+		ReasoningEffortHigh,
+		ReasoningEffortXHigh,
+	}
+	// Gemini Helium takes all five levels, minimal through xhigh
+	// (https://ai.google.dev/gemini-api/docs/models/gemini-helium, read
+	// 2026-12-21).
+	geminiHeliumReasoningEfforts = []ReasoningEffort{
+		ReasoningEffortMinimal,
+		ReasoningEffortLow,
+		ReasoningEffortMedium,
+		ReasoningEffortHigh,
+		ReasoningEffortXHigh,
+	}
+	// Gemini 2.5 Flash-Lite takes low, medium and high thinking levels, off
+	// by default (https://ai.google.dev/gemini-api/docs/thinking, read
+	// 2026-12-14), beside its numeric budget.
+	gemini25FlashLiteReasoningEfforts = []ReasoningEffort{
 		ReasoningEffortLow,
 		ReasoningEffortMedium,
 		ReasoningEffortHigh,
@@ -161,18 +218,219 @@ var geminiModalities = catalog.Modalities{
 // catalogued Gemini model.
 var geminiParams = []string{"temperature", "top_p", "top_k", "max_tokens", "stop", "presence_penalty", "frequency_penalty"}
 
+// geminiNoPenaltyParams is for models whose model page says custom frequency
+// and presence penalty values "will throw an error" (Gemini 3.6 Flash and
+// 3.5 Flash-Lite).
+var geminiNoPenaltyParams = []string{"temperature", "top_p", "top_k", "max_tokens", "stop"}
+
+var generateContentWireAPIs = []catalog.WireAPI{
+	{Protocol: catalog.WireProtocolGeminiGenerateContent, Transport: catalog.WireTransportDirect},
+}
+
 // entries returns the authored Google catalog.
 // Model data: https://ai.google.dev/gemini-api/docs/models
 //
-// Lifecycle sourcing: https://ai.google.dev/gemini-api/docs/deprecations.
-// Google publishes "earliest possible" shutdown dates — those are floors,
-// not exact dates, so Retires stays unset. None of the catalogued models
-// has an announced shutdown.
+// Lifecycle comes from the Gemini API's deprecations page and changelog,
+// never from Vertex. Their dates are floors, so Retires stays unset.
 func entries() []catalog.Entry {
 	return []catalog.Entry{
 		{
+			// https://ai.google.dev/gemini-api/docs/models/gemini-helium
+			// (read 2026-12-21).
+			ID:           ModelGeminiHelium,
+			Model:        catalog.ModelGeminiHelium,
+			WireAPIs:     generateContentWireAPIs,
+			Capabilities: geminiCaps,
+			Modalities:   geminiModalities,
+			// The model page lists minimal, low, medium, high (default) and
+			// xhigh.
+			Reasoning: catalog.ReasoningSupport{
+				Efforts: geminiHeliumReasoningEfforts,
+			},
+			// The 1M window is shared by input and output. 65536 is the
+			// single-request default and cap, streaming and non-streaming;
+			// longer output needs a background request. Custom temperature
+			// and top_p are ignored (whats-new-gemini-helium, read
+			// 2026-12-21); penalties are left out as for 4 Argon.
+			Constraints: llm.ModelConstraints{
+				TemperatureRange: [2]float64{0.0, 2.0},
+				MaxInputTokens:   1048576,
+				MaxOutputTokens:  65536,
+				SupportedParams:  geminiNoPenaltyParams,
+			},
+			// GA on 2026-12-18 per the changelog and deprecations page
+			// (https://ai.google.dev/gemini-api/docs/deprecations, read
+			// 2026-12-21); no shutdown date announced.
+			Life: catalog.Lifecycle{
+				Available: catalog.MustDate("2026-12-18"),
+			},
+			// Standard paid tier $1.50/$7.50, implicit cache $0.075, flat across
+			// the 1M window (https://ai.google.dev/gemini-api/docs/pricing, read
+			// 2026-12-21). From 2027-01-12 cache writes on Gemini 4 models cost
+			// 1.25x the base input rate
+			// (https://ai.google.dev/gemini-api/docs/changelog, read 2026-12-21);
+			// only today's rates are tracked.
+			Pricing: pricing.FlatInfo(1.50, 7.50, 0.075),
+		},
+		{
+			// https://ai.google.dev/gemini-api/docs/models/gemini-4-neon
+			// (read 2026-11-23).
+			ID:           ModelGemini4Neon,
+			Model:        catalog.ModelGemini4Neon,
+			WireAPIs:     generateContentWireAPIs,
+			Capabilities: geminiCaps,
+			Modalities:   geminiModalities,
+			// The model page lists low, medium, high (default) and xhigh; minimal
+			// returns an error (whats-new-gemini-4-neon, read 2026-11-23).
+			Reasoning: catalog.ReasoningSupport{
+				Efforts: gemini4XHighReasoningEfforts,
+			},
+			// The 1M window is shared by input and output. 65536 is the
+			// synchronous output cap, streaming and non-streaming; long decode
+			// up to the full window needs a background request. Custom
+			// temperature, top_p, and top_k are ignored
+			// (whats-new-gemini-4-neon, read 2026-11-23); penalties are left
+			// out as for 4 Argon.
+			Constraints: llm.ModelConstraints{
+				TemperatureRange: [2]float64{0.0, 2.0},
+				MaxInputTokens:   1048576,
+				MaxOutputTokens:  65536,
+				SupportedParams:  geminiNoPenaltyParams,
+			},
+			// GA on 2026-11-18 per the changelog and deprecations page
+			// (https://ai.google.dev/gemini-api/docs/deprecations, read
+			// 2026-11-23); no shutdown date announced.
+			Life: catalog.Lifecycle{
+				Available: catalog.MustDate("2026-11-18"),
+			},
+			// Standard paid tier $3.00/$15.00, implicit cache $0.15, flat across
+			// the 1M window (https://ai.google.dev/gemini-api/docs/pricing, read
+			// 2026-11-23). From 2027-01-12 cache writes on Gemini 4 models cost
+			// 1.25x the base input rate
+			// (https://ai.google.dev/gemini-api/docs/changelog, read 2026-12-14);
+			// only today's rates are tracked.
+			Pricing: pricing.FlatInfo(3.00, 15.00, 0.15),
+		},
+		{
+			// https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen
+			// (read 2026-11-16).
+			ID:           ModelGemini4Hydrogen,
+			Model:        catalog.ModelGemini4Hydrogen,
+			WireAPIs:     generateContentWireAPIs,
+			Capabilities: geminiCaps,
+			Modalities:   geminiModalities,
+			// The model page lists low, medium, high (default) and xhigh; MINIMAL
+			// returns an error (model page and thinking page, read 2026-11-23).
+			Reasoning: catalog.ReasoningSupport{
+				Efforts: gemini4XHighReasoningEfforts,
+			},
+			// The 1M window is shared by input and output. 65536 is the
+			// synchronous output cap, streaming and non-streaming; long decode
+			// up to the full window needs a background request. Custom
+			// temperature, top_p, and top_k are ignored
+			// (whats-new-gemini-4-hydrogen, read 2026-11-16); penalties are left
+			// out as for 4 Argon.
+			Constraints: llm.ModelConstraints{
+				TemperatureRange: [2]float64{0.0, 2.0},
+				MaxInputTokens:   1048576,
+				MaxOutputTokens:  65536,
+				SupportedParams:  geminiNoPenaltyParams,
+			},
+			// GA on 2026-11-12 per the changelog and deprecations page
+			// (https://ai.google.dev/gemini-api/docs/deprecations, read
+			// 2026-11-16); no shutdown date announced.
+			Life: catalog.Lifecycle{
+				Available: catalog.MustDate("2026-11-12"),
+			},
+			// Standard paid tier $1.50/$7.50, implicit cache $0.075, flat across
+			// the 1M window (https://ai.google.dev/gemini-api/docs/pricing, read
+			// 2026-11-16). From 2027-01-12 cache writes on Gemini 4 models cost
+			// 1.25x the base input rate
+			// (https://ai.google.dev/gemini-api/docs/changelog, read 2026-12-14);
+			// only today's rates are tracked.
+			Pricing: pricing.FlatInfo(1.50, 7.50, 0.075),
+		},
+		{
+			// https://ai.google.dev/gemini-api/docs/models/gemini-4-carbon
+			// (read 2026-11-12).
+			ID:           ModelGemini4Carbon,
+			Model:        catalog.ModelGemini4Carbon,
+			WireAPIs:     generateContentWireAPIs,
+			Capabilities: geminiCaps,
+			Modalities:   geminiModalities,
+			// low, medium (default), high; no thinking budget.
+			Reasoning: catalog.ReasoningSupport{
+				Efforts: gemini37FlashReasoningEfforts,
+			},
+			// The 1M window is shared by input and output. 65536 is the
+			// synchronous output cap; long decode up to the full window
+			// needs a background request. Custom temperature, top_p, and
+			// top_k are ignored (whats-new-gemini-4-carbon, read
+			// 2026-11-12); penalties are left out as for 4 Argon.
+			Constraints: llm.ModelConstraints{
+				TemperatureRange: [2]float64{0.0, 2.0},
+				MaxInputTokens:   1048576,
+				MaxOutputTokens:  65536,
+				SupportedParams:  geminiNoPenaltyParams,
+			},
+			// GA on 2026-11-10 per the changelog and deprecations page
+			// (https://ai.google.dev/gemini-api/docs/deprecations, read
+			// 2026-11-12); no shutdown date announced.
+			Life: catalog.Lifecycle{
+				Available: catalog.MustDate("2026-11-10"),
+			},
+			// Standard paid tier $4.00/$20.00, cache $0.20, since the
+			// introductory period ended on 2026-11-30
+			// (https://ai.google.dev/gemini-api/docs/pricing, read
+			// 2026-12-07). No long-context tier is published. From 2027-01-12
+			// cache writes on Gemini 4 models cost 1.25x the base input rate
+			// (https://ai.google.dev/gemini-api/docs/changelog, read
+			// 2026-12-14); only today's rates are tracked.
+			Pricing: pricing.FlatInfo(4.00, 20.00, 0.20),
+		},
+		{
+			// https://ai.google.dev/gemini-api/docs/models/gemini-4-argon
+			ID:           ModelGemini4Argon,
+			Model:        catalog.ModelGemini4Argon,
+			WireAPIs:     generateContentWireAPIs,
+			Capabilities: geminiCaps,
+			Modalities:   geminiModalities,
+			// low, medium (default), high; no thinking budget.
+			Reasoning: catalog.ReasoningSupport{
+				Efforts: gemini37FlashReasoningEfforts,
+			},
+			// The 1M window is shared by input and output. 65536 is the
+			// synchronous output cap; long decode up to the full window
+			// needs a background request. Custom temperature, top_p, and
+			// top_k are accepted but ignored; penalties return HTTP 400.
+			Constraints: llm.ModelConstraints{
+				TemperatureRange: [2]float64{0.0, 2.0},
+				MaxInputTokens:   1048576,
+				MaxOutputTokens:  65536,
+				SupportedParams:  geminiNoPenaltyParams,
+			},
+			// Deprecated 2026-12-01 per the Gemini API changelog
+			// (https://ai.google.dev/gemini-api/docs/changelog, read
+			// 2026-12-07). From 2026-12-15 requests route to gemini-4-carbon,
+			// the deprecations page's replacement; that date is a floor, so
+			// Retires stays unset
+			// (https://ai.google.dev/gemini-api/docs/deprecations, read
+			// 2026-12-07).
+			Life: catalog.Lifecycle{
+				Available:  catalog.MustDate("2026-10-13"),
+				Deprecated: catalog.MustDate("2026-12-01"),
+				ReplacedBy: ModelGemini4Carbon,
+			},
+			// Standard paid tier $4.00/$20.00, cache $0.20, since the
+			// introductory period ended on 2026-11-30
+			// (https://ai.google.dev/gemini-api/docs/pricing, read
+			// 2026-12-07). No long-context tier is published.
+			Pricing: pricing.FlatInfo(4.00, 20.00, 0.20),
+		},
+		{
 			ID:           ModelGemini38Flash,
 			Model:        catalog.ModelGemini38Flash,
+			WireAPIs:     generateContentWireAPIs,
 			Capabilities: geminiCaps,
 			Modalities:   geminiModalities,
 			Reasoning: catalog.ReasoningSupport{
@@ -195,6 +453,7 @@ func entries() []catalog.Entry {
 		{
 			ID:           ModelGemini37Flash,
 			Model:        catalog.ModelGemini37Flash,
+			WireAPIs:     generateContentWireAPIs,
 			Capabilities: geminiCaps,
 			Modalities:   geminiModalities,
 			Reasoning: catalog.ReasoningSupport{
@@ -206,8 +465,15 @@ func entries() []catalog.Entry {
 				MaxOutputTokens:  65536,
 				SupportedParams:  geminiParams,
 			},
+			// Deprecated 2026-10-08 per the Gemini API changelog
+			// (https://ai.google.dev/gemini-api/docs/changelog, read
+			// 2026-11-04); the endpoint is not shutting down and routes to
+			// gemini-3.8-flash (deprecations page, read 2026-11-04). The
+			// pricing page no longer lists it, so the rates stay as last read.
 			Life: catalog.Lifecycle{
-				Available: catalog.MustDate("2026-08-13"),
+				Available:  catalog.MustDate("2026-08-13"),
+				Deprecated: catalog.MustDate("2026-10-08"),
+				ReplacedBy: ModelGemini38Flash,
 			},
 			// Google lists $0.75/$3.75 (cache $0.075) through 2026-12-31,
 			// rising to $1.50/$7.50/$0.15 on 2027-01-01. Only the rate in
@@ -217,13 +483,18 @@ func entries() []catalog.Entry {
 		{
 			ID:           ModelGemini36Flash,
 			Model:        catalog.ModelGemini36Flash,
+			WireAPIs:     generateContentWireAPIs,
 			Capabilities: geminiCaps,
 			Modalities:   geminiModalities,
+			// Thinking levels per ai.google.dev/gemini-api/docs/thinking.
+			Reasoning: catalog.ReasoningSupport{
+				Efforts: gemini3ReasoningEfforts,
+			},
 			Constraints: llm.ModelConstraints{
 				TemperatureRange: [2]float64{0.0, 2.0},
 				MaxInputTokens:   1048576,
 				MaxOutputTokens:  65536,
-				SupportedParams:  geminiParams,
+				SupportedParams:  geminiNoPenaltyParams,
 			},
 			Life: catalog.Lifecycle{
 				Available: catalog.MustDate("2026-07-21"),
@@ -235,13 +506,18 @@ func entries() []catalog.Entry {
 		{
 			ID:           ModelGemini35FlashLite,
 			Model:        catalog.ModelGemini35FlashLite,
+			WireAPIs:     generateContentWireAPIs,
 			Capabilities: geminiCaps,
 			Modalities:   geminiModalities,
+			// Thinking levels per ai.google.dev/gemini-api/docs/thinking.
+			Reasoning: catalog.ReasoningSupport{
+				Efforts: gemini3ReasoningEfforts,
+			},
 			Constraints: llm.ModelConstraints{
 				TemperatureRange: [2]float64{0.0, 2.0},
 				MaxInputTokens:   1048576,
 				MaxOutputTokens:  65536,
-				SupportedParams:  geminiParams,
+				SupportedParams:  geminiNoPenaltyParams,
 			},
 			Life: catalog.Lifecycle{
 				Available: catalog.MustDate("2026-07-21"),
@@ -249,8 +525,36 @@ func entries() []catalog.Entry {
 			Pricing: pricing.FlatInfo(0.30, 2.50, 0.03),
 		},
 		{
+			// https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-lite
+			ID:           ModelGemini31FlashLite,
+			Model:        catalog.ModelGemini31FlashLite,
+			WireAPIs:     generateContentWireAPIs,
+			Capabilities: geminiCaps,
+			Modalities:   geminiModalities,
+			// minimal (default), low, medium, high per
+			// ai.google.dev/gemini-api/docs/gemini-3.
+			Reasoning: catalog.ReasoningSupport{
+				Efforts: gemini3ReasoningEfforts,
+			},
+			Constraints: llm.ModelConstraints{
+				TemperatureRange: [2]float64{0.0, 2.0},
+				MaxInputTokens:   1048576,
+				MaxOutputTokens:  65536,
+				SupportedParams:  geminiParams,
+			},
+			// May 7, 2027 is a floor, so Retires stays unset.
+			Life: catalog.Lifecycle{
+				Available:  catalog.MustDate("2026-05-07"),
+				ReplacedBy: ModelGemini35FlashLite,
+			},
+			// Text/image/video rates. Audio input is $0.50 (cache $0.05); the
+			// pricing package has no per-modality bucket.
+			Pricing: pricing.FlatInfo(0.25, 1.50, 0.025),
+		},
+		{
 			ID:           ModelGemini35Flash,
 			Model:        catalog.ModelGemini35Flash,
+			WireAPIs:     generateContentWireAPIs,
 			Capabilities: geminiCaps,
 			Modalities:   geminiModalities,
 			Reasoning: catalog.ReasoningSupport{
@@ -259,17 +563,26 @@ func entries() []catalog.Entry {
 			Constraints: llm.ModelConstraints{
 				TemperatureRange: [2]float64{0.0, 2.0},
 				MaxInputTokens:   1048576,
-				MaxOutputTokens:  65535,
+				MaxOutputTokens:  65536, // model page, read 2026-11-04
 				SupportedParams:  geminiParams,
 			},
+			// Deprecated 2026-10-08 per the Gemini API changelog
+			// (https://ai.google.dev/gemini-api/docs/changelog, read
+			// 2026-11-04); the endpoint is not shutting down and routes to
+			// gemini-3.6-flash, the deprecations page's replacement (read
+			// 2026-11-04). The pricing page no longer lists it, so the rates
+			// stay as last read.
 			Life: catalog.Lifecycle{
-				Available: catalog.MustDate("2026-05-19"),
+				Available:  catalog.MustDate("2026-05-19"),
+				Deprecated: catalog.MustDate("2026-10-08"),
+				ReplacedBy: ModelGemini36Flash,
 			},
 			Pricing: pricing.FlatInfo(1.50, 9.00, 0.15),
 		},
 		{
 			ID:           ModelGemini31ProPreview,
 			Model:        catalog.ModelGemini31ProPreview,
+			WireAPIs:     generateContentWireAPIs,
 			Capabilities: geminiCaps,
 			Modalities:   geminiModalities,
 			Reasoning: catalog.ReasoningSupport{
@@ -278,7 +591,7 @@ func entries() []catalog.Entry {
 			Constraints: llm.ModelConstraints{
 				TemperatureRange: [2]float64{0.0, 2.0},
 				MaxInputTokens:   1048576, // 1M input tokens
-				MaxOutputTokens:  65535,   // 64K output tokens
+				MaxOutputTokens:  65536,   // model page, read 2026-11-04
 				SupportedParams:  geminiParams,
 			},
 			Life: catalog.Lifecycle{
@@ -296,6 +609,7 @@ func entries() []catalog.Entry {
 		{
 			ID:           ModelGemini3ProPreview,
 			Model:        catalog.ModelGemini3ProPreview,
+			WireAPIs:     generateContentWireAPIs,
 			Capabilities: geminiCaps,
 			Modalities:   geminiModalities,
 			Reasoning: catalog.ReasoningSupport{
@@ -324,6 +638,7 @@ func entries() []catalog.Entry {
 		{
 			ID:           ModelGemini3FlashPreview,
 			Model:        catalog.ModelGemini3FlashPreview,
+			WireAPIs:     generateContentWireAPIs,
 			Capabilities: geminiCaps,
 			Modalities:   geminiModalities,
 			Reasoning: catalog.ReasoningSupport{
@@ -332,7 +647,7 @@ func entries() []catalog.Entry {
 			Constraints: llm.ModelConstraints{
 				TemperatureRange: [2]float64{0.0, 2.0},
 				MaxInputTokens:   1048576, // 1M input tokens
-				MaxOutputTokens:  65535,   // 65K output tokens
+				MaxOutputTokens:  65536,   // model page, read 2026-11-04
 				SupportedParams:  geminiParams,
 			},
 			Life: catalog.Lifecycle{
@@ -345,6 +660,7 @@ func entries() []catalog.Entry {
 		{
 			ID:           ModelGemini25Pro,
 			Model:        catalog.ModelGemini25Pro,
+			WireAPIs:     generateContentWireAPIs,
 			Capabilities: geminiCaps,
 			Modalities:   geminiModalities,
 			Reasoning: catalog.ReasoningSupport{
@@ -356,13 +672,18 @@ func entries() []catalog.Entry {
 			Constraints: llm.ModelConstraints{
 				TemperatureRange: [2]float64{0.0, 2.0},
 				MaxInputTokens:   1048576, // 1M input tokens
-				MaxOutputTokens:  65535,   // 65K output tokens
+				MaxOutputTokens:  65536,   // model page, read 2026-11-04
 				SupportedParams:  geminiParams,
 			},
+			// Deprecated 2026-11-02 per the Gemini API changelog
+			// (https://ai.google.dev/gemini-api/docs/changelog, read
+			// 2026-11-04). From 2026-12-01 requests route to gemini-3.8-flash,
+			// so Retires stays unset.
 			Life: catalog.Lifecycle{
 				Available:  catalog.MustDate("2025-06-17"),
-				Retires:    catalog.MustDate("2026-10-20"),
-				ReplacedBy: ModelGemini35Flash,
+				Deprecated: catalog.MustDate("2026-11-02"),
+				// Google recommends 3.8 Flash; no stable Pro successor exists.
+				ReplacedBy: ModelGemini38Flash,
 			},
 			Pricing: pricing.TieredInfo(
 				pricing.NewRates(1.25, 10.00, 0.125),
@@ -375,6 +696,7 @@ func entries() []catalog.Entry {
 		{
 			ID:           ModelGemini25Flash,
 			Model:        catalog.ModelGemini25Flash,
+			WireAPIs:     generateContentWireAPIs,
 			Capabilities: geminiCaps,
 			Modalities:   geminiModalities,
 			Reasoning: catalog.ReasoningSupport{
@@ -384,12 +706,17 @@ func entries() []catalog.Entry {
 			Constraints: llm.ModelConstraints{
 				TemperatureRange: [2]float64{0.0, 2.0},
 				MaxInputTokens:   1048576, // 1M input tokens
-				MaxOutputTokens:  65535,   // 65K output tokens
+				MaxOutputTokens:  65536,   // model page, read 2026-11-04
 				SupportedParams:  geminiParams,
 			},
+			// Deprecated 2026-11-02 per the Gemini API changelog
+			// (https://ai.google.dev/gemini-api/docs/changelog, read
+			// 2026-11-04). From 2026-12-01 requests route to
+			// gemini-3.5-flash-lite, the deprecations page's replacement, so
+			// Retires stays unset.
 			Life: catalog.Lifecycle{
 				Available:  catalog.MustDate("2025-06-17"),
-				Retires:    catalog.MustDate("2026-10-20"),
+				Deprecated: catalog.MustDate("2026-11-02"),
 				ReplacedBy: ModelGemini35FlashLite,
 			},
 			Pricing: pricing.FlatInfo(0.30, 2.50, 0.03),
@@ -397,23 +724,23 @@ func entries() []catalog.Entry {
 		{
 			ID:           ModelGemini25FlashLite,
 			Model:        catalog.ModelGemini25FlashLite,
+			WireAPIs:     generateContentWireAPIs,
 			Capabilities: geminiCaps,
 			Modalities:   geminiModalities,
 			Reasoning: catalog.ReasoningSupport{
+				Efforts:  gemini25FlashLiteReasoningEfforts,
 				Adaptive: true,
 				Budget:   true,
 			},
 			Constraints: llm.ModelConstraints{
 				TemperatureRange: [2]float64{0.0, 2.0},
 				MaxInputTokens:   1048576, // 1M input tokens
-				MaxOutputTokens:  65535,   // 65K output tokens
+				MaxOutputTokens:  65536,   // model page, read 2026-11-04
 				SupportedParams:  geminiParams,
 			},
 			Life: catalog.Lifecycle{
-				Available: catalog.MustDate("2025-07-22"),
-				Retires:   catalog.MustDate("2026-10-20"),
-				// Google recommends Gemini 3.1 Flash-Lite or Gemma 4; this
-				// catalog carries neither, so ReplacedBy stays unset.
+				Available:  catalog.MustDate("2025-07-22"),
+				ReplacedBy: ModelGemini35FlashLite,
 			},
 			Pricing: pricing.FlatInfo(0.10, 0.40, 0.01),
 		},

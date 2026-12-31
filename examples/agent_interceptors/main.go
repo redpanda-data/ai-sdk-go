@@ -70,8 +70,8 @@ func main() {
 		log.Fatalf("Failed to create provider: %v", err)
 	}
 
-	// Create model - using GPT-5
-	model, err := provider.NewModel(openai.ModelGPT5)
+	// Create model
+	model, err := provider.NewModel(openai.ModelGPT5_6Sol)
 	if err != nil {
 		log.Fatalf("Failed to create model: %v", err)
 	}
@@ -158,7 +158,7 @@ Be concise and helpful in your responses.`
 	userID := "example-user"
 
 	var finalMessage string
-	for evt, err := range r.Run(ctx, userID, sessionID, userMessage) {
+	for evt, err := range r.Run(ctx, sessionID, userMessage, runner.WithUserID(userID)) {
 		if err != nil {
 			log.Fatalf("Error during execution: %v", err)
 		}

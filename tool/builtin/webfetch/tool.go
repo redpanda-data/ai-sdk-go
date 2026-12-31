@@ -85,7 +85,7 @@ func (t *Tool) Definition() llm.ToolDefinition {
 }
 
 // Execute performs the webfetch operation.
-func (t *Tool) Execute(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+func (t *Tool) Execute(ctx context.Context, args json.RawMessage) (tool.Result, error) {
 	var params struct {
 		URL               string `json:"url"`
 		Method            string `json:"method,omitempty"`
@@ -156,7 +156,7 @@ func (t *Tool) Execute(ctx context.Context, args json.RawMessage) (json.RawMessa
 		}
 	}
 
-	return json.Marshal(result)
+	return tool.JSONResult(result)
 }
 
 // fenceBodyContent wraps body content in fence delimiters to protect against

@@ -16,11 +16,14 @@ package bedrock
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"iter"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -50,8 +53,9 @@ const mantlePlaceholderAPIKey = "bedrock-mantle-sigv4"
 // IsMantleModel reports whether modelID is served on the bedrock-mantle
 // endpoint (the OpenAI-compatible Responses / Chat Completions API) rather than
 // the standard bedrock-runtime Converse API. It consults the catalog, so it is
-// true only for registered mantle models — currently the Google Gemma 4 and
-// OpenAI GPT-5.6 families.
+// true exactly for the bare IDs of families declared with Mantle: true; an
+// inference-profile ID always runs on Converse, even when its bare ID is also
+// served on mantle.
 //
 // The Redpanda AI Gateway's Bedrock reverse proxy reuses this predicate to
 // decide, per request, when to sign with the bedrock-mantle signing name and
@@ -65,7 +69,7 @@ func IsMantleModel(modelID string) bool {
 // region, e.g. "https://bedrock-mantle.us-east-1.api.aws/openai/v1". When a
 // baseEndpoint is set (proxy/gateway mode, via WithAWSConfig) it routes through
 // that host instead. Either way the OpenAI SDK appends "/responses" (or
-// "/chat/completions"), producing the paths the Gemma 4 model cards document.
+// "/chat/completions"), producing the paths the mantle model cards document.
 func mantleBaseURL(region, baseEndpoint string) string {
 	if baseEndpoint != "" {
 		return strings.TrimRight(baseEndpoint, "/") + "/openai/v1"
@@ -82,8 +86,8 @@ func newMantleModel(p *Provider, cfg *Config, def catalog.Offering) (llm.Model, 
 	// WithThinking emits an Anthropic-shaped thinking document (Converse-only)
 	// that the mantle Responses API does not accept, and there is no mantle
 	// reasoning-budget lever to translate it to. Reject it rather than silently
-	// dropping the caller's budget — Gemma's built-in reasoning runs in its
-	// default mode when no thinking option is set.
+	// dropping the caller's budget — a mantle model's built-in reasoning runs
+	// in its default mode when no thinking option is set.
 	if cfg.EnableThinking {
 		return nil, fmt.Errorf("bedrock-mantle: WithThinking is not supported for mantle model %s", cfg.ModelName)
 	}
@@ -130,13 +134,20 @@ func newMantleModel(p *Provider, cfg *Config, def catalog.Offering) (llm.Model, 
 		return nil, fmt.Errorf("bedrock-mantle: build model %s: %w", cfg.ModelName, err)
 	}
 
-	return &mantleModel{Model: inner, name: cfg.ModelName, def: def}, nil
+	return &mantleModel{
+		Model:   inner,
+		name:    cfg.ModelName,
+		def:     def,
+		region:  p.region,
+		regions: mantleRegions[cfg.APIModelID],
+	}, nil
 }
 
 // translateMantleOptions maps the concrete parameters resolved on a Bedrock
 // Config into the equivalent OpenAI options for the mantle transport. Only
-// temperature and max_tokens are forwarded — those are the sampling controls
-// the Responses request mapper serializes and the only ones the mantle model
+// temperature, max_tokens, reasoning_effort, and service_tier are forwarded —
+// those are the controls the Responses request mapper serializes, and
+// temperature and max_tokens are the only sampling controls the mantle model
 // constraints advertise.
 func translateMantleOptions(cfg *Config) []openai.Option {
 	var opts []openai.Option
@@ -153,6 +164,10 @@ func translateMantleOptions(cfg *Config) []openai.Option {
 		opts = append(opts, openai.WithReasoningEffort(*cfg.ReasoningEffort))
 	}
 
+	if cfg.ServiceTier != nil {
+		opts = append(opts, openai.WithServiceTier(*cfg.ServiceTier))
+	}
+
 	return opts
 }
 
@@ -164,10 +179,48 @@ type mantleModel struct {
 
 	name string
 	def  catalog.Offering
+
+	// region is the caller's AWS region; regions is the family's published
+	// bedrock-mantle region set (nil when the family declares none). Both
+	// supply response pricing metadata and regionHint.
+	region  string
+	regions map[string]bool
+}
+
+// Generate delegates to the embedded model and adds a region hint to a
+// model-not-found error.
+func (m *mantleModel) Generate(ctx context.Context, req *llm.Request) (*llm.Response, error) {
+	resp, err := m.Model.Generate(ctx, req)
+	if err == nil && resp != nil && resp.InferenceRegion == "" {
+		resp.InferenceRegion = m.region
+	}
+
+	return resp, m.regionHint(err)
+}
+
+// GenerateEvents delegates to the embedded model and adds a region hint to
+// a model-not-found error.
+func (m *mantleModel) GenerateEvents(ctx context.Context, req *llm.Request) iter.Seq2[llm.Event, error] {
+	return func(yield func(llm.Event, error) bool) {
+		if err := validateStreamingResponseFormat(m.def.ID, req.ResponseFormat); err != nil {
+			yield(nil, fmt.Errorf("%w: %w", llm.ErrRequestMapping, err))
+			return
+		}
+
+		for evt, err := range m.Model.GenerateEvents(ctx, req) {
+			if end, ok := evt.(llm.StreamEndEvent); ok && err == nil && end.Error == nil && end.Response != nil && end.Response.InferenceRegion == "" {
+				end.Response.InferenceRegion = m.region
+			}
+
+			if !yield(evt, m.regionHint(err)) {
+				return
+			}
+		}
+	}
 }
 
 func (m *mantleModel) Name() string                        { return m.name }
-func (*mantleModel) Provider() string                      { return "aws.bedrock" }
+func (*mantleModel) Provider() llm.ProviderID              { return ProviderName }
 func (m *mantleModel) Capabilities() llm.ModelCapabilities { return m.def.Capabilities }
 func (m *mantleModel) Constraints() llm.ModelConstraints   { return m.def.Constraints }
 
@@ -175,6 +228,33 @@ func (m *mantleModel) Constraints() llm.ModelConstraints   { return m.def.Constr
 // in ascending order. Empty for models without effort control.
 func (m *mantleModel) SupportedReasoningEfforts() []llm.ReasoningEffort {
 	return slices.Clone(m.def.Reasoning.Efforts)
+}
+
+// regionHint annotates a bedrock-mantle model-not-found error when the
+// caller's region is not one the model card publishes for this model. It
+// only explains AWS's error; the call itself was never blocked.
+func (m *mantleModel) regionHint(err error) error {
+	if err == nil || m.region == "" || len(m.regions) == 0 || m.regions[m.region] || !isMantleModelNotFound(err) {
+		return err
+	}
+
+	return fmt.Errorf("%w (%s is listed for bedrock-mantle in %s only; it may not be available in %s.)",
+		err, m.name, strings.Join(slices.Sorted(maps.Keys(m.regions)), ", "), m.region)
+}
+
+// isMantleModelNotFound reports whether err is bedrock-mantle rejecting a
+// model it does not serve in the called region. bedrock-mantle answers HTTP
+// 404 with code "not_found_error" and "The model '<id>' does not exist"
+// (observed from eu-west-1 on 2026-10-05); "model_not_found" is OpenAI's
+// own code for the same answer, and the message match covers a reply
+// without either code.
+func isMantleModelNotFound(err error) bool {
+	if pe, ok := errors.AsType[*llm.ProviderError](err); ok &&
+		(pe.Code == "not_found_error" || pe.Code == "model_not_found") {
+		return true
+	}
+
+	return strings.Contains(strings.ToLower(err.Error()), "does not exist")
 }
 
 // mantleTransport is an http.RoundTripper that SigV4-signs OpenAI-shaped

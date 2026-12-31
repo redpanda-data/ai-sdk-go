@@ -19,60 +19,108 @@ import (
 	"math/big"
 )
 
-// maxToolNameLen is the maximum allowed length for tool names sent to LLM
-// providers. Bedrock enforces 64 characters; this appears to be a common
-// limit across providers.
-const maxToolNameLen = 64
+const (
+	// maxToolNameLen is the maximum allowed length for tool names sent to LLM
+	// providers. Bedrock enforces 64 characters; this appears to be a common
+	// limit across providers.
+	maxToolNameLen = 64
 
-// mangleHeadIfTooLong truncates a tool name that exceeds maxLen by replacing
-// the head with a deterministic hash prefix and keeping the tail (the most
-// specific / human-readable part).
+	// namespaceSep separates the server ID from the tool name.
+	namespaceSep = "__"
+
+	// serverHashLen is the hash that ends a shortened server ID. It only has
+	// to tell apart names that share the same kept server prefix and the same
+	// tool name, within one agent's tool set: 36^5 is about 60 million.
+	serverHashLen = 5
+
+	// minServerHead is the least of the server ID kept in the readable form.
+	// A tool name too long to leave this much room falls back to the
+	// hash-first form.
+	minServerHead = 8
+
+	// headHashLen is the hash that leads the fallback form.
+	headHashLen = 10
+
+	// leadLetter starts a shortened name that would otherwise start with a
+	// character a provider refuses.
+	leadLetter = 't'
+)
+
+// namespacedToolName returns serverID__tool, shortened to at most maxLen
+// characters when it is longer.
 //
-// The algorithm matches protoc-gen-go-mcp's MangleHeadIfTooLong so that names
-// mangled at either layer use the same scheme.
+// A shortened name is still accepted by every provider: it is at most maxLen
+// long and starts with a letter or an underscore. Gemini refuses a function
+// name that starts with a digit, and the hash-first form this replaced
+// usually did (a base36 SHA-256 has a strong leading-digit bias), so a Gemini
+// agent rejected every request to a server with one over-long tool name.
 //
-// Output format for names that exceed maxLen:
+// The usual form keeps the whole tool name, the part the model chooses by,
+// and as much of the server ID as fits, ending that with a hash of the full
+// name:
 //
-//	{10-char-base36-hash}_{tail}
+//	{server ID prefix}{5-char hash}__{tool}
 //
-// The hash is derived from the full original name, so the mapping is stable
-// and collision-resistant (~49 bits of entropy after leading-digit bias,
-// 50% birthday bound ~24M names).
+// e.g. pandaplatform-analytics-query-generator-service__get_query_reasoning
+// becomes pandaplatform-analytics-query-generat<hash>__get_query_reasoning.
+// The hash sits inside the server part, so the name does not start with its
+// own server ID followed by "__", the prefix callers route a call by, and
+// starts with another server's only if that ID ends in the same hash.
+//
+// When the tool name alone leaves less than minServerHead characters of the
+// server ID, it falls back to the hash-first form, behind a letter:
+//
+//	t{10-char hash}_{tail}
+//
+// The hash is of the full original name, so the mapping is stable.
 //
 // Assumes ASCII input (MCP tool names are restricted to [a-zA-Z0-9_-]);
-// the tail slice is byte-based and would split a multi-byte rune.
-// maxLen values below ~12 leave no room for the tail and degrade to a
-// bare hash prefix, which defeats collision avoidance — keep maxLen
-// comfortably above the 10-char hash.
-func mangleHeadIfTooLong(name string, maxLen int) string {
+// slicing is byte-based and would split a multi-byte rune.
+func namespacedToolName(serverID, tool string, maxLen int) string {
+	full := serverID + namespaceSep + tool
+
 	if maxLen <= 0 {
 		return ""
 	}
 
-	if len(name) <= maxLen {
-		return name
+	if len(full) <= maxLen {
+		return full
 	}
 
-	hash := sha256.Sum256([]byte(name))
-	fullHash := base36String(hash[:])
+	// The first base36 character carries the leading-digit bias, so the
+	// hashes are taken from the characters after it.
+	hash := base36String(sha256Sum(full))[1:]
 
-	hashPrefix := fullHash
-	if len(hashPrefix) > 10 {
-		hashPrefix = hashPrefix[:10]
+	// full is longer than maxLen, so the server ID is longer than head.
+	if head := maxLen - len(namespaceSep) - len(tool) - serverHashLen; head >= minServerHead {
+		prefix := serverID[:head]
+		if !validLead(prefix[0]) {
+			prefix = string(leadLetter) + prefix[:head-1]
+		}
+
+		return prefix + hash[:serverHashLen] + namespaceSep + tool
 	}
 
-	if maxLen <= len(hashPrefix) {
-		return hashPrefix[:maxLen]
+	prefix := string(leadLetter) + hash[:headHashLen]
+	if maxLen <= len(prefix) {
+		return prefix[:maxLen]
 	}
 
-	available := maxLen - len(hashPrefix) - 1 // -1 for separator
-	if available <= 0 {
-		return hashPrefix
-	}
+	available := maxLen - len(prefix) - 1 // -1 for the separator
 
-	tail := name[len(name)-available:]
+	return prefix + "_" + full[len(full)-available:]
+}
 
-	return hashPrefix + "_" + tail
+// validLead reports whether every provider accepts c as the first character
+// of a tool name. Gemini's grammar is the narrowest: a letter or an
+// underscore.
+func validLead(c byte) bool {
+	return c == '_' || ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z')
+}
+
+func sha256Sum(s string) []byte {
+	sum := sha256.Sum256([]byte(s))
+	return sum[:]
 }
 
 func base36String(b []byte) string {

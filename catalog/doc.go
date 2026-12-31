@@ -13,23 +13,23 @@
 // limitations under the License.
 
 // Package catalog is the model-metadata read model shared by every
-// provider: identity, capabilities, constraints, modalities, pricing,
-// and lifecycle for each offering, plus the derivations a discovery
-// surface needs (current vs previous generation, replacement,
-// retirement, price tier).
+// provider: identity, capabilities, constraints, modalities, wire APIs,
+// pricing, and lifecycle for each offering, plus the publishing vendor
+// (Facts.Publisher) and the derivations over them (current vs previous
+// generation, replacement, retirement, price tier).
 //
 // # Shape
 //
 // Two identity layers keep cross-provider drift structurally impossible:
 //
 //   - A ModelID ("anthropic/claude-opus-5") names the logical model and
-//     keys a Registry of host-independent Facts (display label, series,
-//     release date, knowledge cutoff). Facts are authored once; every
-//     offering references them.
+//     keys a Registry of host-independent Facts (publishing vendor,
+//     display label, series, release date, knowledge cutoff). Facts are
+//     authored once; every offering references them.
 //   - An offering ID ("us.anthropic.claude-opus-5") names one invokable
 //     row on one provider and carries everything that genuinely varies
-//     per host: capabilities, constraints, modalities, pricing, and
-//     lifecycle.
+//     per host: capabilities, constraints, modalities, wire APIs, pricing,
+//     and lifecycle.
 //
 // # Identity vocabulary
 //
@@ -58,6 +58,23 @@
 // Providers author []Entry values and freeze them with New, which
 // validates and returns an immutable Catalog. All reads deep-copy.
 //
+// # Wire APIs
+//
+// Entry.WireAPIs is a set of supported protocol and transport pairs for
+// that offering, not its publisher or logical model. Transport distinguishes
+// a direct endpoint from Bedrock InvokeModel, runtime, Mantle, or Vertex's
+// envelope. API availability does not imply feature parity, account access,
+// or an SDK implementation. The metadata neither selects a runtime route
+// nor changes the offering ID. Set ordering is deterministic, not a preference.
+//
+// Entry.TokenCounting uses the same pairs for a narrower fact: the
+// provider counts input tokens for that offering on that protocol and
+// transport without running the model, as Anthropic's count_tokens,
+// Bedrock's CountTokens and Vertex's count-tokens endpoint do. A consumer
+// that must count before it sends picks an offering and a route from this
+// set. Empty means unknown, never unsupported. Region, quota, and the model
+// ID the counting endpoint expects are not recorded.
+//
 // # Derive, never store
 //
 // Anything that is a function of the rest of the catalog is computed at
@@ -73,7 +90,7 @@
 //
 // Resolve reports ok == false for models the catalog does not know.
 // Unknown means "stop enforcing", never "assume a baseline": callers
-// must not guess capabilities, constraints, or pricing for it. In
+// must not guess capabilities, constraints, wire APIs, or pricing for it. In
 // particular, pricing lookups for unknown models must surface as
 // unpriced rather than free.
 package catalog

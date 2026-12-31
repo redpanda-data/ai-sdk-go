@@ -15,6 +15,7 @@
 package anthropic
 
 import (
+	"encoding/json"
 	"fmt"
 
 	"github.com/anthropics/anthropic-sdk-go"
@@ -23,13 +24,47 @@ import (
 )
 
 const (
-	blockTypeText     = "text"
-	blockTypeToolUse  = "tool_use"
-	blockTypeThinking = "thinking"
+	blockTypeServerToolUse    = "server_tool_use"
+	blockTypeToolSearchResult = "tool_search_tool_result"
+	blockTypeText             = "text"
+	blockTypeToolUse          = "tool_use"
+	blockTypeThinking         = "thinking"
+	blockTypeRedactedThinking = "redacted_thinking"
+)
+
+// stopReasonSchemaEnforcementFailed is the stop reason models later than
+// Claude 5.5 return when a response with structured outputs or strict tool use
+// doesn't match its schema. Anthropic says to discard the response and not run
+// its tool calls
+// (https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons).
+const stopReasonSchemaEnforcementFailed anthropic.BetaStopReason = "schema_enforcement_failed"
+
+// A redacted_thinking block maps to a ReasoningPart whose Signature carries
+// the block's data string verbatim, with Metadata[reasoningMetadataRedacted]
+// true and Metadata[reasoningMetadataRedactedProvider] set to ProviderName;
+// Text holds a display placeholder only. These fields survive session
+// persistence, and the request mapper replays such a part as
+// redacted_thinking rather than thinking.
+//
+// The Bedrock provider marks its redacted reasoning with the same keys but
+// stores base64 of the raw Converse redactedContent bytes in Signature (see
+// reasoningMetadataRedacted in providers/bedrock). Neither API is documented
+// to accept the other's payload, so each request mapper replays a redacted
+// part only when the stamp is its own ProviderName. It skips any other part,
+// including one persisted before the stamp existed: a session resumed on the
+// other provider loses that redacted reasoning instead of failing the request.
+const (
+	reasoningMetadataRedacted         = "redacted"
+	reasoningMetadataRedactedProvider = "redacted_provider"
+	redactedThinkingText              = "[redacted thinking]"
 )
 
 // ResponseMapper converts Anthropic API payloads to llm.Response.
-type ResponseMapper struct{}
+type ResponseMapper struct {
+	// offeringID, when set, is reported as InvokedModelID: the model was
+	// built from another platform's offering that pins the served model.
+	offeringID string
+}
 
 // NewResponseMapper returns a ready-to-use mapper.
 func NewResponseMapper() *ResponseMapper {
@@ -40,6 +75,16 @@ func NewResponseMapper() *ResponseMapper {
 func (m *ResponseMapper) FromProvider(r *anthropic.BetaMessage) (*llm.Response, error) {
 	if r == nil {
 		return nil, fmt.Errorf("%w: nil provider response", llm.ErrResponseMapping)
+	}
+
+	// Failing the call keeps the discarded response out of the session and
+	// runs none of its tool calls.
+	if r.StopReason == stopReasonSchemaEnforcementFailed {
+		return nil, &llm.ProviderError{
+			Base:    llm.ErrInvalidInput,
+			Code:    string(stopReasonSchemaEnforcementFailed),
+			Message: "the model's output did not match the requested schema, so the response was discarded",
+		}
 	}
 
 	// Collect content from response blocks
@@ -60,21 +105,33 @@ func (m *ResponseMapper) FromProvider(r *anthropic.BetaMessage) (*llm.Response, 
 
 			content = append(content, llm.NewToolRequestPart(block.ID, block.Name, block.Input))
 
+		case blockTypeServerToolUse, blockTypeToolSearchResult:
+			if part := mapToolSearch(block); part != nil {
+				content = append(content, part)
+			}
+
 		case blockTypeThinking:
-			// Thinking block (extended thinking / reasoning)
-			if block.Thinking != "" {
+			// Thinking block (extended thinking / reasoning). With display
+			// "omitted" (the default on Claude Opus 5.5 and Sonnet 5.5) the
+			// text is empty and the signature alone carries the reasoning,
+			// so keep the block whenever either is present: Anthropic needs
+			// it back unchanged on the next request of a tool-use loop.
+			if block.Thinking != "" || block.Signature != "" {
 				content = append(content, &llm.ReasoningPart{
 					Text:      block.Thinking,
 					Signature: block.Signature,
 				})
 			}
 
-		case "redacted_thinking":
-			// Redacted thinking block - include metadata but no text
+		case blockTypeRedactedThinking:
+			// Redacted thinking block: the encrypted payload is in Data.
 			content = append(content, &llm.ReasoningPart{
-				Text:      "[redacted thinking]",
-				Signature: block.Signature,
-				Metadata:  map[string]any{"redacted": true},
+				Text:      redactedThinkingText,
+				Signature: block.Data,
+				Metadata: map[string]any{
+					reasoningMetadataRedacted:         true,
+					reasoningMetadataRedactedProvider: ProviderName,
+				},
 			})
 
 		default:
@@ -122,11 +179,20 @@ func (m *ResponseMapper) FromProvider(r *anthropic.BetaMessage) (*llm.Response, 
 	// present — truncation signals must never be masked by tool calls that
 	// happened to complete before the stream was cut short.
 	finishReason := m.mapStopReason(r.StopReason)
+	if r.StopReason == anthropic.BetaStopReasonPauseTurn {
+		for _, part := range content {
+			if _, ok := part.(*llm.ToolSearchPart); ok {
+				finishReason = llm.FinishReasonToolCalls
+				break
+			}
+		}
+	}
+
 	if hasToolCalls && finishReason == llm.FinishReasonStop {
 		finishReason = llm.FinishReasonToolCalls
 	}
 
-	return &llm.Response{
+	resp := &llm.Response{
 		ID: r.ID,
 		Message: llm.Message{
 			Role:    llm.RoleAssistant,
@@ -137,8 +203,43 @@ func (m *ResponseMapper) FromProvider(r *anthropic.BetaMessage) (*llm.Response, 
 		ServiceTier:     llm.NormalizeServiceTier(string(r.Usage.ServiceTier)),
 		Speed:           llm.NormalizeSpeed(string(r.Usage.Speed)),
 		InferenceRegion: r.Usage.InferenceGeo,
-		InvokedModelID:  resolveInvokedModelID(r.Model),
-	}, nil
+		InvokedModelID:  m.invokedModelID(r.Model),
+	}
+
+	if transformations := inputTransformations(r); transformations != nil {
+		resp.Raw = map[string]any{"input_transformations": transformations}
+	}
+
+	return resp, nil
+}
+
+// inputTransformations returns the response's input_transformations entries,
+// or nil when there are none. The API lists each replayed thinking block it
+// dropped there (reason prefix_binding_mismatch under the block binding that
+// applyThinkingBlockBinding sends), so callers can see reasoning they lost.
+// The SDK has no typed field for it yet, and keeps unknown fields raw (never
+// Valid). The list is diagnostic only, so an undecodable value is ignored
+// rather than failing the response.
+func inputTransformations(r *anthropic.BetaMessage) []map[string]any {
+	field, ok := r.JSON.ExtraFields["input_transformations"]
+	if !ok {
+		return nil
+	}
+
+	var entries []map[string]any
+	if err := json.Unmarshal([]byte(field.Raw()), &entries); err != nil || len(entries) == 0 {
+		return nil
+	}
+
+	return entries
+}
+
+func (m *ResponseMapper) invokedModelID(model string) string {
+	if m.offeringID != "" {
+		return m.offeringID
+	}
+
+	return resolveInvokedModelID(model)
 }
 
 // resolveInvokedModelID collapses a provider-reported model ID (possibly a
@@ -184,4 +285,19 @@ func (m *ResponseMapper) mapStopReason(reason anthropic.BetaStopReason) llm.Fini
 		// Unknown reason - default to stop
 		return llm.FinishReasonStop
 	}
+}
+
+func mapToolSearch(block anthropic.BetaContentBlockUnion) *llm.ToolSearchPart {
+	if block.Type == blockTypeServerToolUse && block.Name != "tool_search_tool_bm25" && block.Name != "tool_search_tool_regex" {
+		return nil
+	}
+
+	part := &llm.ToolSearchPart{Provider: ProviderName, Data: json.RawMessage(block.RawJSON())}
+	if block.Type == blockTypeToolSearchResult {
+		for _, ref := range block.Content.ToolReferences {
+			part.Tools = append(part.Tools, ref.ToolName)
+		}
+	}
+
+	return part
 }

@@ -27,21 +27,24 @@ const (
 	// ModelGPT5 is the GPT-5 model.
 	//
 	// Deprecated: OpenAI deprecated GPT-5 on 2026-06-11; it shuts down
-	// 2026-12-11. Use [ModelGPT5_6Sol].
+	// 2026-12-11. Use [ModelGPT6_2Sol].
 	ModelGPT5 = shared.ChatModelGPT5
 	// ModelGPT5Mini is the GPT-5 Mini model.
 	//
 	// Deprecated: OpenAI deprecated GPT-5 Mini on 2026-06-11; it shuts
-	// down 2026-12-11. Use [ModelGPT5_6Terra].
+	// down 2026-12-11. Use [ModelGPT6_1Terra].
 	ModelGPT5Mini = shared.ChatModelGPT5Mini
 	// ModelGPT5Nano is the GPT-5 Nano model.
 	//
 	// Deprecated: OpenAI deprecated GPT-5 Nano on 2026-06-11; it shuts
-	// down 2026-12-11. Use [ModelGPT5_6Luna].
+	// down 2026-12-11. Use [ModelGPT6Luna].
 	ModelGPT5Nano = shared.ChatModelGPT5Nano
 
 	// ModelGPT5_1 is the GPT-5.1 model with configurable adaptive reasoning.
 	// Unlike GPT-5, reasoning defaults to 'none' - use WithReasoningEffort() to enable.
+	//
+	// Deprecated: OpenAI deprecated GPT-5.1 on 2026-10-01; it shuts down
+	// 2027-04-01. Use [ModelGPT6_2Sol].
 	ModelGPT5_1 = shared.ChatModelGPT5_1
 
 	// ModelGPT5_2 is the GPT-5.2 Thinking model (default variant).
@@ -66,6 +69,25 @@ const (
 	// ModelGPT6Astra is OpenAI's GPT-6 flagship reasoning model.
 	// Raw string until the OpenAI SDK adds the constant.
 	ModelGPT6Astra = "gpt-6-astra"
+	// ModelGPT6Sol is the mid-tier GPT-6 model, below Astra and above Luna.
+	ModelGPT6Sol = "gpt-6-sol"
+	// ModelGPT6Luna is the most efficient GPT-6 model.
+	ModelGPT6Luna = "gpt-6-luna"
+	// ModelGPT6_1Sol upgrades GPT-6 Sol with near-Astra performance at Sol
+	// pricing. Unlike GPT-6 Sol, it rejects reasoning effort none.
+	ModelGPT6_1Sol = "gpt-6.1-sol"
+	// ModelGPT6_1Terra is the fast, efficient GPT-6 tier between Sol and
+	// Luna. Like GPT-6 Sol, it accepts reasoning effort none.
+	ModelGPT6_1Terra = "gpt-6.1-terra"
+	// ModelGPT6_2Astra is the GPT-6.2 flagship, succeeding GPT-6 Astra. It
+	// rejects reasoning effort none.
+	ModelGPT6_2Astra = "gpt-6.2-astra"
+	// ModelGPT6_2Sol is the GPT-6.2 everyday model, succeeding GPT-6.1 Sol.
+	// It rejects reasoning effort none.
+	ModelGPT6_2Sol = "gpt-6.2-sol"
+	// ModelGPT6_3Astra is the GPT-6.3 flagship, succeeding GPT-6.2 Astra. It
+	// takes audio input and rejects reasoning effort none.
+	ModelGPT6_3Astra = "gpt-6.3-astra"
 
 	// ModelGPT5_6Luna is the cost-optimized GPT-5.6 model.
 	ModelGPT5_6Luna = shared.ChatModelGPT5_6Luna
@@ -85,11 +107,20 @@ const (
 	// ModelGPT5_4Mini is the GPT-5.4 Mini model (efficient, full reasoning, 400K context).
 	ModelGPT5_4Mini = shared.ChatModelGPT5_4Mini
 	// ModelGPT5_4Nano is the GPT-5.4 Nano model (speed-optimized, no reasoning/vision/audio).
+	//
+	// Deprecated: OpenAI deprecated GPT-5.4 Nano on 2026-10-01; it shuts
+	// down 2027-04-01. Use [ModelGPT6Luna].
 	ModelGPT5_4Nano = shared.ChatModelGPT5_4Nano
 
 	// ModelGPT4O is the GPT-4o model.
+	//
+	// Deprecated: OpenAI deprecated GPT-4o on 2026-10-14; it shuts down
+	// 2027-01-14. Use [ModelGPT6Luna].
 	ModelGPT4O = shared.ChatModelGPT4o
 	// ModelGPT4OMini is the GPT-4o Mini model.
+	//
+	// Deprecated: OpenAI deprecated GPT-4o Mini on 2026-10-14; it shuts
+	// down 2027-01-14. Use [ModelGPT6Luna].
 	ModelGPT4OMini = shared.ChatModelGPT4oMini
 
 	// ModelGPT4Turbo is the legacy GPT-4 Turbo model.
@@ -104,8 +135,14 @@ const (
 	ModelGPT35Turbo = shared.ChatModelGPT3_5Turbo
 
 	// ModelGPT41 is the GPT-4.1 model.
+	//
+	// Deprecated: OpenAI deprecated GPT-4.1 on 2026-10-14; it shuts down
+	// 2027-01-14. Use [ModelGPT6Luna].
 	ModelGPT41 = shared.ChatModelGPT4_1
 	// ModelGPT41Mini is the GPT-4.1 Mini model.
+	//
+	// Deprecated: OpenAI deprecated GPT-4.1 Mini on 2026-10-14; it shuts
+	// down 2027-01-14. Use [ModelGPT6Luna].
 	ModelGPT41Mini = shared.ChatModelGPT4_1Mini
 
 	// ModelO1Pro is the O1 Pro reasoning model.
@@ -116,12 +153,12 @@ const (
 	// ModelO3 is the O3 reasoning model.
 	//
 	// Deprecated: OpenAI deprecated o3 on 2026-06-11; it shuts down
-	// 2026-12-11. Use [ModelGPT5_6Sol].
+	// 2026-12-11. Use [ModelGPT6_2Sol].
 	ModelO3 = shared.ChatModelO3
 	// ModelO3Pro is the O3 Pro reasoning model.
 	//
 	// Deprecated: OpenAI deprecated o3-pro on 2026-06-11; it shuts down
-	// 2026-12-11. Use [ModelGPT5_6Sol].
+	// 2026-12-11. Use [ModelGPT6_2Sol].
 	ModelO3Pro = shared.ResponsesModelO3Pro
 	// ModelO4Mini is the O4 Mini reasoning model.
 	//
@@ -214,4 +251,7 @@ var (
 
 	// streamEventResponseCompleted represents the final completion event during streaming.
 	streamEventResponseCompleted = string(constant.ResponseCompleted("").Default())
+
+	// streamEventResponseFailed is the final event of a response that failed.
+	streamEventResponseFailed = string(constant.ResponseFailed("").Default())
 )

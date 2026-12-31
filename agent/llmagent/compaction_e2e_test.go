@@ -297,7 +297,13 @@ func TestCompaction_ReactiveRetry(t *testing.T) {
 
 	comps := compactionEvents(events)
 	require.NotEmpty(t, comps)
-	assert.Equal(t, agent.CompactionPhaseReactive, comps[len(comps)-1].Report.Phase)
+	last := comps[len(comps)-1].Report
+	assert.Equal(t, agent.CompactionPhaseReactive, last.Phase)
+	assert.Positive(t, last.Duration, "the report times the pass")
+
+	assert.Positive(t, last.Before.MaxContextSize, "the footprint carries the model window it was measured against")
+	assert.Equal(t, last.Before.MaxContextSize, last.After.MaxContextSize)
+	assert.Less(t, last.After.Total, last.Before.MaxContextSize)
 }
 
 // TestCompaction_OverflowFinishReasonIsTerminalButUnwedges: a mid-generation
@@ -374,7 +380,7 @@ func (*pagedTool) Definition() llm.ToolDefinition {
 	}
 }
 
-func (p *pagedTool) Execute(_ context.Context, args json.RawMessage) (json.RawMessage, error) {
+func (p *pagedTool) Execute(_ context.Context, args json.RawMessage) (tool.Result, error) {
 	var in struct {
 		Page int `json:"page"`
 	}
@@ -386,7 +392,7 @@ func (p *pagedTool) Execute(_ context.Context, args json.RawMessage) (json.RawMe
 
 	time.Sleep(time.Duration(jitter) * time.Millisecond)
 
-	return json.Marshal(map[string]string{
+	return tool.JSONResult(map[string]string{
 		"data": strings.Repeat(fmt.Sprintf("page%d ", in.Page), (2_000+in.Page*500)*4/7),
 	})
 }
@@ -485,6 +491,7 @@ func TestCompaction_ReportsContextBreakdown(t *testing.T) {
 
 	rep := compactions[0].Report
 	assert.Equal(t, agent.CompactionPhaseProactive, rep.Phase)
+	assert.Positive(t, rep.Duration, "the report times the pass")
 	assert.Positive(t, rep.PrunedResults)
 	assert.Greater(t, rep.Before.Total, rep.After.Total)
 	assert.Greater(t, rep.Before.ToolResults, rep.After.ToolResults)
@@ -496,133 +503,6 @@ func TestCompaction_ReportsContextBreakdown(t *testing.T) {
 		sum := u.SystemPrompt + u.ToolDefinitions + u.Text + u.Reasoning + u.ToolCalls + u.ToolResults + u.Framing
 		assert.Equal(t, u.Total, sum, "categories must sum to the total")
 	}
-}
-
-// hugeTool returns a result far larger than any test window.
-type hugeTool struct{}
-
-func (*hugeTool) Definition() llm.ToolDefinition {
-	return llm.ToolDefinition{
-		Name:        "fetch_huge",
-		Description: "Fetches a huge blob.",
-		Parameters:  json.RawMessage(`{"type":"object"}`),
-	}
-}
-
-func (*hugeTool) Execute(context.Context, json.RawMessage) (json.RawMessage, error) {
-	return json.Marshal(map[string]string{"data": strings.Repeat("blob ", 60_000)})
-}
-
-type mediumTool struct{}
-
-func (*mediumTool) Definition() llm.ToolDefinition {
-	return llm.ToolDefinition{
-		Name:        "fetch_medium",
-		Description: "Fetches a medium blob.",
-		Parameters:  json.RawMessage(`{"type":"object"}`),
-	}
-}
-
-func (*mediumTool) Execute(context.Context, json.RawMessage) (json.RawMessage, error) {
-	return json.Marshal(map[string]string{"data": strings.Repeat("x", 15_000)})
-}
-
-// TestCompaction_RecoveredResultIsCapped: a recovered tool result lands in the
-// unread frontier, which compaction can never reduce - so recovery must apply
-// the same burst budget as normal execution, or one oversized result makes
-// the session permanently unfittable.
-func TestCompaction_RecoveredResultIsCapped(t *testing.T) {
-	t.Parallel()
-
-	const window = 16_000
-
-	registry := tool.NewRegistry(tool.RegistryConfig{})
-	require.NoError(t, registry.Register(&hugeTool{}))
-
-	model := fakellm.NewFakeModel(fakellm.WithContextWindow(window))
-	model.When(fakellm.Any()).
-		ThenRespondWith(func(*llm.Request, *fakellm.CallContext) (*llm.Response, error) {
-			return &llm.Response{
-				Message:      llm.NewMessage(llm.RoleAssistant, llm.NewTextPart("noted")),
-				FinishReason: llm.FinishReasonStop,
-			}, nil
-		})
-
-	ag, err := llmagent.New("recovery-agent", "You are a test assistant.", model,
-		llmagent.WithTools(registry),
-		llmagent.WithCompaction(llmagent.CompactionConfig{}),
-	)
-	require.NoError(t, err)
-
-	// The interrupted-session shape recovery repairs: tool call, no result,
-	// then a fresh user message.
-	sess := &session.State{ID: "recovery_cap"}
-	sess.Messages = append(sess.Messages,
-		llm.NewMessage(llm.RoleUser, llm.NewTextPart("fetch everything")),
-		llm.NewMessage(llm.RoleAssistant, llm.NewToolRequestPart("call_1", "fetch_huge", json.RawMessage(`{}`))),
-		llm.NewMessage(llm.RoleUser, llm.NewTextPart("and summarise it")),
-	)
-
-	_, runErr := runOnce(t, ag, sess)
-	require.NoError(t, runErr, "an oversized recovered result must be capped, not brick the session")
-
-	require.NotEmpty(t, model.Calls())
-
-	for _, call := range model.Calls() {
-		assert.LessOrEqual(t, call.InputTokens, window)
-	}
-}
-
-// TestCompaction_RecoveryBudgetIncludesFixedCosts verifies recovered results
-// reserve room for the system prompt and tool schemas, not just history. The
-// medium result fits a history-only calculation but not the complete request.
-func TestCompaction_RecoveryBudgetIncludesFixedCosts(t *testing.T) {
-	t.Parallel()
-
-	const window = 16_000
-
-	registry := tool.NewRegistry(tool.RegistryConfig{})
-	require.NoError(t, registry.Register(&mediumTool{}))
-
-	model := fakellm.NewFakeModel(fakellm.WithContextWindow(window))
-	model.When(fakellm.Any()).ThenRespondText("noted")
-
-	ag, err := llmagent.New("recovery-budget-agent", strings.Repeat("p", 27_000), model,
-		llmagent.WithTools(registry),
-		llmagent.WithCompaction(llmagent.CompactionConfig{}),
-	)
-	require.NoError(t, err)
-
-	sess := &session.State{ID: "recovery_fixed_costs"}
-	sess.Messages = append(sess.Messages,
-		llm.NewMessage(llm.RoleUser, llm.NewTextPart("fetch it")),
-		llm.NewMessage(llm.RoleAssistant,
-			llm.NewToolRequestPart("call_1", "fetch_medium", json.RawMessage(`{}`))),
-		llm.NewMessage(llm.RoleUser, llm.NewTextPart("summarise it")),
-	)
-
-	_, runErr := runOnce(t, ag, sess)
-	require.NoError(t, runErr)
-	require.NotEmpty(t, model.Calls())
-
-	var recovered *llm.ToolResponsePart
-
-	for _, message := range model.Calls()[0].Request.Messages {
-		for _, part := range message.Content {
-			if response, ok := part.(*llm.ToolResponsePart); ok {
-				recovered = response
-			}
-		}
-	}
-
-	require.NotNil(t, recovered)
-	var marker resultMarkerView
-	require.NoError(t, json.Unmarshal(recovered.Result, &marker))
-	assert.True(t, marker.Truncated, "fixed request costs must force recovery-time capping")
-}
-
-type resultMarkerView struct {
-	Truncated bool `json:"truncated"`
 }
 
 // TestCompaction_ConstructionValidation: each invalid configuration fails

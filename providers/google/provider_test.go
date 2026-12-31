@@ -22,6 +22,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/genai"
 )
 
 func TestWithBaseURL(t *testing.T) {
@@ -145,4 +146,33 @@ func TestProviderOptionsCombination(t *testing.T) {
 	assert.NotNil(t, provider.HTTPClient)
 	assert.Equal(t, 5*time.Minute, provider.Timeout)
 	assert.Equal(t, 5*time.Minute, provider.HTTPClient.Timeout)
+}
+
+func TestModelProvider_ReportsOfferingProvider(t *testing.T) {
+	t.Parallel()
+
+	p, err := NewProvider(context.Background(), "test-key")
+	require.NoError(t, err)
+
+	m, err := p.NewModel(ModelGemini38Flash)
+	require.NoError(t, err)
+	assert.Equal(t, p.Name(), m.Provider())
+
+	_, err = NewProviderWithClient(context.Background(), nil)
+	require.Error(t, err)
+}
+
+func TestNewProvider_NilContext(t *testing.T) {
+	t.Parallel()
+
+	var ctx context.Context
+
+	_, err := NewProvider(ctx, "test-key")
+	require.ErrorContains(t, err, "context is required")
+
+	client, err := genai.NewClient(t.Context(), &genai.ClientConfig{APIKey: "test-key", Backend: genai.BackendGeminiAPI})
+	require.NoError(t, err)
+
+	_, err = NewProviderWithClient(ctx, client)
+	require.ErrorContains(t, err, "context is required")
 }

@@ -15,13 +15,19 @@
 package plot
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"image/png"
+	"maps"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/redpanda-data/ai-sdk-go/tool/builtin/chart"
 )
 
 func TestTool_Definition(t *testing.T) {
@@ -72,7 +78,7 @@ func TestTool_Execute_LineChart(t *testing.T) {
 
 	var output Output
 
-	err = json.Unmarshal(outputJSON, &output)
+	err = json.Unmarshal(outputJSON.Output, &output)
 	require.NoError(t, err)
 
 	// Verify output structure
@@ -120,7 +126,7 @@ func TestTool_Execute_BarChart(t *testing.T) {
 
 	var output Output
 
-	err = json.Unmarshal(outputJSON, &output)
+	err = json.Unmarshal(outputJSON.Output, &output)
 	require.NoError(t, err)
 
 	assert.NotEmpty(t, output.ArtifactID)
@@ -156,7 +162,7 @@ func TestTool_Execute_ScatterChart(t *testing.T) {
 
 	var output Output
 
-	err = json.Unmarshal(outputJSON, &output)
+	err = json.Unmarshal(outputJSON.Output, &output)
 	require.NoError(t, err)
 
 	assert.NotEmpty(t, output.ArtifactID)
@@ -187,7 +193,7 @@ func TestTool_Execute_Histogram(t *testing.T) {
 
 	var output Output
 
-	err = json.Unmarshal(outputJSON, &output)
+	err = json.Unmarshal(outputJSON.Output, &output)
 	require.NoError(t, err)
 
 	assert.NotEmpty(t, output.ArtifactID)
@@ -226,7 +232,7 @@ func TestTool_Execute_CustomDimensions(t *testing.T) {
 
 	var output Output
 
-	err = json.Unmarshal(outputJSON, &output)
+	err = json.Unmarshal(outputJSON.Output, &output)
 	require.NoError(t, err)
 
 	assert.Equal(t, 1000, output.Width)
@@ -385,8 +391,58 @@ func TestTool_Execute_MultipleSeries(t *testing.T) {
 
 	var output Output
 
-	err = json.Unmarshal(outputJSON, &output)
+	err = json.Unmarshal(outputJSON.Output, &output)
 	require.NoError(t, err)
 
 	assert.NotEmpty(t, output.PNGData)
+}
+
+func TestLegacyPNGContract(t *testing.T) {
+	t.Parallel()
+
+	samples := map[string]string{
+		"line":      `"line_data":{"series":[{"name":"Count","x":[1,2],"y":[5,3]}]}`,
+		"bar":       `"bar_data":{"categories":["A","B"],"series":[{"name":"Count","values":[5,3]}]}`,
+		"scatter":   `"scatter_data":{"series":[{"name":"Count","x":[1,2],"y":[5,3]}]}`,
+		"histogram": `"histogram_data":{"values":[1,2,3,4],"bins":2}`,
+	}
+	for kind, data := range samples {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+
+			instance := New()
+			var schema struct {
+				Properties map[string]json.RawMessage `json:"properties"`
+			}
+			require.NoError(t, json.Unmarshal(instance.Definition().Parameters, &schema))
+			assert.Contains(t, schema.Properties, "chart_type")
+			assert.NotContains(t, schema.Properties, "chart")
+
+			args := json.RawMessage(`{"name":"Legacy plot","description":"Original contract","chart_type":"` + kind + `","options":{"width":600,"height":400},` + data + `}`)
+			raw, err := instance.Execute(t.Context(), args)
+			require.NoError(t, err)
+			var fields map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(raw.Output, &fields))
+			assert.ElementsMatch(t, []string{"artifact_id", "mime_type", "filename", "png_data", "width", "height"}, slices.Collect(maps.Keys(fields)))
+			var output Output
+			require.NoError(t, json.Unmarshal(raw.Output, &output))
+			assert.Equal(t, "image/png", output.MimeType)
+			assert.Equal(t, "chart.png", output.Filename)
+			assert.NotEmpty(t, output.ArtifactID)
+			pngBytes, err := base64.StdEncoding.DecodeString(output.PNGData)
+			require.NoError(t, err)
+			image, err := png.Decode(bytes.NewReader(pngBytes))
+			require.NoError(t, err)
+			assert.Equal(t, 600, output.Width)
+			assert.Equal(t, 400, output.Height)
+			assert.Positive(t, image.Bounds().Dx())
+			assert.Positive(t, image.Bounds().Dy())
+		})
+	}
+}
+
+func TestNewChartIsTheChartPackageTool(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, chart.New().Definition(), NewChart().Definition())
 }

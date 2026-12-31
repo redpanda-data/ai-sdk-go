@@ -17,169 +17,97 @@ our entries, fix, regenerate the snapshot. **The snapshot diff is the review
 surface** — every change must be visible and intended in
 `catalog/snapshot.json`.
 
-## Sources, in order of authority
+Every run, hand runs included, follows `.github/reconcile-models/RULES.md`,
+which decides what to change, skip or ask. The host pages in
+`.claude/skills/reconcile-models/hosts/` say where each host publishes its
+facts: start with `shared.md`, then the vendor's page (`hosts/<vendor>.md`),
+then the page for each package. This skill is the workflow.
 
-1. **Provider pages (authoritative — the only sources cited in code):**
-   - Anthropic:
-     - Pricing (includes the fast-mode, long-context, cache and batch
-       sections): `https://platform.claude.com/docs/en/about-claude/pricing`
-     - Lifecycle: `https://platform.claude.com/docs/en/about-claude/model-deprecations`
-     - Per-model specs: `https://platform.claude.com/docs/en/models/<slug>/overview`
-       (e.g. `sonnet-4-6`) — window, max output, both knowledge cutoffs
-   - OpenAI:
-     - Pricing: `https://developers.openai.com/api/docs/pricing`
-     - **Lifecycle** (the only source for deprecation and shutdown dates):
-       `https://developers.openai.com/api/docs/deprecations`
-     - Per-model specs: `https://developers.openai.com/api/docs/models/<id>`
-       — window, **maximum input tokens**, max output, per-tier pricing notes
+## Sources
 
-     Append `.md` to any of these to get clean markdown
-     (`.../deprecations.md`). Do this for the deprecations page especially:
-     it is long, and summarizing it lossily has produced flatly
-     contradictory answers about whether `o3`/`o3-pro` are deprecated at
-     all. Fetch the `.md`, then grep it — the tables are the data.
-   - Google — pricing on one site, lifecycle on another. Both are needed:
-     - Pricing: `https://ai.google.dev/gemini-api/docs/pricing`
-     - **GA lifecycle** (release + retirement + recommended replacement,
-       all GA Gemini models in one table — the authoritative lifecycle
-       source):
-       `https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions`
-     - Preview lifecycle: `https://ai.google.dev/gemini-api/docs/deprecations`
+Facts come only from the hosts' own pages, and code cites only those.
 
-     The two lifecycle pages disagree and each is incomplete, so check
-     both: `ai.google.dev` reports "No shutdown date announced" for the
-     Gemini 2.5 models that `model-versions` retires on 2026-10-20, while
-     `model-versions` omits previews entirely. Google marks a floor by
-     appending "or later" ("May 19, 2027 or later") and a firm date as a
-     bare date — so a bare date goes in `Retires`, an "or later" date does
-     not. Per-model pages
-     (`.../models/gemini/<slug>`, e.g. `2-5-pro`, `3-1-pro`) carry release
-     and retirement but NOT the replacement column, so prefer
-     `model-versions`.
-   - Vertex (Google Cloud, the Gemini Enterprise Agent Platform) — one host
-     serving first-party Gemini and partner Claude, priced by Google, not by
-     the model's own publisher:
-     - Pricing (one page, per-region tabs; Claude rates here, NOT Anthropic's
-       list prices, and a ~10% non-global premium):
-       `https://cloud.google.com/gemini-enterprise-agent-platform/generative-ai/pricing`
-     - Per-model pages carry launch stage, release date, and the retirement
-       floor: Gemini at
-       `https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/<slug>`
-       (e.g. `3-6-flash`), Claude at
-       `.../models/partner-models/claude/<slug>` (e.g. `sonnet-5`,
-       `haiku-4-5`). Google words retirement as "not sooner than" — a floor,
-       so `Retires` stays unset (same rule as Anthropic).
-   - Bedrock: `https://aws.amazon.com/bedrock/pricing/` · model cards ·
-     `ListFoundationModels` (`modelLifecycle`) · lifecycle/EOL table:
-     `https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle.html`
-2. **Cross-checks (fetch and compare only — never cite in code):**
-
-   ```bash
-   curl -s https://openrouter.ai/api/v1/models -o /tmp/openrouter.json
-   jq '.data[] | select(.id=="openai/gpt-5.4") | {pricing, context_length, top_provider}' /tmp/openrouter.json
-
-   curl -sL https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json -o /tmp/litellm.json
-   jq '."gpt-5.4"' /tmp/litellm.json   # values are USD PER TOKEN — ×1e6 for $/M
-   ```
-
-   A disagreement between an aggregator and our entry is a *lead*, not a
-   verdict — resolve it on the provider page. Known aggregator traps:
-   LiteLLM prices in USD/token and carries no release dates; OpenRouter
-   truncates descriptions mid-sentence, lags new models, and its `created`
-   (a good day-precision Released proxy otherwise) tracks slug listing —
-   wrong for models that re-slugged preview→GA.
-
-   **Neither is usable for lifecycle.** OpenRouter has an
-   `expiration_date` field that is `null` for every model, retired ones
-   included; a model silently *vanishing* from its list is the only
-   lifecycle signal it gives. LiteLLM's single `deprecation_date` conflates
-   three meanings, measured over our catalog: the exact shutdown date for
-   OpenAI models and Gemini previews (correct wherever present — it is what
-   catches a mis-filed batch like `o4-mini`); Anthropic's "not sooner than"
-   *floor* for all 10 active Claude models (trusting it would falsely
-   retire the entire live lineup); and simply absent for `gpt-5`, `o3` and
-   the Gemini 2.5 models that do have announced dates. Use it to generate
-   leads, never to set a date.
+- **Anthropic API, OpenAI API, Gemini API, Meta Model API, Vertex, Bedrock, Fireworks:**
+  their host pages (`hosts/anthropic.md`, `hosts/openai.md`,
+  `hosts/google.md`, `hosts/meta.md`, `hosts/vertex.md`, `hosts/bedrock.md`,
+  `hosts/fireworks.md`).
+- **Amazon, Mistral AI, Z.ai, MiniMax, DeepSeek and Moonshot AI,** which have no package of their own:
+  `hosts/amazon.md`, `hosts/mistral.md`, `hosts/zai.md`, `hosts/minimax.md`,
+  `hosts/deepseek.md` and `hosts/moonshotai.md`.
+- **Aggregators:** see `hosts/shared.md` ("Hand runs: LiteLLM leads").
 
 ## Per-entry checklist
 
-- **Rates**: base input/output/cached against the provider table. Check
-  every override card (fast/speed/tier/region) and every bracket — an
-  override card needs its own brackets, or large requests on that card
-  underbill. Encode only the rate in effect today; scheduled future rates
-  are comments, never data. Watch for intro-pricing notes ("introductory
-  through …" — and vendors sometimes make intro prices permanent).
-- **Tier thresholds**: only author a `Bracket` the vendor currently
-  publishes. When a vendor raises a model's window, check whether a
-  long-context surcharge came with it — a bigger window without its tier
-  underbills; a tier the vendor dropped overbills.
-- **Limits**: `MaxInputTokens` is the enforceable input cap (vendor's
-  "maximum input tokens" when published; the window only when input isn't
-  separately capped). `MaxOutputTokens` from the model page.
-- **Lifecycle**: `Retires` only for exact announced shutdown dates —
-  "not sooner than" floors stay out. Deprecations get `Life.Deprecated` +
-  `ReplacedBy` (only if the replacement is in the same catalog). Retirement
-  is append-only: keep the entry, add `Retires` and a `// Deprecated:` doc
+- **Rates**: base input, output and cache rates against the host's table,
+  and every override card (fast, speed, tier, region) and bracket
+  (price-follow). `hosts/shared.md` ("Writing prices") says how to encode
+  them. Watch for intro-pricing notes ("introductory through …"); vendors
+  sometimes make intro prices permanent.
+- **Limits**: `MaxInputTokens` and `MaxOutputTokens` (limit-follow).
+- **Lifecycle**: dates and `ReplacedBy` follow RULES.md
+  (lifecycle-exact-date, replacement-pick, out-of-reach).
+  Retirement is append-only: keep the entry, and add a `// Deprecated:` doc
   comment on the ID constant.
 
   Lifecycle is the field most likely to be silently stale, because nothing
   in the repo goes red when a vendor announces a date. Work the whole
-  deprecation page, not just the models you suspect:
-  - **Read each vendor's date wording before copying it**, and note that
-    each vendor words it differently:
-    - Anthropic — "Tentative retirement date / Not sooner than X" is a
-      floor → leave `Retires` unset.
-    - OpenAI — announces exact shutdown dates → `Retires`.
-    - Google — on `model-versions`, a bare date is firm → `Retires`, while
-      "or later" is a floor → unset. On `ai.google.dev/docs/deprecations`
-      the whole column is hedged as "the *earliest possible* dates" even
-      where it is effectively firm, so confirm those against the live
-      models list (below) rather than trusting the wording.
-  - **Take the whole row, and check which batch it belongs to.** Every
-    OpenAI deprecation lives under a dated `### YYYY-MM-DD:` heading — that
-    heading is `Life.Deprecated`, the row's date is `Life.Retires`. Models
-    are easy to mis-file: `o4-mini` reads like the o3 batch but ships in the
-    earlier legacy-snapshot batch with a two-month-earlier shutdown.
-  - **Match name granularity.** OpenAI rows list `snapshot | alias`. Only
-    the aliases we key entries on count: `gpt-4o-2024-05-13` is deprecated
-    while the `gpt-4o` alias is not, so that entry stays clean.
+  deprecation page, not just the models you suspect. Each host page says
+  which of its date wordings is exact and which is a floor
+  (lifecycle-exact-date).
+  - **Take the whole row, and check which batch it belongs to.** Each host
+    page says how its deprecation tables are laid out and which IDs a row
+    counts for (`hosts/openai.md` for OpenAI's dated sections and snapshots).
   - **Re-check `ReplacedBy` on every pass, not just new deprecations.**
     Vendors revise recommendations as newer models ship (the gpt-5 snapshots
     moved from the 5.4/5.5 line to 5.6). A stale target is invisible until a
     user follows it.
-  - **Probe when a date has passed.** For Gemini, the models list is
-    authoritative about what still exists:
-    ```bash
-    curl -s "https://generativelanguage.googleapis.com/v1beta/models?key=$GOOGLE_API_KEY&pageSize=200" \
-      | jq -r '.models[].name' | sed 's|^models/||' | sort
-    ```
-    A model absent here is retired regardless of how the column is worded
-    (this is how `gemini-3-pro-preview` was confirmed retired).
-  - **Bedrock sets its own schedule and publishes only Legacy/EOL models**
-    on the model-lifecycle page — that table omits Active models, so an
-    absence there means "no EOL announced", not "unchecked". `Available` is
-    genuinely unknown per inference profile without
-    `ListFoundationModels`; leave it unset rather than guessing.
   - Two guards in `cmd/catalog-snapshot/lifecycle_test.go` catch the
     mechanical half (deprecated-without-`ReplacedBy`, and `ReplacedBy`
     pointing at an already-retired offering). They cannot catch a wrong or
     missing date — that still needs the vendor page.
-- **Facts**: `Knowledge` is the *reliable* cutoff when the vendor publishes
-  both reliable and training dates; `Released` is the first-ship date
-  anywhere; `Description` is a short current blurb.
-- **Capabilities/modalities**: provider-documented model facts (JSON mode
-  means a schemaless mode — Anthropic has none; document input means the
-  API accepts document parts). Bedrock geo ratio stays 1.10x
-  (`TestGeoGlobalRatio` trips if AWS changes it).
+- **Facts**: `Knowledge` follows knowledge-month-end, `Released` follows
+  released-first-callable, and an offering's launch `Available` follows
+  available-host-launch. A month-only release date follows
+  release-month-only. A preview under its own ID is a separate model; see
+  add-model. An existing `Description` stays as it is.
 
-## When the docs are ambiguous, probe
+  **Fixed facts vs. mutable data.** `Released`, `Knowledge`, and an
+  offering's launch `Available` describe a past event: once correct they
+  never change. Everything else (rates, brackets, limits, lifecycle,
+  `ReplacedBy`, capabilities) legitimately moves with the vendor; update it
+  and cite the source.
 
-- Context window: send a prompt just over the claimed threshold with the
-  raw SDK (~4 chars/token, overshoot with margin); a 200K model returns
-  "prompt is too long", a genuine 1M model accepts without beta headers.
-- Bedrock IDs: a one-token `Converse` call distinguishes working /
-  unpublished (`ValidationException`) / unsubscribed
-  (`AccessDeniedException`).
+  So a fixed fact that disagrees with its page follows label-fact-unproven
+  or label-fact-differs, which turn on its source comment. A newer model in
+  the same series is a new entry, never a reason to edit the old one's
+  dates. In a hand run, also find where the current value came from before
+  you change it, and tell the person what you found:
+  `git log -S'MustDate("YYYY-MM-DD")' -- catalog/ providers/`.
+- **Wire APIs**: verify each offering's `WireAPIs` protocol/transport pairs
+  against vendor API-compatibility matrices and the exact model/profile's
+  programmatic-access page. Review API support separately from the SDK's
+  selected transport: InvokeModel, direct runtime Messages, Mantle, and Vertex
+  envelopes are not interchangeable. Reconcile exceptions per offering, not
+  by vendor or a uniform provider default. Check OpenAI Responses-only
+  models and Bedrock bare-vs-profile IDs explicitly. Do not advertise
+  degraded/experimental compatibility layers as native equivalents or infer
+  account access, feature parity, new IDs, or runtime routing from this list.
+  Empty metadata is unknown, never permission to guess a provider default.
+  Regenerate the snapshot; unrelated prices, lifecycle, and capability fields
+  must stay unchanged during a wire-only reconciliation.
+- **Token counting**: check each offering's `TokenCounting` pairs against the
+  host's page for that model, as add-model lists. A Bedrock card can count on
+  bedrock-mantle only, bedrock-runtime only, or both. Leave a model the page
+  does not list empty rather than copying a sibling.
+- **Capabilities, modalities and reasoning** (thinking mode, effort
+  levels): provider-documented model facts (capability-follow). JSON mode means a schemaless mode (Anthropic has
+  none); document input means the API accepts document parts.
+
+## When the docs are ambiguous, probe (hand runs only)
+
+`hosts/shared.md` ("Probes (hand runs only)") has the context-window probe,
+and each host page lists its own, such as Bedrock's `Converse` ID check in
+`hosts/bedrock.md` and the Gemini API's models list in `hosts/google.md`.
 
 ## Finish
 

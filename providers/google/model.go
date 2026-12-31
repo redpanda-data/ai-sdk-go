@@ -26,6 +26,7 @@ import (
 	"google.golang.org/genai"
 
 	"github.com/redpanda-data/ai-sdk-go/catalog"
+	"github.com/redpanda-data/ai-sdk-go/internal/shouldretry"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
@@ -36,7 +37,6 @@ var (
 
 // Model implements the llm.Model interface for Google Gemini models.
 type Model struct {
-	provider       *Provider
 	config         *Config
 	offering       catalog.Offering
 	client         *genai.Client
@@ -49,9 +49,9 @@ func (m *Model) Name() string {
 	return m.config.ModelName
 }
 
-// Provider returns the provider name.
-func (m *Model) Provider() string {
-	return m.provider.Name()
+// Provider returns the provider of the model's offering.
+func (m *Model) Provider() llm.ProviderID {
+	return m.offering.Provider()
 }
 
 // Capabilities returns what features this model supports.
@@ -85,11 +85,13 @@ func (m *Model) Generate(ctx context.Context, req *llm.Request) (*llm.Response, 
 		modelName = m.config.CustomModelName
 	}
 
+	ctx, noRetry := shouldretry.Watch(ctx)
+
 	// Make the API call
 	response, err := m.client.Models.GenerateContent(ctx, modelName, contents, config)
 	if err != nil {
 		// Double-wrap: see anthropic/model.go Generate for rationale.
-		return nil, llm.WrapAPICall(classifyError(err))
+		return nil, llm.WrapAPICall(shouldretry.Apply(classifyError(err), noRetry.Load()))
 	}
 
 	// Convert Gemini response back to our format
@@ -113,23 +115,31 @@ func (m *Model) GenerateEvents(ctx context.Context, req *llm.Request) iter.Seq2[
 			modelName = m.config.CustomModelName
 		}
 
+		ctx, noRetry := shouldretry.Watch(ctx)
+
 		// Create streaming request
 		stream := m.client.Models.GenerateContentStream(ctx, modelName, contents, config)
 
 		// Track accumulated content for final response
 		var allParts []*genai.Part
 		var finalResponse *genai.GenerateContentResponse
+		var modelVersion string
 
 		// Process streaming events
 		for response, err := range stream {
 			if err != nil {
 				// Double-wrap: see anthropic/model.go Generate for rationale.
-				yield(nil, llm.WrapAPICall(classifyError(err)))
+				yield(nil, llm.WrapAPICall(shouldretry.Apply(classifyError(err), noRetry.Load())))
 				return
 			}
 
 			// Store the last response for final event
 			finalResponse = response
+
+			// Keep the last reported model version, since a chunk may leave it empty
+			if response.ModelVersion != "" {
+				modelVersion = response.ModelVersion
+			}
 
 			// Process each candidate (typically only one)
 			if len(response.Candidates) == 0 {
@@ -212,6 +222,7 @@ func (m *Model) GenerateEvents(ctx context.Context, req *llm.Request) iter.Seq2[
 			// Reconstruct the final response with all accumulated parts
 			reconstructed := &genai.GenerateContentResponse{
 				ResponseID:    finalResponse.ResponseID,
+				ModelVersion:  modelVersion,
 				UsageMetadata: finalResponse.UsageMetadata,
 				Candidates:    finalResponse.Candidates,
 			}
@@ -242,4 +253,9 @@ func (m *Model) marshalFunctionArgs(args map[string]any) ([]byte, error) {
 	}
 
 	return json.Marshal(args)
+}
+
+// SupportsToolAttachment reports whether this model accepts the given tool result image.
+func (m *Model) SupportsToolAttachment(mimeType string) bool {
+	return m.Capabilities().Vision && slices.Contains(geminiImageTypes, mimeType)
 }

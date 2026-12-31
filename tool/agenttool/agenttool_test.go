@@ -201,7 +201,7 @@ func TestExecute(t *testing.T) {
 		require.NoError(t, err)
 
 		var output agenttool.Result
-		err = json.Unmarshal(result, &output)
+		err = json.Unmarshal(result.Output, &output)
 		require.NoError(t, err)
 		assert.Equal(t, "This is the agent response", output.Result)
 	})
@@ -221,7 +221,7 @@ func TestExecute(t *testing.T) {
 		require.NoError(t, err)
 
 		var output agenttool.Result
-		err = json.Unmarshal(result, &output)
+		err = json.Unmarshal(result.Output, &output)
 		require.NoError(t, err)
 		assert.Equal(t, "Response without input", output.Result)
 	})
@@ -241,7 +241,7 @@ func TestExecute(t *testing.T) {
 		require.NoError(t, err)
 
 		var output agenttool.Result
-		require.NoError(t, json.Unmarshal(result, &output))
+		require.NoError(t, json.Unmarshal(result.Output, &output))
 
 		assert.Equal(t, true, output.Metadata["truncated"],
 			"a sub-agent turn that stopped at the output-token cap must be flagged truncated")
@@ -264,7 +264,7 @@ func TestExecute(t *testing.T) {
 		require.NoError(t, err)
 
 		var output agenttool.Result
-		require.NoError(t, json.Unmarshal(result, &output))
+		require.NoError(t, json.Unmarshal(result.Output, &output))
 
 		assert.Nil(t, output.Metadata, "a naturally completed turn must carry no markers")
 		assert.Equal(t, "complete answer", output.Result)

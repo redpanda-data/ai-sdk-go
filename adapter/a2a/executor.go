@@ -47,9 +47,29 @@ const requestTooLargeMessage = "Agent stopped: the request does not fit the mode
 
 // Executor implements the a2asrv.AgentExecutor interface, bridging AI SDK agents with A2A protocol.
 type Executor struct {
-	log    *slog.Logger
-	agent  agent.Agent
-	runner *runner.Runner
+	log            *slog.Logger
+	agent          agent.Agent
+	runner         *runner.Runner
+	attributesFunc func(context.Context) map[string]string
+	coalesce       DeltaCoalescing
+}
+
+// Option configures an Executor.
+type Option func(*Executor)
+
+// WithAttributesFunc sets the function that derives a request's
+// caller-asserted attributes, such as the end user (agent.AttrUserID) or a
+// tenant, which the executor passes to Runner.Run. It is a function because
+// one Executor serves every request, so the values can only come from the
+// request context, typically set by authenticating middleware. Empty entries
+// assert nothing.
+func WithAttributesFunc(fn func(context.Context) map[string]string) Option {
+	return func(e *Executor) { e.attributesFunc = fn }
+}
+
+// WithDeltaCoalescing enables delta coalescing. See [DeltaCoalescing].
+func WithDeltaCoalescing(c DeltaCoalescing) Option {
+	return func(e *Executor) { e.coalesce = c }
 }
 
 // NewExecutor creates a new A2A executor.
@@ -57,16 +77,23 @@ func NewExecutor(
 	agent agent.Agent,
 	runner *runner.Runner,
 	logger *slog.Logger,
+	opts ...Option,
 ) *Executor {
 	if logger == nil {
 		logger = slog.Default()
 	}
 
-	return &Executor{
+	e := &Executor{
 		log:    logger,
 		agent:  agent,
 		runner: runner,
 	}
+
+	for _, o := range opts {
+		o(e)
+	}
+
+	return e
 }
 
 // Execute implements a2asrv.AgentExecutor.
@@ -97,7 +124,8 @@ func (e *Executor) Execute(ctx context.Context, reqCtx *a2asrv.RequestContext, q
 	write(workingEvent)
 
 	// Run the agent and process events
-	events := e.runner.Run(ctx, "", reqCtx.ContextID, MessageToLLM(reqCtx.Message))
+	events := e.runner.Run(ctx, reqCtx.ContextID, MessageToLLM(reqCtx.Message),
+		runner.WithAttributes(e.attributes(ctx)))
 	e.log.InfoContext(ctx, "Runner started, processing events")
 
 	return e.processEvents(ctx, reqCtx, queue, events)
@@ -122,6 +150,14 @@ func (e *Executor) Cancel(ctx context.Context, reqCtx *a2asrv.RequestContext, qu
 	return nil
 }
 
+func (e *Executor) attributes(ctx context.Context) map[string]string {
+	if e.attributesFunc == nil {
+		return nil
+	}
+
+	return e.attributesFunc(ctx)
+}
+
 // processEvents handles the event stream from the runner and writes appropriate A2A events to the queue.
 func (e *Executor) processEvents(
 	ctx context.Context,
@@ -129,14 +165,14 @@ func (e *Executor) processEvents(
 	queue eventqueue.Queue,
 	events iter.Seq2[agent.Event, error],
 ) error {
-	write := func(event a2a.Event) {
-		if err := queue.Write(ctx, event); err != nil {
+	dw := newDeltaWriter(reqCtx, queue, e.log, e.coalesce)
+	defer dw.close()
+
+	write := func(ev a2a.Event) {
+		if err := dw.write(ctx, ev); err != nil {
 			e.log.ErrorContext(ctx, "Failed to write to queue", "error", err)
 		}
 	}
-
-	// Rolling current artifact ID for streaming text deltas
-	var currentArtifactID a2a.ArtifactID
 
 	for event, err := range events {
 		if err != nil {
@@ -154,7 +190,7 @@ func (e *Executor) processEvents(
 				statusEvent.Final = true
 
 				//nolint:contextcheck // Must use background context since original context is canceled
-				if writeErr := queue.Write(bgCtx, statusEvent); writeErr != nil {
+				if writeErr := dw.write(bgCtx, statusEvent); writeErr != nil {
 					e.log.ErrorContext(ctx, "Failed to write canceled status", "error", writeErr)
 				}
 			} else if errors.Is(err, llm.ErrContextOverflow) {
@@ -178,15 +214,17 @@ func (e *Executor) processEvents(
 			return nil
 		}
 
-		e.log.DebugContext(ctx, "Processing event", "type", fmt.Sprintf("%T", event))
+		// The Enabled check skips the fmt.Sprintf on every streamed delta.
+		if e.log.Enabled(ctx, slog.LevelDebug) {
+			e.log.DebugContext(ctx, "Processing event", "type", fmt.Sprintf("%T", event))
+		}
 
 		switch ev := event.(type) {
 		case agent.StatusEvent:
 			e.log.DebugContext(ctx, "Status event", "stage", ev.Stage)
-			// When we receive a "model_call" status, it marks the start of a new LLM response
-			// Reset artifact ID so next delta/message creates a distinct artifact
+			// model_call starts a new LLM response: flush the old artifact's buffer and reset it.
 			if ev.Stage == agent.StatusStageModelCall {
-				currentArtifactID = ""
+				dw.resetArtifact(ctx)
 			}
 		case agent.ToolRequestEvent:
 			// Tool request is already in MessageEvent, no separate handling needed
@@ -201,11 +239,7 @@ func (e *Executor) processEvents(
 			write(historyStatus)
 		case agent.MessageEvent:
 			// Mark the streaming artifact as complete if we were streaming
-			if currentArtifactID != "" {
-				finalArtifact := a2a.NewArtifactUpdateEvent(reqCtx, currentArtifactID)
-				finalArtifact.LastChunk = true
-				write(finalArtifact)
-			}
+			dw.endArtifact(ctx)
 
 			// Add agent's message to history via a status update
 			// Convert LLM response to A2A message format
@@ -226,32 +260,13 @@ func (e *Executor) processEvents(
 
 			historyStatus := a2a.NewStatusUpdateEvent(reqCtx, a2a.TaskStateWorking, a2amsg)
 			write(historyStatus)
-			// Reset artifactID so next model_call creates a new one
-			currentArtifactID = ""
 		case agent.StreamResetEvent:
 			// Stream is being retried — abandon current streaming artifact
-			if currentArtifactID != "" {
-				finalArtifact := a2a.NewArtifactUpdateEvent(reqCtx, currentArtifactID)
-				finalArtifact.LastChunk = true
-				write(finalArtifact)
-
-				currentArtifactID = ""
-			}
+			dw.endArtifact(ctx)
 		case agent.AssistantDeltaEvent:
 			// Stream delta updates as incremental artifact chunks
 			if tp, ok := ev.Delta.Part.(*llm.TextPart); ok && tp != nil {
-				var artifact *a2a.TaskArtifactUpdateEvent
-				if currentArtifactID == "" {
-					// Create new artifact for streaming
-					artifact = a2a.NewArtifactEvent(reqCtx, a2a.TextPart{Text: tp.Text})
-					currentArtifactID = artifact.Artifact.ID
-				} else {
-					// Append to existing artifact
-					artifact = a2a.NewArtifactUpdateEvent(reqCtx, currentArtifactID, a2a.TextPart{Text: tp.Text})
-					artifact.Append = true
-				}
-
-				write(artifact)
+				dw.delta(ctx, tp.Text)
 			}
 		case agent.InvocationEndEvent:
 			e.log.DebugContext(ctx, "Invocation end event", "finish_reason", ev.FinishReason)

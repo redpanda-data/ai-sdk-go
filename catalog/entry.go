@@ -49,11 +49,38 @@ type Entry struct {
 	// resolution and in PricingByID.
 	Aliases []string
 
+	// ResolutionPolicy controls whether unlisted version-stamped IDs may
+	// inherit this offering's metadata. The zero value preserves legacy
+	// version-stamp resolution; exact resolution accepts only ID and Aliases.
+	ResolutionPolicy ResolutionPolicy
+
 	// Capabilities' Vision/Audio booleans are derived from the Modalities
 	// list (image ⇒ Vision, audio ⇒ Audio); authoring them is optional,
 	// and an authored true without the matching modality is rejected.
 	Capabilities llm.ModelCapabilities
 	Constraints  llm.ModelConstraints
+
+	// WireAPIs is the set of supported protocol/transport bindings, sorted
+	// by protocol then transport in the catalog. Empty means unknown, not
+	// unsupported; consumers must not infer provider defaults. This does
+	// not select the SDK's runtime transport.
+	WireAPIs []WireAPI
+
+	// TokenCounting is the set of protocol/transport pairs on which the
+	// provider counts this offering's input tokens without running the
+	// model, sorted like WireAPIs. The protocol names the request shape
+	// the count accepts. Empty means unknown, not unsupported. It is not a
+	// subset of WireAPIs: a provider can count tokens on a transport that
+	// does not serve inference for this offering ID. The counting endpoint
+	// can also expect a different model ID. Bedrock Mantle takes the base
+	// model ID, not the inference profile ID, and the catalog does not
+	// record which ID an endpoint expects.
+	TokenCounting []WireAPI
+
+	// WireAPISupport declares verified feature subsets for individual API
+	// bindings. A missing binding means its features are unknown, never an
+	// instruction to inherit offering-wide Capabilities or Reasoning.
+	WireAPISupport []WireAPISupport
 
 	// Modalities lists input/output content kinds. Empty normalizes to
 	// text-only.

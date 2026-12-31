@@ -128,7 +128,12 @@ const markerTruncated = "truncated"
 //     the root conversation). Observability uses that to group the
 //     parent→sub-agent tree under one conversation (gen_ai.conversation.id)
 //     without overloading the storage id.
-func (at *AgentTool) Execute(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+//
+// Attribution:
+//   - The sub-agent inherits the calling invocation's attributes (see
+//     agent.ContextWithAttributes), so its spans carry the parent's user.id.
+//     Context isolation is unaffected: attributes are caller metadata.
+func (at *AgentTool) Execute(ctx context.Context, args json.RawMessage) (tool.Result, error) {
 	info := at.agent.Info()
 
 	// Args are passed as JSON text (e.g., {"query": "..."}); the child agent
@@ -147,7 +152,8 @@ func (at *AgentTool) Execute(ctx context.Context, args json.RawMessage) (json.Ra
 		Metadata:       map[string]any{},
 	}
 
-	inv := agent.NewInvocationMetadata(sess, info)
+	inv := agent.NewInvocationMetadata(sess, info,
+		agent.WithAttributes(agent.AttributesFromContext(ctx)))
 
 	// Scope the grouping id to the child run so nested sub-agents group under
 	// the same root even when the child agent implementation does not set it
@@ -164,7 +170,7 @@ func (at *AgentTool) Execute(ctx context.Context, args json.RawMessage) (json.Ra
 
 	for evt, err := range at.agent.Run(ctx, inv) {
 		if err != nil {
-			return nil, fmt.Errorf("agent execution failed: %w", err)
+			return tool.Result{}, fmt.Errorf("agent execution failed: %w", err)
 		}
 
 		switch e := evt.(type) {
@@ -199,11 +205,11 @@ func (at *AgentTool) Execute(ctx context.Context, args json.RawMessage) (json.Ra
 		// so the parent does not mistake it for a complete result.
 		metadata = map[string]any{markerTruncated: true}
 	case agent.FinishReasonContextOverflow:
-		return nil, errors.New("agent execution failed: the conversation exceeds the model's context window")
+		return tool.Result{}, errors.New("agent execution failed: the conversation exceeds the model's context window")
 	case agent.FinishReasonMaxTurns:
-		return nil, errors.New("agent execution failed: maximum iterations reached")
+		return tool.Result{}, errors.New("agent execution failed: maximum iterations reached")
 	case agent.FinishReasonInputRequired:
-		return nil, errors.New("agent execution failed: sub-agent requires external input, which agent-as-tool cannot provide")
+		return tool.Result{}, errors.New("agent execution failed: sub-agent requires external input, which agent-as-tool cannot provide")
 	case agent.FinishReasonInterrupted:
 		// llmagent reports this for any ctx.Err() (a deadline as well as a cancel),
 		// so report the actual cause: a parent testing for a sub-agent timeout with
@@ -214,15 +220,15 @@ func (at *AgentTool) Execute(ctx context.Context, args json.RawMessage) (json.Ra
 			cause = context.Canceled
 		}
 
-		return nil, fmt.Errorf("agent execution failed: %w", cause)
+		return tool.Result{}, fmt.Errorf("agent execution failed: %w", cause)
 	case agent.FinishReasonError:
 		if runErr != nil {
-			return nil, fmt.Errorf("agent execution failed: %w", runErr)
+			return tool.Result{}, fmt.Errorf("agent execution failed: %w", runErr)
 		}
 
-		return nil, errors.New("agent execution failed: sub-agent stopped with an error")
+		return tool.Result{}, errors.New("agent execution failed: sub-agent stopped with an error")
 	default:
-		return nil, fmt.Errorf("agent execution failed: unexpected finish reason %q", finishReason)
+		return tool.Result{}, fmt.Errorf("agent execution failed: unexpected finish reason %q", finishReason)
 	}
 
 	output := Result{
@@ -230,5 +236,5 @@ func (at *AgentTool) Execute(ctx context.Context, args json.RawMessage) (json.Ra
 		Metadata: metadata,
 	}
 
-	return json.Marshal(output)
+	return tool.JSONResult(output)
 }

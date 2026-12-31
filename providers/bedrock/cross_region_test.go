@@ -15,10 +15,13 @@
 package bedrock
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/redpanda-data/ai-sdk-go/internal/reconcile"
 )
 
 func TestIsModelAllowedFromRegion(t *testing.T) {
@@ -30,10 +33,23 @@ func TestIsModelAllowedFromRegion(t *testing.T) {
 		region  string
 		want    bool
 	}{
-		// Bare model IDs are always allowed — AWS handles in-region availability.
+		// Bare model IDs are allowed from anywhere — AWS handles in-region availability.
 		{"bare from us", ModelClaudeSonnet45, "us-east-1", true},
 		{"bare from eu", ModelClaudeSonnet45, "eu-west-1", true},
 		{"bare from unknown region", ModelClaudeSonnet45, "xx-fake-1", true},
+		{"mantle bare without MantleRegions from eu", ModelGPT56Sol, "eu-west-1", true},
+
+		// MantleRegions is advisory: bare mantle IDs still defer to AWS
+		// outside their published regions.
+		{"gpt-6-astra bare (mantle) from us-east-1", ModelGPT6Astra, "us-east-1", true},
+		{"gpt-6-astra bare (mantle) from us-west-2", ModelGPT6Astra, "us-west-2", true},
+		{"gpt-6-astra bare (mantle) from eu-west-1", ModelGPT6Astra, "eu-west-1", true},
+		{"gpt-6-sol bare (mantle) from us-east-1", ModelGPT6Sol, "us-east-1", true},
+		{"gpt-6-sol bare (mantle) from eu-west-1", ModelGPT6Sol, "eu-west-1", true},
+		{"gpt-6.1-sol bare (mantle) from us-east-1", ModelGPT61Sol, "us-east-1", true},
+		{"gpt-6.1-sol bare (mantle) from eu-west-1", ModelGPT61Sol, "eu-west-1", true},
+		{"gpt-6.1-terra bare (mantle) from us-east-1", ModelGPT61Terra, "us-east-1", true},
+		{"gpt-6.1-terra bare (mantle) from eu-west-1", ModelGPT61Terra, "eu-west-1", true},
 
 		// Sonnet 5 — only us. and global. are published; us. honours geo rules.
 		{"sonnet5 bare from eu", ModelClaudeSonnet5, "eu-west-1", true},
@@ -42,11 +58,64 @@ func TestIsModelAllowedFromRegion(t *testing.T) {
 		{"sonnet5 us from eu-west-1 (cross-geo)", ModelClaudeSonnet5US, "eu-west-1", false},
 		{"sonnet5 global from me-central-1", ModelClaudeSonnet5Global, "me-central-1", true},
 
+		// Sonnet 5.5 — US, EU, AU, JP, and global profiles are published.
+		{"sonnet5.5 us from us-east-1", ModelClaudeSonnet55US, "us-east-1", true},
+		{"sonnet5.5 us from ca-west-1", ModelClaudeSonnet55US, "ca-west-1", true},
+		{"sonnet5.5 us from eu-west-1 (cross-geo)", ModelClaudeSonnet55US, "eu-west-1", false},
+		{"sonnet5.5 eu from eu-central-2", ModelClaudeSonnet55EU, "eu-central-2", true},
+		{"sonnet5.5 eu from us-east-1 (cross-geo)", ModelClaudeSonnet55EU, "us-east-1", false},
+		{"sonnet5.5 global from ap-northeast-1", ModelClaudeSonnet55Global, "ap-northeast-1", true},
+		{"sonnet5.5 jp from ap-northeast-1", ModelClaudeSonnet55JP, "ap-northeast-1", true},
+		{"sonnet5.5 jp from ap-northeast-3", ModelClaudeSonnet55JP, "ap-northeast-3", true},
+		{"sonnet5.5 jp from ap-northeast-2 (Seoul is global-only)", ModelClaudeSonnet55JP, "ap-northeast-2", false},
+
 		// Opus 5 — US, EU, AU, and global profiles are published.
 		{"opus5 us from us-east-1", ModelClaudeOpus5US, "us-east-1", true},
 		{"opus5 us from unset region", ModelClaudeOpus5US, "", false},
 		{"opus5 us from ca-central-1", ModelClaudeOpus5US, "ca-central-1", true},
 		{"opus5 us from ca-west-1", ModelClaudeOpus5US, "ca-west-1", true},
+		{"gpt-6-astra us from ca-central-1", ModelGPT6AstraUS, "ca-central-1", true},
+		{"gpt-6-astra us from eu-west-1", ModelGPT6AstraUS, "eu-west-1", false},
+		{"gpt-6-astra global from eu-west-1", ModelGPT6AstraGlobal, "eu-west-1", true},
+		{"gpt-6.1-sol us from us-east-1", ModelGPT61SolUS, "us-east-1", true},
+		{"gpt-6.1-sol us from eu-west-1", ModelGPT61SolUS, "eu-west-1", false},
+		{"gpt-6.1-sol global from eu-west-1", ModelGPT61SolGlobal, "eu-west-1", true},
+		{"gpt-6.1-terra us from us-west-1", ModelGPT61TerraUS, "us-west-1", true},
+		{"gpt-6.1-terra us from ca-west-1", ModelGPT61TerraUS, "ca-west-1", true},
+		{"gpt-6.1-terra us from eu-west-1", ModelGPT61TerraUS, "eu-west-1", false},
+		{"gpt-6.1-terra global from eu-west-1", ModelGPT61TerraGlobal, "eu-west-1", true},
+		{"gpt-6-sol us from us-east-1", ModelGPT6SolUS, "us-east-1", true},
+		{"gpt-6-sol us from ca-west-1", ModelGPT6SolUS, "ca-west-1", true},
+		{"gpt-6-sol us from eu-west-1", ModelGPT6SolUS, "eu-west-1", false},
+		{"gpt-6-sol us from GovCloud (unpublished)", ModelGPT6SolUS, "us-gov-west-1", false},
+		{"gpt-6-sol global from eu-west-1", ModelGPT6SolGlobal, "eu-west-1", true},
+		{"gpt-6-sol global from mx-central-1", ModelGPT6SolGlobal, "mx-central-1", true},
+		{"haiku5.5 us from ca-west-1", ModelClaudeHaiku55US, "ca-west-1", true},
+		{"haiku5.5 eu from eu-south-2", ModelClaudeHaiku55EU, "eu-south-2", true},
+		{"haiku5.5 au from ap-southeast-4", ModelClaudeHaiku55AU, "ap-southeast-4", true},
+		{"haiku5.5 jp from ap-northeast-3", ModelClaudeHaiku55JP, "ap-northeast-3", true},
+		{"haiku5.5 jp from ap-northeast-2 (Seoul is global-only)", ModelClaudeHaiku55JP, "ap-northeast-2", false},
+		{"haiku5.5 us from eu-west-1 (cross-geo)", ModelClaudeHaiku55US, "eu-west-1", false},
+		{"haiku5.5 global from sa-east-1", ModelClaudeHaiku55Global, "sa-east-1", true},
+		{"opus5.6 us from us-east-1", ModelClaudeOpus56US, "us-east-1", true},
+		{"opus5.6 us from ca-west-1", ModelClaudeOpus56US, "ca-west-1", true},
+		{"opus5.6 us from eu-west-1 (global-only)", ModelClaudeOpus56US, "eu-west-1", false},
+		{"opus5.6 us from GovCloud (not offered)", ModelClaudeOpus56US, "us-gov-west-1", false},
+		{"opus5.6 global from eu-west-1", ModelClaudeOpus56Global, "eu-west-1", true},
+		{"opus5.6 global from ap-northeast-1", ModelClaudeOpus56Global, "ap-northeast-1", true},
+		{"sonnet5.6 us from us-west-2", ModelClaudeSonnet56US, "us-west-2", true},
+		{"sonnet5.6 us from ca-central-1", ModelClaudeSonnet56US, "ca-central-1", true},
+		{"sonnet5.6 us from ap-south-1 (India is not offered)", ModelClaudeSonnet56US, "ap-south-1", false},
+		{"sonnet5.6 us from GovCloud (not offered)", ModelClaudeSonnet56US, "us-gov-east-1", false},
+		{"sonnet5.6 global from ap-south-1", ModelClaudeSonnet56Global, "ap-south-1", true},
+		{"sonnet5.6 global from eu-central-1", ModelClaudeSonnet56Global, "eu-central-1", true},
+		{"opus5.5 jp from ap-northeast-1", ModelClaudeOpus55JP, "ap-northeast-1", true},
+		{"opus5.5 jp from ap-northeast-3", ModelClaudeOpus55JP, "ap-northeast-3", true},
+		{"opus5.5 jp from ap-northeast-2 (Seoul is global-only)", ModelClaudeOpus55JP, "ap-northeast-2", false},
+		{"opus5.5 au from ap-southeast-2", ModelClaudeOpus55AU, "ap-southeast-2", true},
+		{"opus5.5 eu from eu-west-1", ModelClaudeOpus55EU, "eu-west-1", true},
+		{"opus5.5 us from us-east-1", ModelClaudeOpus55US, "us-east-1", true},
+		{"opus5.5 global from ap-northeast-1", ModelClaudeOpus55Global, "ap-northeast-1", true},
 		{"opus5 eu from eu-west-1", ModelClaudeOpus5EU, "eu-west-1", true},
 		{"opus5 au from ap-southeast-2", ModelClaudeOpus5AU, "ap-southeast-2", true},
 		{"opus5 au from ap-southeast-4", ModelClaudeOpus5AU, "ap-southeast-4", true},
@@ -156,11 +225,36 @@ func TestProfileRegionResolverLookup(t *testing.T) {
 	t.Parallel()
 
 	for _, modelID := range []string{
+		ModelClaudeHaiku55,
+		ModelClaudeHaiku55Global,
+		ModelClaudeHaiku55US,
+		ModelClaudeHaiku55EU,
+		ModelClaudeHaiku55AU,
+		ModelClaudeHaiku55JP,
+		ModelClaudeOpus56,
+		ModelClaudeOpus56Global,
+		ModelClaudeOpus56US,
+		ModelClaudeSonnet56,
+		ModelClaudeSonnet56Global,
+		ModelClaudeSonnet56US,
+		ModelClaudeOpus55,
+		ModelClaudeOpus55Global,
+		ModelClaudeOpus55US,
+		ModelClaudeOpus55EU,
+		ModelClaudeOpus55AU,
+		ModelClaudeOpus55JP,
 		ModelClaudeOpus5,
 		ModelClaudeOpus5Global,
 		ModelClaudeOpus5US,
 		ModelClaudeOpus5EU,
 		ModelClaudeOpus5AU,
+		ModelClaudeSonnet55,
+		ModelClaudeSonnet55Global,
+		ModelClaudeSonnet55US,
+		ModelClaudeSonnet55EU,
+		ModelGPT6Sol,
+		ModelGPT6SolGlobal,
+		ModelGPT6SolUS,
 	} {
 		t.Run(modelID, func(t *testing.T) {
 			t.Parallel()
@@ -176,6 +270,17 @@ func TestProfileRegionResolverLookup(t *testing.T) {
 
 	_, ok := profileRegionResolverFor(ModelClaudeSonnet5)
 	assert.False(t, ok)
+}
+
+// TestAWSRegionsCoverRoutingTables keeps cmd/catalog-routes' region list a superset
+// of every source region the routing tables name, so a routing change for a
+// region can't hide from the reconcile PR body.
+func TestAWSRegionsCoverRoutingTables(t *testing.T) {
+	t.Parallel()
+
+	for family, table := range profileRegionResolverRegions {
+		assert.Subset(t, reconcile.AWSRegions, table, "%s routes from a region the list lacks", family)
+	}
 }
 
 func TestProfileRegionResolversReturnCatalogedProfiles(t *testing.T) {
@@ -225,4 +330,24 @@ func hasGeoPrefix(modelID string, prefixes ...string) bool {
 	}
 
 	return false
+}
+
+// handPickedBareIDs are bare IDs registered beside profiles on purpose:
+// GPT-6's bedrock-mantle copies, added by hand.
+var handPickedBareIDs = []string{ModelGPT6Astra, ModelGPT6Luna, ModelGPT6Sol, ModelGPT61Sol, ModelGPT61Terra}
+
+// TestNoBareIDBesideProfiles checks that no model with profiles has its
+// bare ID registered, in its own family or another one, so bare-name calls
+// keep routing to the caller's profile (RULES.md bare-id-unregistered).
+func TestNoBareIDBesideProfiles(t *testing.T) {
+	t.Parallel()
+
+	for _, f := range bedrockFamilies {
+		if len(f.Profiles) == 0 || slices.Contains(handPickedBareIDs, f.BareID) {
+			continue
+		}
+
+		_, registered := lookupModel(f.BareID)
+		assert.Falsef(t, registered, "%s has profiles, so its bare ID must stay unregistered", f.BareID)
+	}
 }

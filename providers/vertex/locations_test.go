@@ -41,20 +41,25 @@ func TestIsModelAvailableAtLocation(t *testing.T) {
 		{"gemini location case-insensitive", vertex.ModelGemini36Flash, "EU", true},
 		{"sonnet-5 at global", vertex.ModelClaudeSonnet5, "global", true},
 		{"sonnet-5 at eu multi-region", vertex.ModelClaudeSonnet5, "eu", true},
-		// Sonnet is published at asia-southeast1 but not at us-east5; each
-		// model carries only the regions Google's page marks for it.
-		{"sonnet-5 at asia-southeast1", vertex.ModelClaudeSonnet5, "asia-southeast1", true},
 		{"sonnet-5 not at named region", vertex.ModelClaudeSonnet5, "us-east5", false},
+		// Fable 5, Opus 5 and Sonnet 5 list asia-southeast1 for ML processing
+		// only; Google's locations page does not mark them there.
+		{"fable-5 not at asia-southeast1", vertex.ModelClaudeFable5, "asia-southeast1", false},
+		{"opus-5 not at asia-southeast1", vertex.ModelClaudeOpus5, "asia-southeast1", false},
+		{"sonnet-5 not at asia-southeast1", vertex.ModelClaudeSonnet5, "asia-southeast1", false},
+		{"sonnet-4-6 at asia-southeast1", vertex.ModelClaudeSonnet46, "asia-southeast1", true},
 		{"haiku at named region", vertex.ModelClaudeHaiku45, "europe-west1", true},
-		// Haiku is published at asia-east1, not at asia-southeast1 - the
-		// reverse of Sonnet's APAC region.
-		{"haiku at asia-east1", vertex.ModelClaudeHaiku45, "asia-east1", true},
+		// The matrix lists asia-east1 for Haiku.
+		{"haiku not at asia-east1", vertex.ModelClaudeHaiku45, "asia-east1", false},
 		{"haiku not at asia-southeast1", vertex.ModelClaudeHaiku45, "asia-southeast1", false},
-		// A caller may hold the namespaced vertex. offering ID rather than
-		// the bare publisher model; the prefix is stripped before lookup so
-		// both reach the same row.
-		{"prefixed offering id resolves", offeringClaudeSonnet5, "eu", true},
+		{"haiku-5-5 at us multi-region", vertex.ModelClaudeHaiku55, "us", true},
+		// A europe-west1 pricing tab lists Haiku 5.5, but its model page
+		// publishes only the multi-regions and global.
+		{"haiku-5-5 not at europe-west1", vertex.ModelClaudeHaiku55, "europe-west1", false},
+		// asia-southeast1 is an ML-processing location only.
+		{"haiku-5-5 not at asia-southeast1", vertex.ModelClaudeHaiku55, "asia-southeast1", false},
 		{"unknown model", "gemini-99-ultra", "global", false},
+		{"prefixed id no longer resolves", "vertex." + vertex.ModelClaudeSonnet5, "eu", false},
 		{"unknown location", vertex.ModelGemini36Flash, "mars-central1", false},
 		{"empty location", vertex.ModelGemini36Flash, "", false},
 	}
@@ -92,11 +97,65 @@ func TestLocationsForModel(t *testing.T) {
 func TestServedLocationsMatrix(t *testing.T) {
 	t.Parallel()
 
-	want := map[string][]string{
-		vertex.ModelGemini36Flash: {"global", "us", "eu"},
-		vertex.ModelClaudeSonnet5: {"global", "us", "eu", "asia-southeast1"},
-		vertex.ModelClaudeHaiku45: {"global", "us-east5", "europe-west1", "asia-east1"},
+	usRegions := []string{"us-central1", "us-east1", "us-east4", "us-east5", "us-south1", "us-west1", "us-west4"}
+	globalPlus := func(parts ...[]string) []string {
+		out := []string{"global"}
+		for _, p := range parts {
+			out = append(out, p...)
+		}
+
+		return out
 	}
+	namedClaude := []string{"global", "us-east5", "europe-west1", "asia-southeast1"}
+
+	want := map[string][]string{
+		vertex.ModelGemini4Hydrogen: {"global", "us", "eu"},
+		vertex.ModelGemini4Argon:    {"global", "us", "eu", "europe-west2", "asia-southeast1"},
+		vertex.ModelGemini38Flash:   {"global", "us", "eu", "northamerica-northeast1", "asia-northeast1"},
+		vertex.ModelGemini37Flash:   {"global", "us", "eu"},
+		vertex.ModelGemini36Flash:   {"global", "us", "eu"},
+		vertex.ModelGemini35Flash: {
+			"global", "us", "eu",
+			"northamerica-northeast1", "europe-west2", "europe-west3",
+			"asia-northeast1", "asia-south1", "asia-southeast1", "australia-southeast1",
+		},
+		vertex.ModelGemini35FlashLite:   {"global", "us", "eu", "asia-south1"},
+		vertex.ModelGemini31FlashLite:   {"global", "us", "eu"},
+		vertex.ModelGemini31ProPreview:  {"global"},
+		vertex.ModelGemini3FlashPreview: {"global"},
+		vertex.ModelGemini25Pro: globalPlus(usRegions,
+			[]string{"northamerica-northeast1"},
+			[]string{"europe-central2", "europe-north1", "europe-southwest1", "europe-west1", "europe-west4", "europe-west8", "europe-west9"},
+			[]string{"asia-northeast1"},
+		),
+		vertex.ModelGemini25Flash: globalPlus(usRegions,
+			[]string{"northamerica-northeast1", "southamerica-east1"},
+			[]string{"europe-central2", "europe-north1", "europe-southwest1", "europe-west1", "europe-west2", "europe-west3", "europe-west4", "europe-west8", "europe-west9"},
+			[]string{"asia-northeast1", "asia-northeast3", "asia-south1", "asia-southeast1", "australia-southeast1"},
+		),
+		vertex.ModelGemini25FlashLite: globalPlus(usRegions,
+			[]string{"europe-central2", "europe-north1", "europe-southwest1", "europe-west1", "europe-west4", "europe-west8", "europe-west9"},
+		),
+		vertex.ModelClaudeFable52:  {"global", "us", "eu"},
+		vertex.ModelClaudeFable51:  {"global", "us", "eu"},
+		vertex.ModelClaudeFable5:   {"global", "us", "eu"},
+		vertex.ModelClaudeOpus56:   {"global", "us", "eu"},
+		vertex.ModelClaudeOpus55:   {"global", "us", "eu"},
+		vertex.ModelClaudeOpus5:    {"global", "us", "eu"},
+		vertex.ModelClaudeOpus48:   {"global", "us", "eu"},
+		vertex.ModelClaudeOpus47:   {"global", "us", "eu"},
+		vertex.ModelClaudeOpus46:   namedClaude,
+		vertex.ModelClaudeOpus45:   namedClaude,
+		vertex.ModelClaudeSonnet56: {"global", "us", "eu"},
+		vertex.ModelClaudeSonnet55: {"global", "us", "eu"},
+		vertex.ModelClaudeSonnet5:  {"global", "us", "eu"},
+		vertex.ModelClaudeSonnet46: namedClaude,
+		vertex.ModelClaudeSonnet45: namedClaude,
+		vertex.ModelClaudeHaiku55:  {"global", "us", "eu"},
+		vertex.ModelClaudeHaiku45:  {"global", "us-east5", "europe-west1"},
+	}
+
+	require.Len(t, want, vertex.Catalog().Len(), "want covers every offering")
 
 	for model, wantLocs := range want {
 		got := vertex.LocationsForModel(model)
@@ -114,4 +173,18 @@ func TestMatrixProvenance(t *testing.T) {
 
 	_, err := time.Parse("2006-01-02", vertex.LocationsMatrixTranscribed)
 	assert.NoError(t, err, "LocationsMatrixTranscribed must be a YYYY-MM-DD date")
+}
+
+// TestLocationsFollowCatalogAliases checks a bare alias answers as its dated
+// offering.
+func TestLocationsFollowCatalogAliases(t *testing.T) {
+	t.Parallel()
+
+	for alias, id := range map[string]string{
+		"claude-opus-4-5":   vertex.ModelClaudeOpus45,
+		"claude-sonnet-4-5": vertex.ModelClaudeSonnet45,
+	} {
+		assert.Truef(t, vertex.IsModelAvailableAtLocation(alias, "us-east5"), "%s at us-east5", alias)
+		assert.Equalf(t, vertex.LocationsForModel(id), vertex.LocationsForModel(alias), "%s locations", alias)
+	}
 }

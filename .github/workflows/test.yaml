@@ -9,14 +9,28 @@ on:
       - 'go.mod'
       - 'go.sum'
       - '.github/workflows/test.yaml'
+      - '.github/reconcile-models/**'
+      - 'cmd/**/testdata/**'
+      - 'REVIEW.md'
+      - '.claude/skills/**'
+      - '.github/workflows/reconcile-models.yml'
+      - '.github/workflows/reconcile-vendor.yml'
   pull_request:
+    # ready_for_review starts the full run on the reconcile bot's PRs (see the
+    # jobs below), and runs Test again on everyone else's, so the newest Test
+    # on the commit is never an all-skipped run.
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - '**.go'
       - 'go.mod'
       - 'go.sum'
       - '.github/workflows/test.yaml'
-  pull_request_target:
-    types: [labeled]
+      - '.github/reconcile-models/**'
+      - 'cmd/**/testdata/**'
+      - 'REVIEW.md'
+      - '.claude/skills/**'
+      - '.github/workflows/reconcile-models.yml'
+      - '.github/workflows/reconcile-vendor.yml'
 
 permissions:
   contents: read
@@ -25,9 +39,21 @@ permissions:
 jobs:
   test:
     name: Test
+    # The reconcile bot's draft PRs contain unreviewed, agent-written code, so
+    # they get the job below instead; the full run starts once a person marks
+    # the PR ready for review. A PR someone else opens from the bot's branch
+    # also gets the job below, ready or not: the bot's next force-push puts new
+    # agent code in it. Fork PRs always get the job below; nothing runs fork
+    # code with secrets, OIDC or a writable cache. To run the full suite on a
+    # fork's change, push the reviewed commit to a branch in this repository.
     if: >-
-      github.event_name != 'pull_request_target' ||
-      github.event.label.name == 'ci:force-tests'
+      (github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository) &&
+      !(github.event.pull_request.user.login == 'vbotbuildovich' &&
+      github.event.pull_request.draft) &&
+      !(github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'bot/reconcile-models') &&
+      github.event.pull_request.user.login != 'vbotbuildovich')
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 20
     steps:
@@ -65,3 +91,35 @@ jobs:
           CONTEXT7_API_KEY: ${{ secrets.CONTEXT7_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+
+  test-untrusted:
+    name: Test (untrusted, no secrets)
+    if: >-
+      github.event_name == 'pull_request' &&
+      (github.event.pull_request.head.repo.full_name != github.repository ||
+      (github.event.pull_request.user.login == 'vbotbuildovich' &&
+      github.event.pull_request.draft) ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'bot/reconcile-models') &&
+      github.event.pull_request.user.login != 'vbotbuildovich'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # No id-token and no secrets; no caches either, so untrusted code can't
+    # poison what the trusted job restores.
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - uses: go-task/setup-task@v1
+
+      - name: Run unit tests
+        run: task test:unit

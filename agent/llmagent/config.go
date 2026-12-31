@@ -25,10 +25,9 @@ import (
 )
 
 // SystemPromptProvider is a function that returns the system prompt for a
-// given request. It is called when preparing each LLM call, and may also be
-// called while recovering interrupted tool calls so their results can be
-// budgeted against the same prompt. It receives both the request context and
-// the invocation metadata so callers can draw from either source:
+// given request. It is called when preparing each LLM call. It receives both
+// the request context and the invocation metadata so callers can draw from
+// either source:
 //
 //   - ctx carries request-scoped values (e.g., authenticated identity
 //     injected by HTTP middleware via [context.WithValue]).
@@ -117,12 +116,14 @@ type config struct {
 	id                   string
 	version              string
 	model                llm.Model
-	tools                tool.Registry
+	registries           []tool.Registry
 	interceptors         []agent.Interceptor
 	maxTurns             int
 	toolConcurrency      int
 	compaction           *CompactionConfig
 	toolResultLimit      int
+	toolAttachments      ToolAttachmentsConfig
+	toolLoading          ToolLoadingConfig
 }
 
 // validate checks that the configuration is valid.
@@ -148,6 +149,14 @@ func (c *config) validate() error {
 	}
 
 	if err := c.validateCompaction(); err != nil {
+		return err
+	}
+
+	if err := c.validateToolLoading(); err != nil {
+		return err
+	}
+
+	if err := c.toolAttachments.Validate(); err != nil {
 		return err
 	}
 
@@ -188,6 +197,31 @@ func (c *config) validateCompaction() error {
 	return nil
 }
 
+// validateToolLoading checks the loading limits. Tool names are validated after
+// resolving the context's registry for each model step.
+func (c *config) validateToolLoading() error {
+	if c.toolLoading.MaxLoadTokens < 0 {
+		return fmt.Errorf("llmagent: MaxLoadTokens must not be negative, got %d", c.toolLoading.MaxLoadTokens)
+	}
+
+	return nil
+}
+
+func isDeferred(def llm.ToolDefinition) bool { return def.Deferred }
+
+// ToolLoadingConfig tunes lazy tool loading. Zero values select defaults.
+type ToolLoadingConfig struct {
+	// ForceLocal uses the local tool_search tool even when the model supports
+	// native hosted search. By default, supported models use native search.
+	ForceLocal bool
+
+	// MaxLoadTokens limits the estimated schema tokens one local search may load.
+	// Native hosted search controls its own selection and ignores this limit.
+	// The first tool of a search is always admitted; every load must also fit
+	// the model's context window. Default 4000.
+	MaxLoadTokens int
+}
+
 // Option configures an LLMAgent.
 type Option func(*config)
 
@@ -218,10 +252,47 @@ func WithToolResultLimit(tokens int) Option {
 	}
 }
 
+// ToolAttachmentsConfig configures how the agent handles binary attachments
+// (such as images) returned by tools. Zero values select defaults (enabled
+// when the model supports vision, bounded by provider and request safety
+// limits).
+type ToolAttachmentsConfig struct {
+	// Disabled drops tool attachments at collection time and removes
+	// attachment bytes from session history when the agent runs.
+	Disabled bool
+
+	// MaxPerRequest caps how many attachments a single model request carries
+	// (newest results first). Zero uses the SDK limit of 20 images. The 6 MB
+	// total byte limit also applies. When attachments no longer fit, the agent
+	// releases already-read ones, oldest first, down to half of both limits,
+	// even when compaction is disabled. Evicting in batches keeps the prompt
+	// cache usable between evictions.
+	MaxPerRequest int
+}
+
+// Validate checks the model-independent invariants of the configuration.
+func (c ToolAttachmentsConfig) Validate() error {
+	if c.MaxPerRequest < 0 {
+		return fmt.Errorf("llmagent: tool attachments MaxPerRequest must not be negative, got %d", c.MaxPerRequest)
+	}
+
+	return nil
+}
+
+// WithToolAttachments configures how tool result attachments (such as images)
+// are collected and sent to the model. Enabled by default when the model
+// supports vision; previously sent attachments remain in history while they fit
+// (preserving prompt-prefix caching) and are evicted during compaction when
+// context pressure builds.
+func WithToolAttachments(cfg ToolAttachmentsConfig) Option {
+	return func(c *config) {
+		c.toolAttachments = cfg
+	}
+}
+
 // WithSystemPromptProvider sets a dynamic system prompt provider.
 //
-// When set, the provider is called for every turn that reaches the model, and
-// may also be called during interrupted-tool recovery for context budgeting.
+// When set, the provider is called for every turn that reaches the model.
 // The static systemPrompt argument to [New] is ignored. Pass an empty string
 // for systemPrompt when using a provider.
 //
@@ -260,10 +331,21 @@ func WithDescription(description string) Option {
 	}
 }
 
-// WithTools sets the registry of available tools.
-func WithTools(tools tool.Registry) Option {
+// WithTools adds registries resolved against the turn context before every model
+// step, in option order. Multiple WithTools options append; nil registries are
+// ignored. Sources implementing tool.SnapshotRegistry are snapshotted once before
+// planning, budgeting, or execution; plain registries keep their original executor
+// behind captured definitions. Reactive context-overflow retries reuse the capture.
+// Duplicate tool names, conflicting group metadata, and errors resolving any source fail
+// the entire step before the model call; other sources are not used as a fallback.
+// Callers manage the tools' connections, lifetimes, and concurrent access.
+func WithTools(registries ...tool.Registry) Option {
 	return func(c *config) {
-		c.tools = tools
+		for _, registry := range registries {
+			if registry != nil {
+				c.registries = append(c.registries, registry)
+			}
+		}
 	}
 }
 
@@ -302,5 +384,15 @@ func WithID(id string) Option {
 func WithVersion(version string) Option {
 	return func(c *config) {
 		c.version = version
+	}
+}
+
+// WithToolLoadingConfig tunes lazy tool loading. Loading needs no option to
+// enable it: deferred tools use native hosted search when supported, or a local
+// tool_search tool otherwise. Loaded names persist across compaction and restarts;
+// only tools present in the current step's registry remain available.
+func WithToolLoadingConfig(cfg ToolLoadingConfig) Option {
+	return func(c *config) {
+		c.toolLoading = cfg
 	}
 }

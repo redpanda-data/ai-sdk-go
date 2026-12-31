@@ -35,7 +35,7 @@ func (t *TracingInterceptor) InterceptModel(
 	next agent.ModelCallHandler,
 ) agent.ModelCallHandler {
 	// Pass the context through - it already has the invocation span as parent
-	// from InterceptTurn calling next(ctx, info). Group under the conversation
+	// from InterceptInvocation calling next(ctx, info). Group under the conversation
 	// id (the parent/root for a sub-agent), not the unique storage session id.
 	convID := session.ConversationID(info.InvocationMetadata.Session())
 
@@ -140,6 +140,8 @@ func (h *tracingModelHandler) startSpan(ctx context.Context, req *llm.Request) (
 		genAIConversationID(h.convID),
 	}
 
+	attrs = append(attrs, invocationAttributes(h.inv)...)
+
 	// Set at span start so sampling can see it; true or unset, never false.
 	if conversationCompacted(h.inv) {
 		attrs = append(attrs, genAIConversationCompacted())
@@ -184,7 +186,7 @@ func (h *tracingModelHandler) addRequestAttributes(span trace.Span, req *llm.Req
 			span.SetAttributes(genAIRequestModel(name))
 		}
 
-		if prov := h.modelInfo.Provider(); prov != "" {
+		if prov := string(h.modelInfo.Provider()); prov != "" {
 			providerName = prov
 			span.SetAttributes(genAIProviderName(prov))
 		}

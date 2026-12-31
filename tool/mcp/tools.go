@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -75,16 +76,16 @@ func (c *clientImpl) ListTools(context.Context) ([]llm.ToolDefinition, error) {
 //
 //	tools, _ := client.ListTools(ctx)
 //	result, _ := client.ExecuteTool(ctx, tools[0].Name, argsJSON)
-func (c *clientImpl) ExecuteTool(ctx context.Context, toolName string, args json.RawMessage) (json.RawMessage, error) {
+func (c *clientImpl) ExecuteTool(ctx context.Context, toolName string, args json.RawMessage) (tool.Result, error) {
 	end, err := c.beginOp()
 	if err != nil {
-		return nil, err
+		return tool.Result{}, err
 	}
 	defer end()
 
 	session, bgCtx, err := c.waitForSession(ctx)
 	if err != nil {
-		return nil, err
+		return tool.Result{}, err
 	}
 
 	// Resolve the server-side tool name. Prefer the stored mapping (required
@@ -96,11 +97,16 @@ func (c *clientImpl) ExecuteTool(ctx context.Context, toolName string, args json
 
 	var serverToolName string
 
-	if wrapper != nil {
+	switch {
+	case wrapper != nil:
 		wrapper.mu.RLock()
 		serverToolName = wrapper.serverToolName
 		wrapper.mu.RUnlock()
-	} else {
+	case c.readOnly:
+		// The fallback below would forward any name to the server, including
+		// the write tools that WithReadOnly dropped at sync.
+		return tool.Result{}, fmt.Errorf("tool %q is not a synced read-only tool: %w", toolName, tool.ErrToolNotFound)
+	default:
 		// Defensive fallback for callers that hand-construct a namespaced
 		// name instead of taking it from ListTools(). Mangled names cannot
 		// be recovered this way, but plain serverID__tool names still work.
@@ -112,7 +118,7 @@ func (c *clientImpl) ExecuteTool(ctx context.Context, toolName string, args json
 	if len(args) > 0 {
 		err := json.Unmarshal(args, &argsMap)
 		if err != nil {
-			return nil, fmt.Errorf("tool %q arguments must be a JSON object: %w", toolName, err)
+			return tool.Result{}, fmt.Errorf("tool %q arguments must be a JSON object: %w", toolName, err)
 		}
 	}
 
@@ -136,17 +142,31 @@ func (c *clientImpl) ExecuteTool(ctx context.Context, toolName string, args json
 		Arguments: argsMap,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("tool %q execution failed: %w", toolName, err)
+		return tool.Result{}, fmt.Errorf("tool %q execution failed: %w", toolName, err)
 	}
 
-	// Log tool-level errors (IsError indicates tool execution failed)
+	var dropped int
+	if result.IsError {
+		dropped = countAttachments(result)
+	}
+
+	attachments := extractAttachments(result)
+
+	content, err := json.Marshal(result.Content)
+	if err != nil {
+		return tool.Result{}, err
+	}
+
 	if result.IsError {
 		c.logger.Debug("tool execution returned error",
 			"tool", toolName,
-			"serverID", c.serverID)
+			"serverID", c.serverID,
+			"attachmentsDropped", dropped)
+
+		return tool.Result{Output: content}, &tool.ResultError{Result: content}
 	}
 
-	return json.Marshal(result.Content)
+	return tool.Result{Output: content, Attachments: attachments}, nil
 }
 
 // SyncTools fetches tools from the MCP server and reconciles with local state
@@ -219,11 +239,16 @@ func (*clientImpl) fetchTools(ctx context.Context, session *sdkmcp.ClientSession
 	return out, nil
 }
 
-// registryOp represents a deferred registry operation to execute outside the lock.
+// registryOp represents a pending registry operation to execute outside the lock.
 type registryOp struct {
 	register   tool.Tool // non-nil for register operations
 	unregister string    // non-empty for unregister operations
+	serverName string    // server-side tool name, for register operations
 }
+
+// validMCPToolName is the tool-name format the MCP specification allows: 1 to
+// 128 ASCII letters, digits, underscores, hyphens and dots.
+var validMCPToolName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 
 // preparedTool holds a tool with its pre-marshalled parameters JSON.
 type preparedTool struct {
@@ -246,6 +271,23 @@ func (c *clientImpl) prepareTools(fetched map[string]*sdkmcp.Tool) (map[string]*
 	for _, mcpTool := range fetched {
 		// Apply filter if configured
 		if c.toolFilter != nil && !c.toolFilter(mcpTool.Name, mcpTool.Description) {
+			continue
+		}
+
+		if c.readOnly && !isReadOnly(mcpTool) {
+			c.logger.Debug("skipping tool not marked read-only",
+				"tool", mcpTool.Name, "serverID", c.serverID)
+
+			continue
+		}
+
+		// Server-supplied names are untrusted. One outside the specification's
+		// character set cannot be called through any provider, and it would
+		// otherwise reach the model's instructions verbatim.
+		if !validMCPToolName.MatchString(mcpTool.Name) {
+			c.logger.Warn("skipping tool with invalid name",
+				"tool", mcpTool.Name, "serverID", c.serverID)
+
 			continue
 		}
 
@@ -276,6 +318,20 @@ func (c *clientImpl) prepareTools(fetched map[string]*sdkmcp.Tool) (map[string]*
 	return prepared, nil
 }
 
+// readOnlyHint is nil when the server sends no annotations. Annotations
+// without the hint mean false, the MCP specification's default.
+func readOnlyHint(t *sdkmcp.Tool) *bool {
+	if t.Annotations == nil {
+		return nil
+	}
+
+	return new(t.Annotations.ReadOnlyHint)
+}
+
+func isReadOnly(t *sdkmcp.Tool) bool {
+	return t.Annotations != nil && t.Annotations.ReadOnlyHint
+}
+
 // computeToolDiff computes the diff between current and prepared tools.
 // Returns registry operations to execute. MUST be called with write lock held.
 func (c *clientImpl) computeToolDiff(prepared map[string]*preparedTool) []registryOp {
@@ -301,6 +357,7 @@ func (c *clientImpl) computeToolDiff(prepared map[string]*preparedTool) []regist
 			Description: prep.mcpTool.Description,
 			Parameters:  prep.paramsJSON,
 			Type:        llm.ToolTypeExtension, // MCP tools are remote (extension)
+			ReadOnly:    readOnlyHint(prep.mcpTool),
 		}
 
 		if w, exists := c.tools[namespaced]; exists {
@@ -320,7 +377,7 @@ func (c *clientImpl) computeToolDiff(prepared map[string]*preparedTool) []regist
 			c.tools[namespaced] = w
 
 			if c.registry != nil {
-				ops = append(ops, registryOp{register: w})
+				ops = append(ops, registryOp{register: w, serverName: prep.serverToolName})
 			}
 
 			c.logger.Debug("added tool", "tool", namespaced)
@@ -347,6 +404,8 @@ func (c *clientImpl) executeRegistryOps(ops []registryOp) {
 				opts = append(opts, tool.WithTimeout(c.toolTimeout))
 			}
 
+			opts = append(opts, c.registrationPolicy(op.serverName)...)
+
 			err := c.registry.Register(op.register, opts...)
 			if err != nil {
 				c.logger.Warn("failed to register tool",
@@ -355,6 +414,21 @@ func (c *clientImpl) executeRegistryOps(ops []registryOp) {
 			}
 		}
 	}
+}
+
+// registrationPolicy applies client deferral and grouping options at registration.
+func (c *clientImpl) registrationPolicy(serverToolName string) []tool.Option {
+	group := c.toolGroup
+	if group.Name == "" {
+		group.Name = c.serverID
+	}
+
+	opts := []tool.Option{tool.WithGroup(group)}
+	if c.deferTools && !c.alwaysLoad[serverToolName] {
+		opts = append(opts, tool.WithDeferred())
+	}
+
+	return opts
 }
 
 // autoSyncLoop runs in the background and periodically syncs tools.
@@ -409,10 +483,9 @@ func (c *clientImpl) autoSyncLoop() {
 
 // namespaceTool creates a namespaced tool name to prevent collisions.
 // Format: serverID__toolName (double underscore for LLM API compatibility).
-// Names exceeding maxToolNameLen (64) are mangled to fit.
+// Names exceeding maxToolNameLen (64) are shortened to fit (namespacedToolName).
 func (c *clientImpl) namespaceTool(name string) string {
-	full := fmt.Sprintf("%s__%s", c.serverID, name)
-	return mangleHeadIfTooLong(full, maxToolNameLen)
+	return namespacedToolName(c.serverID, name, maxToolNameLen)
 }
 
 // toolWrapper wraps an MCP tool and implements the tool.Tool interface.
@@ -435,9 +508,8 @@ func (w *toolWrapper) Definition() llm.ToolDefinition {
 	return w.definition
 }
 
-// Execute forwards the tool execution to the MCP client.
-// Uses the namespaced tool name from the definition.
-func (w *toolWrapper) Execute(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+// Execute forwards the complete result from the MCP client.
+func (w *toolWrapper) Execute(ctx context.Context, args json.RawMessage) (tool.Result, error) {
 	w.mu.RLock()
 	toolName := w.definition.Name
 	w.mu.RUnlock()

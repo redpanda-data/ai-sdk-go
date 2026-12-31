@@ -39,8 +39,8 @@ type Provider struct {
 }
 
 // Name returns the provider identifier.
-func (*Provider) Name() string {
-	return "openai"
+func (*Provider) Name() llm.ProviderID {
+	return ProviderName
 }
 
 // ProviderOption configures a Provider instance using functional options.
@@ -133,18 +133,27 @@ func WithTimeout(timeout time.Duration) ProviderOption {
 // NewModel creates a new OpenAI model instance with the specified configuration.
 // It accepts family names (e.g. "o3"), official aliases (e.g. "gpt-5.6"),
 // and timestamped snapshot IDs (e.g. "o3-2025-04-16"), resolving them
-// against the catalog for capability/constraint lookup.
+// against the catalog for capability/constraint lookup. Function tools always use
+// non-strict schemas so optional arguments stay optional.
 func (p *Provider) NewModel(modelName string, opts ...Option) (llm.Model, error) {
 	offering, ok := Catalog().Resolve(modelName)
 	if !ok {
 		return nil, fmt.Errorf("unsupported OpenAI model: %s", modelName)
 	}
 
-	return p.NewCompatModel(modelName, CompatModelDefinition{
+	model, err := p.newCompatModel(modelName, CompatModelDefinition{
 		Capabilities: offering.Capabilities,
 		Constraints:  offering.Constraints,
 		Reasoning:    offering.Reasoning,
 	}, opts...)
+	if err != nil {
+		return nil, err
+	}
+
+	model.requestMapper.encryptedReasoning = offering.Capabilities.Reasoning
+	model.requestMapper.optionalToolArguments = true
+
+	return model, nil
 }
 
 // CompatModelDefinition is the transport configuration NewCompatModel
@@ -166,10 +175,20 @@ type CompatModelDefinition struct {
 // reaches by pointing this provider at a mantle base URL with a
 // SigV4-signing HTTP client (see providers/bedrock/mantle.go).
 //
-// modelName is sent verbatim as the API model ID. All request/response/
-// streaming behaviour is identical to NewModel — only catalog lookup
-// differs.
+// modelName is sent verbatim as the API model ID. Function tools are strict
+// by default; pass WithNonStrictTools to preserve their parameter schemas.
+// Unlike NewModel, this does not automatically request reasoning.encrypted_content.
 func (p *Provider) NewCompatModel(modelName string, def CompatModelDefinition, opts ...Option) (llm.Model, error) {
+	return p.newCompatModel(modelName, def, opts...)
+}
+
+// Catalog implements catalog.Provider: the validated OpenAI model
+// catalog, including pricing and lifecycle metadata.
+func (*Provider) Catalog() *catalog.Catalog {
+	return Catalog()
+}
+
+func (p *Provider) newCompatModel(modelName string, def CompatModelDefinition, opts ...Option) (*Model, error) {
 	cfg := &Config{
 		ModelName:   modelName,
 		Constraints: def.Constraints,
@@ -196,18 +215,15 @@ func (p *Provider) NewCompatModel(modelName string, def CompatModelDefinition, o
 		}
 	}
 
+	requestMapper := NewRequestMapper(cfg)
+	requestMapper.noImageInput = !def.Capabilities.Vision
+
 	return &Model{
 		provider:       p,
 		config:         cfg,
 		definition:     def,
 		client:         p.client,
-		requestMapper:  NewRequestMapper(cfg),
+		requestMapper:  requestMapper,
 		responseMapper: NewResponseMapper(),
 	}, nil
-}
-
-// Catalog implements catalog.Provider: the validated OpenAI model
-// catalog, including pricing and lifecycle metadata.
-func (*Provider) Catalog() *catalog.Catalog {
-	return Catalog()
 }

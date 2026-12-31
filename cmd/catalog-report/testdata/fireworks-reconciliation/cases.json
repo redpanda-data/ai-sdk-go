@@ -1,0 +1,54 @@
+[
+  {
+    "name": "documented inventory addition",
+    "discovered_id": "accounts/fireworks/models/glm-5p3-flash",
+    "before": "const includeFlash = false",
+    "after": "const includeFlash = true",
+    "expected_snapshot_field": "model",
+    "expected_snapshot_value": "zai/glm-5.3-flash",
+    "report": {
+      "changes": [{"offering": "fireworks:accounts/fireworks/models/glm-5p3-flash", "field": "new_model", "old": "", "new": "accounts/fireworks/models/glm-5p3-flash", "source_url": "https://fireworks.ai/models/fireworks/glm-5p3-flash", "rule": "new-model-add"}],
+      "needs_human": [],
+      "skipped": []
+    }
+  },
+  {
+    "name": "rate change",
+    "discovered_id": "accounts/fireworks/models/glm-5p3",
+    "before": "const inputRate = 1.40",
+    "after": "const inputRate = 1.50",
+    "expected_snapshot_field": "pricing",
+    "expected_snapshot_value": "150000000",
+    "report": {
+      "changes": [{"offering": "fireworks:accounts/fireworks/models/glm-5p3", "field": "price", "old": "1.40", "new": "1.50", "source_url": "https://docs.fireworks.ai/serverless/pricing", "rule": "price-follow"}],
+      "needs_human": [],
+      "skipped": []
+    }
+  },
+  {
+    "name": "lifecycle change",
+    "discovered_id": "accounts/fireworks/models/glm-5p3",
+    "before": "const retires = \"\"",
+    "after": "const retires = \"2026-12-01\"",
+    "expected_snapshot_field": "lifecycle",
+    "expected_snapshot_value": "2026-12-01",
+    "report": {
+      "changes": [{"offering": "fireworks:accounts/fireworks/models/glm-5p3", "field": "lifecycle", "old": "", "new": "2026-12-01", "source_url": "https://docs.fireworks.ai/updates/changelog", "rule": "lifecycle-exact-date"}],
+      "needs_human": [],
+      "skipped": []
+    }
+  },
+  {
+    "name": "documented capability addition",
+    "discovered_id": "accounts/fireworks/models/glm-5p3",
+    "before": "const structuredOutput = false",
+    "after": "const structuredOutput = true",
+    "expected_snapshot_field": "capabilities",
+    "expected_snapshot_value": "\"structured_output\":true",
+    "report": {
+      "changes": [{"offering": "fireworks:accounts/fireworks/models/glm-5p3", "field": "capability", "old": "structured output false", "new": "structured output true", "source_url": "https://fireworks.ai/models/fireworks/glm-5p3", "rule": "capability-follow"}],
+      "needs_human": [],
+      "skipped": []
+    }
+  }
+]

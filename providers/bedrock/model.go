@@ -24,6 +24,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
 
 	"github.com/redpanda-data/ai-sdk-go/catalog"
+	"github.com/redpanda-data/ai-sdk-go/internal/shouldretry"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
@@ -49,7 +51,7 @@ func (m *Model) Name() string {
 }
 
 // Provider returns the provider name.
-func (m *Model) Provider() string {
+func (m *Model) Provider() llm.ProviderID {
 	return m.provider.Name()
 }
 
@@ -86,9 +88,11 @@ func (m *Model) Generate(ctx context.Context, req *llm.Request) (*llm.Response, 
 		return nil, fmt.Errorf("%w: %w", llm.ErrRequestMapping, err)
 	}
 
+	ctx, noRetry := shouldretry.Watch(ctx)
+
 	output, err := m.client.Converse(ctx, input)
 	if err != nil {
-		return nil, llm.WrapAPICall(classifyError(err))
+		return nil, llm.WrapAPICall(shouldretry.Apply(classifyError(err), noRetry.Load()))
 	}
 
 	return m.responseMapper.FromConverseOutput(
@@ -111,9 +115,11 @@ func (m *Model) GenerateEvents(ctx context.Context, req *llm.Request) iter.Seq2[
 			return
 		}
 
+		ctx, noRetry := shouldretry.Watch(ctx)
+
 		output, err := m.client.ConverseStream(ctx, input)
 		if err != nil {
-			yield(nil, llm.WrapAPICall(classifyError(err)))
+			yield(nil, llm.WrapAPICall(shouldretry.Apply(classifyError(err), noRetry.Load())))
 			return
 		}
 
@@ -212,7 +218,7 @@ func (m *Model) GenerateEvents(ctx context.Context, req *llm.Request) iter.Seq2[
 
 		// Check for stream errors
 		if err := stream.Err(); err != nil {
-			yield(nil, llm.WrapAPICall(classifyError(err)))
+			yield(nil, llm.WrapAPICall(shouldretry.Apply(classifyError(err), noRetry.Load())))
 			return
 		}
 
@@ -295,6 +301,11 @@ func (m *Model) buildFinalParts(blocks map[int]*contentBlockAccumulator) []llm.P
 					Signature: acc.reasoningSignature,
 				})
 			}
+
+		case blockTypeRedactedReasoning:
+			if len(acc.redactedContent) > 0 {
+				parts = append(parts, redactedReasoningPart(acc.redactedContent))
+			}
 		}
 	}
 
@@ -302,9 +313,10 @@ func (m *Model) buildFinalParts(blocks map[int]*contentBlockAccumulator) []llm.P
 }
 
 const (
-	blockTypeText      = "text"
-	blockTypeToolUse   = "tool_use"
-	blockTypeReasoning = "reasoning"
+	blockTypeText              = "text"
+	blockTypeToolUse           = "tool_use"
+	blockTypeReasoning         = "reasoning"
+	blockTypeRedactedReasoning = "redacted_reasoning"
 )
 
 // contentBlockAccumulator tracks state for a single content block during streaming.
@@ -315,6 +327,7 @@ type contentBlockAccumulator struct {
 	toolArgs           string
 	toolUse            *toolUseData
 	reasoningSignature string
+	redactedContent    []byte
 }
 
 // toolUseData stores tool use information during streaming.
@@ -397,7 +410,25 @@ func processReasoningDelta(acc *contentBlockAccumulator, delta *types.ContentBlo
 		}
 
 		acc.reasoningSignature = rd.Value
+
+	case *types.ReasoningContentBlockDeltaMemberRedactedContent:
+		// Encrypted reasoning: nothing to display, kept for replay.
+		if acc.blockType == "" {
+			acc.blockType = blockTypeRedactedReasoning
+		}
+
+		acc.redactedContent = append(acc.redactedContent, rd.Value...)
 	}
 
 	return nil, false
+}
+
+// SupportsToolAttachment reports whether this model accepts the given tool result image.
+func (m *Model) SupportsToolAttachment(mimeType string) bool {
+	return !m.requestMapper.noImageInput && slices.Contains(toolimage.SupportedTypes, mimeType)
+}
+
+// ChecksThinkingPrefix reports whether reasoning is bound to the conversation prefix.
+func (m *Model) ChecksThinkingPrefix() bool {
+	return m.definition.Reasoning.ThinkingPrefixCheck
 }

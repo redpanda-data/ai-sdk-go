@@ -92,6 +92,17 @@ func transformMessage(msg llm.Message, finishReason string) genai.Message {
 			continue
 		}
 
+		// Signature-only reasoning (Claude's omitted thinking display) has
+		// no readable content, which the reasoning part schema requires.
+		// Redacted reasoning, marked Metadata["redacted"] by the Anthropic
+		// and Bedrock providers, holds only a display placeholder, which is
+		// not model output either.
+		if rp, ok := part.(*llm.ReasoningPart); ok {
+			if redacted, _ := rp.Metadata["redacted"].(bool); redacted || rp.Text == "" {
+				continue
+			}
+		}
+
 		otelMsg.Parts = append(otelMsg.Parts, transformPart(part))
 	}
 
@@ -132,6 +143,26 @@ func transformPart(part llm.Part) genai.Part {
 		return genai.Part{
 			Type:    genai.PartTypeReasoning,
 			Content: p.Text,
+		}
+
+	case *llm.ToolSearchPart:
+		// Hosted tool search has no part type of its own in the GenAI
+		// conventions. Record it as a tool call named tool_search whose
+		// arguments carry the provider block and the registry names it loaded,
+		// so a transcript shows the turn the model spent discovering tools.
+		args, err := json.Marshal(struct {
+			Provider string          `json:"provider"`
+			Tools    []string        `json:"tools,omitempty"`
+			Data     json.RawMessage `json:"data,omitempty"`
+		}{Provider: string(p.Provider), Tools: p.Tools, Data: p.Data})
+		if err != nil {
+			args = json.RawMessage("null")
+		}
+
+		return genai.Part{
+			Type:      genai.PartTypeToolCall,
+			Name:      "tool_search",
+			Arguments: args,
 		}
 
 	default:

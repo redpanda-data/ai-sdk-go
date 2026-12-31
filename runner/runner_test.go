@@ -15,9 +15,14 @@
 package runner_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"iter"
+	"log/slog"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -116,7 +121,7 @@ func TestRun_NewSession(t *testing.T) {
 	ctx := context.Background()
 	userMsg := llm.NewMessage(llm.RoleUser, llm.NewTextPart("Hello"))
 
-	events := collectEvents(t, r.Run(ctx, "", "new-session", userMsg))
+	events := collectEvents(t, r.Run(ctx, "new-session", userMsg))
 
 	// Assert: Should have completion event
 	endEvent := findInvocationEndEvent(events)
@@ -178,7 +183,7 @@ func TestRun_ExistingSession(t *testing.T) {
 
 	// Execute with existing session
 	userMsg := llm.NewMessage(llm.RoleUser, llm.NewTextPart("New message"))
-	events := collectEvents(t, r.Run(ctx, "", "existing-session", userMsg))
+	events := collectEvents(t, r.Run(ctx, "existing-session", userMsg))
 
 	// Assert: Should complete
 	endEvent := findInvocationEndEvent(events)
@@ -225,15 +230,15 @@ func TestRun_MessageAccumulation(t *testing.T) {
 
 	// Execute first invocation
 	userMsg1 := llm.NewMessage(llm.RoleUser, llm.NewTextPart("Message 1"))
-	collectEvents(t, r.Run(ctx, "", "test-session", userMsg1))
+	collectEvents(t, r.Run(ctx, "test-session", userMsg1))
 
 	// Execute second invocation
 	userMsg2 := llm.NewMessage(llm.RoleUser, llm.NewTextPart("Message 2"))
-	collectEvents(t, r.Run(ctx, "", "test-session", userMsg2))
+	collectEvents(t, r.Run(ctx, "test-session", userMsg2))
 
 	// Execute third invocation
 	userMsg3 := llm.NewMessage(llm.RoleUser, llm.NewTextPart("Message 3"))
-	collectEvents(t, r.Run(ctx, "", "test-session", userMsg3))
+	collectEvents(t, r.Run(ctx, "test-session", userMsg3))
 
 	// Verify all messages accumulated
 	savedSess, err := store.Load(ctx, "test-session")
@@ -303,7 +308,7 @@ func TestRun_EventForwarding(t *testing.T) {
 	userMsg := llm.NewMessage(llm.RoleUser, llm.NewTextPart("Hello"))
 
 	// Collect events
-	events := collectEvents(t, r.Run(ctx, "", "test-session", userMsg))
+	events := collectEvents(t, r.Run(ctx, "test-session", userMsg))
 
 	// Verify all events were forwarded
 	require.Len(t, events, 3) // Status, Message, InvocationEnd
@@ -335,7 +340,7 @@ func TestRun_SessionLoadError(t *testing.T) {
 	// Execute - should get error
 	var gotError error
 
-	for _, err := range r.Run(ctx, "", "test-session", userMsg) {
+	for _, err := range r.Run(ctx, "test-session", userMsg) {
 		if err != nil {
 			gotError = err
 			break
@@ -386,7 +391,7 @@ func TestRun_SessionSaveError(t *testing.T) {
 	// Collect events - should get save error after completion
 	var gotError error
 
-	for _, err := range r.Run(ctx, "", "test-session", userMsg) {
+	for _, err := range r.Run(ctx, "test-session", userMsg) {
 		if err != nil {
 			gotError = err
 			// Continue to check if error comes after completion
@@ -449,7 +454,7 @@ func TestRun_SessionSaveError_ConsumerStopsEarly_Panic(t *testing.T) {
 	// Expected behavior: No panic, error should be logged or returned via other means.
 	// Actual behavior (BUG): Panic with "range function continued iteration after function
 	// for loop body returned false"
-	for evt, err := range r.Run(ctx, "", "test-session", userMsg) {
+	for evt, err := range r.Run(ctx, "test-session", userMsg) {
 		if err != nil {
 			t.Logf("got error: %v", err)
 		}
@@ -524,7 +529,7 @@ func TestRun_SessionSaveError_ConsumerBreaksOnMessageSaveError_Panic(t *testing.
 
 	var gotErr error
 
-	for _, err := range r.Run(ctx, "", "test-session", userMsg) {
+	for _, err := range r.Run(ctx, "test-session", userMsg) {
 		if err != nil {
 			gotErr = err
 
@@ -585,7 +590,7 @@ func TestRun_ContextCancellation(t *testing.T) {
 	userMsg := llm.NewMessage(llm.RoleUser, llm.NewTextPart("Hello"))
 
 	// Execute with canceled context
-	events := collectEvents(t, r.Run(ctx, "", "test-session", userMsg))
+	events := collectEvents(t, r.Run(ctx, "test-session", userMsg))
 
 	// Assert: Should get canceled finish reason
 	endEvent := findInvocationEndEvent(events)
@@ -593,10 +598,224 @@ func TestRun_ContextCancellation(t *testing.T) {
 	assert.Equal(t, agent.FinishReasonInterrupted, endEvent.FinishReason)
 }
 
+// A turn the caller cancels is still saved with the user's message, on a
+// context the cancel didn't reach, whether or not the caller keeps reading.
+func TestRun_CanceledTurnIsSaved(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		stopOnCancel bool
+	}{
+		{name: "the caller keeps reading"},
+		{name: "the caller stops reading", stopOnCancel: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var (
+				mu       sync.Mutex
+				saveErrs []error
+				saved    []llm.Message
+			)
+
+			store := &mockSessionStore{
+				saveFunc: func(ctx context.Context, state *session.State) error {
+					mu.Lock()
+					defer mu.Unlock()
+
+					saveErrs = append(saveErrs, ctx.Err())
+					saved = append([]llm.Message(nil), state.Messages...)
+
+					return ctx.Err()
+				},
+			}
+
+			ag := &mockAgent{
+				name: "test-agent",
+				runFunc: func(ctx context.Context, inv *agent.InvocationMetadata) iter.Seq2[agent.Event, error] {
+					return func(yield func(agent.Event, error) bool) {
+						if !yield(agent.StatusEvent{
+							Envelope: agent.EventEnvelope{
+								InvocationID: inv.InvocationID(),
+								SessionID:    inv.Session().ID,
+								At:           time.Now().UTC(),
+							},
+							Stage: agent.StatusStageModelCall,
+						}, nil) {
+							return
+						}
+						// The model call runs until the caller cancels.
+						<-ctx.Done()
+						yield(nil, fmt.Errorf("model generation failed: %w", ctx.Err()))
+					}
+				},
+			}
+
+			r, err := runner.New(ag, store)
+			require.NoError(t, err)
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			userMsg := llm.NewMessage(llm.RoleUser, llm.NewTextPart("Hello"))
+			for evt, err := range r.Run(ctx, "test-session", userMsg) {
+				if _, ok := evt.(agent.StatusEvent); ok {
+					cancel()
+				}
+
+				if err != nil && tt.stopOnCancel {
+					break
+				}
+			}
+
+			mu.Lock()
+			defer mu.Unlock()
+
+			require.Len(t, saveErrs, 1, "the turn is saved once, when it ends")
+			require.NoError(t, saveErrs[0], "the save must not see the cancel")
+			require.Len(t, saved, 1)
+			assert.Equal(t, llm.RoleUser, saved[0].Role, "the user's message is kept")
+		})
+	}
+}
+
+// captureAttributes runs one turn and returns the invocation's attributes.
+func captureAttributes(t *testing.T, opts ...runner.RunOption) map[string]string {
+	t.Helper()
+
+	var got map[string]string
+	ag := &mockAgent{
+		name: "test",
+		runFunc: func(_ context.Context, inv *agent.InvocationMetadata) iter.Seq2[agent.Event, error] {
+			got = inv.Attributes()
+
+			return func(yield func(agent.Event, error) bool) {
+				yield(agent.InvocationEndEvent{}, nil)
+			}
+		},
+	}
+	r, err := runner.New(ag, session.NewInMemoryStore())
+	require.NoError(t, err)
+
+	userMsg := llm.NewMessage(llm.RoleUser, llm.NewTextPart("Hello"))
+	collectEvents(t, r.Run(context.Background(), "sess-1", userMsg, opts...))
+
+	return got
+}
+
+func TestRun_WithUserID(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		userID string
+		want   map[string]string
+	}{
+		{
+			name:   "asserted",
+			userID: "alice@example.test",
+			want:   map[string]string{agent.AttrUserID: "alice@example.test"},
+		},
+		{
+			name:   "not asserted",
+			userID: "",
+			want:   map[string]string{},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			require.Equal(t, tt.want, captureAttributes(t, runner.WithUserID(tt.userID)))
+		})
+	}
+}
+
+func TestRun_ForwardsRunOptionAttributes(t *testing.T) {
+	t.Parallel()
+
+	got := captureAttributes(t,
+		runner.WithUserID("alice@example.test"),
+		runner.WithAttribute("user.tier", "premium"),
+		runner.WithAttributes(map[string]string{"tenant.id": "acme", "region": "eu"}),
+	)
+
+	require.Equal(t, map[string]string{
+		agent.AttrUserID: "alice@example.test",
+		"user.tier":      "premium",
+		"tenant.id":      "acme",
+		"region":         "eu",
+	}, got)
+}
+
+func TestRun_LaterOptionWinsForSameKey(t *testing.T) {
+	t.Parallel()
+
+	got := captureAttributes(t,
+		runner.WithAttribute(agent.AttrUserID, "first@example.test"),
+		runner.WithUserID("second@example.test"))
+
+	require.Equal(t, "second@example.test", got[agent.AttrUserID])
+}
+
+func TestRun_EmptyAttributesAreIgnored(t *testing.T) {
+	t.Parallel()
+
+	got := captureAttributes(t,
+		runner.WithUserID(""),
+		runner.WithAttribute("blank", ""),
+		runner.WithAttribute("", "blank"),
+		runner.WithAttributes(map[string]string{"also-blank": ""}),
+	)
+
+	require.Equal(t, map[string]string{}, got)
+}
+
 // Helper functions
 
 // collectEvents collects all events from an iterator.
 // Fails immediately on any error - use collectEventsWithErrors for tests that expect errors.
+func TestRun_LogsDroppedAttachments(t *testing.T) {
+	t.Parallel()
+
+	ag := &mockAgent{
+		name: "test-agent",
+		runFunc: func(context.Context, *agent.InvocationMetadata) iter.Seq2[agent.Event, error] {
+			return func(yield func(agent.Event, error) bool) {
+				_ = yield(agent.ToolResponseEvent{Response: llm.ToolResponsePart{ID: "c1", Name: "page"}}, nil) &&
+					yield(agent.ToolResponseEvent{Response: llm.ToolResponsePart{
+						ID:   "c2",
+						Name: "page",
+						Attachments: []llm.Attachment{
+							{Name: "a.png", MIMEType: "image/png", Omitted: llm.OmissionNotPersisted},
+							{Name: "b.png", MIMEType: "image/png", Omitted: llm.OmissionNotPersisted},
+						},
+					}}, nil) &&
+					yield(agent.CompactionEvent{Report: agent.CompactionReport{PrunedResults: 1}}, nil) &&
+					yield(agent.CompactionEvent{Report: agent.CompactionReport{DroppedAttachments: 3}}, nil) &&
+					yield(agent.StatusEvent{Stage: agent.StatusStageTurnCompleted}, nil) &&
+					yield(agent.StatusEvent{Stage: agent.StatusStageTurnCompleted, EvictedAttachments: 4}, nil) &&
+					yield(agent.InvocationEndEvent{FinishReason: agent.FinishReasonStop}, nil)
+			}
+		},
+	}
+
+	var logs bytes.Buffer
+
+	r, err := runner.New(ag, session.NewInMemoryStore(), runner.WithLogger(slog.New(slog.NewTextHandler(&logs, nil))))
+	require.NoError(t, err)
+
+	collectEvents(t, r.Run(t.Context(), "s1", llm.NewMessage(llm.RoleUser, llm.NewTextPart("hi"))))
+
+	lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
+	require.Len(t, lines, 3)
+	assert.Contains(t, lines[2], `msg="request limits evicted tool result attachments" sessionID=s1 attachments=4`)
+	assert.Contains(t, lines[0], `msg="tool result attachments dropped" sessionID=s1 tool=page toolCallID=c2 attachments=2`)
+	assert.Contains(t, lines[1], `msg="compaction dropped tool result attachments" sessionID=s1 attachments=3`)
+}
+
 func collectEvents(t *testing.T, iter func(func(agent.Event, error) bool)) []agent.Event {
 	t.Helper()
 

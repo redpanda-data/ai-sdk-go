@@ -66,14 +66,14 @@ func (*payloadTool) Definition() llm.ToolDefinition {
 	}
 }
 
-func (p *payloadTool) Execute(context.Context, json.RawMessage) (json.RawMessage, error) {
+func (p *payloadTool) Execute(context.Context, json.RawMessage) (tool.Result, error) {
 	p.mu.Lock()
 	p.calls++
 	tokens := p.minTokens + p.rng.IntN(p.spread)
 	p.mu.Unlock()
 
 	// fakellm's tokenizer counts 4 chars per token.
-	return json.Marshal(struct {
+	return tool.JSONResult(struct {
 		Data string `json:"data"`
 	}{strings.Repeat("record ", tokens*4/7+1)})
 }

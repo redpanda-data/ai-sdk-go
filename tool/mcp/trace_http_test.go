@@ -166,8 +166,8 @@ func TestTraceHTTPPropagation(t *testing.T) { //nolint:paralleltest // spawns HT
 	args := json.RawMessage(`{"message":"test"}`)
 	result, err := client.ExecuteTool(ctx, "test-http-server__echo", args)
 	require.NoError(t, err)
-	require.NotNil(t, result)
-	t.Logf("Tool execution result: %s", string(result))
+	require.NotEmpty(t, result.Output)
+	t.Logf("Tool execution result: %s", string(result.Output))
 
 	// Check captured HTTP headers
 	mu.Lock()

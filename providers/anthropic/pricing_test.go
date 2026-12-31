@@ -1,3 +1,17 @@
+// Copyright 2026 Redpanda Data, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 package anthropic
 
 import (
@@ -35,14 +49,12 @@ func TestAllModelsHavePricing(t *testing.T) {
 }
 
 // TestFastModeModelsHaveFastPricing asserts that a model advertising
-// SpeedFast prices it too. Opus 4.6 is the documented exception: it accepts
-// speed:"fast" but runs at standard speed and bills at standard rates, so it
-// must NOT carry a premium override — see TestOpus46FastModeBillsAtStandardRates.
+// SpeedFast prices it too.
 func TestFastModeModelsHaveFastPricing(t *testing.T) {
 	t.Parallel()
 
 	for _, o := range Catalog().All() {
-		if !slices.Contains(o.Speeds, SpeedFast) || o.ID == ModelClaudeOpus46 {
+		if !slices.Contains(o.Speeds, SpeedFast) {
 			continue
 		}
 
@@ -65,15 +77,15 @@ func TestFastModeModelsHaveFastPricing(t *testing.T) {
 	}
 }
 
-// TestOpus46FastModeBillsAtStandardRates pins the exception: Opus 4.6
-// accepts speed:"fast" but bills at standard rates, so a fast override here
-// would overcharge every fast request.
-func TestOpus46FastModeBillsAtStandardRates(t *testing.T) {
+// TestOpus46HasNoFastMode pins that Opus 4.6 offers no fast speed and no
+// fast-mode price: Anthropic's fast-mode page says it doesn't support fast
+// mode (read 2026-12-14).
+func TestOpus46HasNoFastMode(t *testing.T) {
 	t.Parallel()
 
 	o, ok := Catalog().Lookup(ModelClaudeOpus46)
 	require.True(t, ok)
-	assert.Contains(t, o.Speeds, SpeedFast)
+	assert.NotContains(t, o.Speeds, SpeedFast)
 
 	_, found := findFastOverride(o.Pricing.Overrides)
 	assert.False(t, found, "Opus 4.6 must not carry a fast-mode price override")
@@ -109,4 +121,17 @@ func findFastOverride(overrides []pricing.Override) (pricing.RateCard, bool) {
 	}
 
 	return pricing.RateCard{}, false
+}
+
+// Sonnet 5.5 cache hits use 0.05x input; Sonnet 5 still uses 0.10x.
+// https://platform.claude.com/docs/en/about-claude/pricing
+func TestClaudeSonnet55Pricing(t *testing.T) {
+	t.Parallel()
+
+	o, ok := Catalog().Lookup(ModelClaudeSonnet55)
+	require.True(t, ok)
+
+	base := o.Pricing.Default.Base
+	assert.Equal(t, pricing.NewRates(2, 10, 0.10).WithCacheCreation(2.50, 4, 0), base)
+	assert.Equal(t, base.InputPerMillion, 20*base.CachedInputPerMillion, "Sonnet 5.5 cache reads cost 5% of input")
 }

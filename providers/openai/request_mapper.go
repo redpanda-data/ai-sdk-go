@@ -18,6 +18,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/packages/param"
@@ -25,20 +27,28 @@ import (
 	"github.com/openai/openai-go/v3/shared"
 	"github.com/openai/openai-go/v3/shared/constant"
 
+	"github.com/redpanda-data/ai-sdk-go/internal/jsonschema"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
 // RequestMapper handles conversion from unified Request to OpenAI API format.
 type RequestMapper struct {
-	config       *Config
-	schemaMapper *SchemaMapper
+	config                *Config
+	schemaMapper          *SchemaMapper
+	encryptedReasoning    bool
+	optionalToolArguments bool
+
+	// noImageInput is set for models whose capabilities lack Vision.
+	noImageInput bool
 }
 
 // NewRequestMapper creates a new RequestMapper with the given configuration.
 func NewRequestMapper(config *Config) *RequestMapper {
 	return &RequestMapper{
-		config:       config,
-		schemaMapper: NewSchemaMapper(),
+		config:                config,
+		schemaMapper:          NewSchemaMapper(),
+		optionalToolArguments: config.nonStrictTools,
 	}
 }
 
@@ -68,6 +78,13 @@ func (rm *RequestMapper) ToProvider(req *llm.Request) (responses.ResponseNewPara
 		apiReq.MaxOutputTokens = openai.Int(int64(*rm.config.MaxTokens))
 	}
 
+	if rm.config.Store != nil {
+		apiReq.Store = openai.Bool(*rm.config.Store)
+		if !*rm.config.Store && rm.encryptedReasoning {
+			apiReq.Include = []responses.ResponseIncludable{responses.ResponseIncludableReasoningEncryptedContent}
+		}
+	}
+
 	// Apply reasoning parameters for reasoning models
 	// The OpenAI SDK uses awkward discriminated unions - we need to initialize
 	// the OfReasoning struct once and then set both fields on it
@@ -86,11 +103,20 @@ func (rm *RequestMapper) ToProvider(req *llm.Request) (responses.ResponseNewPara
 		apiReq.Reasoning = reasoningConfig
 	}
 
+	// The SDK's canonical tier names are OpenAI's wire values.
+	if rm.config.ServiceTier != nil {
+		apiReq.ServiceTier = responses.ResponseNewParamsServiceTier(*rm.config.ServiceTier)
+	}
+
 	// Apply tool definitions if provided
 	if len(req.Tools) > 0 {
 		tools, err := rm.mapToolDefinitions(req.Tools)
 		if err != nil {
 			return apiReq, fmt.Errorf("%w: tool mapping failed: %w", llm.ErrRequestMapping, err)
+		}
+
+		if req.ToolSearch {
+			tools = nativeSearchTools(req.Tools, tools)
 		}
 
 		apiReq.Tools = tools
@@ -127,10 +153,20 @@ func (rm *RequestMapper) ToProvider(req *llm.Request) (responses.ResponseNewPara
 func (rm *RequestMapper) mapMessagesToInputItems(messages []llm.Message) ([]responses.ResponseInputItemUnionParam, error) {
 	items := make([]responses.ResponseInputItemUnionParam, 0, len(messages)*2) // Pre-allocate for potential expansion
 
+	var images toolimage.Selection
+	if !rm.noImageInput {
+		images = toolimage.Select(messages)
+	}
+
 	for _, msg := range messages {
 		// Process each part in the message content
 		for _, part := range msg.Content {
 			switch p := part.(type) {
+			case *llm.ToolSearchPart:
+				if p != nil && p.Provider == ProviderName {
+					items = append(items, param.Override[responses.ResponseInputItemUnionParam](p.Data))
+				}
+
 			case *llm.TextPart:
 				item, err := rm.mapTextMessage(p, msg.Role)
 				if err != nil {
@@ -158,7 +194,7 @@ func (rm *RequestMapper) mapMessagesToInputItems(messages []llm.Message) ([]resp
 					return nil, fmt.Errorf("%w: tool response parts require RoleUser, got %s", llm.ErrRequestMapping, msg.Role)
 				}
 
-				item, err := rm.mapToolResponseMessage(p)
+				item, err := mapToolResponseMessage(p, images)
 				if err != nil {
 					return nil, err
 				}
@@ -166,12 +202,7 @@ func (rm *RequestMapper) mapMessagesToInputItems(messages []llm.Message) ([]resp
 				items = append(items, item)
 
 			case *llm.ReasoningPart:
-				item, err := rm.mapReasoningMessage(p)
-				if err != nil {
-					return nil, err
-				}
-
-				items = append(items, item)
+				items = appendReasoningItem(items, p)
 
 			default:
 				return nil, fmt.Errorf("failed mapping unknown part type: %T", part)
@@ -214,25 +245,51 @@ func (*RequestMapper) mapToolRequestMessage(part *llm.ToolRequestPart) (response
 		Type:      constant.FunctionCall(""),
 	}
 
+	if namespace, ok := part.Metadata["openai_namespace"].(string); ok {
+		functionCall.Namespace = param.NewOpt(namespace)
+	}
+
 	return responses.ResponseInputItemUnionParam{
 		OfFunctionCall: functionCall,
 	}, nil
 }
 
 // mapToolResponseMessage converts a tool response part to a function call output input item.
-func (*RequestMapper) mapToolResponseMessage(part *llm.ToolResponsePart) (responses.ResponseInputItemUnionParam, error) {
+func mapToolResponseMessage(part *llm.ToolResponsePart, images toolimage.Selection) (responses.ResponseInputItemUnionParam, error) {
 	if part == nil {
 		return responses.ResponseInputItemUnionParam{}, errors.New("nil ToolResponsePart")
 	}
 
-	output := string(part.Result)
+	sent := images.Images(part)
+	notes := images.Notes(part)
+
+	var output responses.ResponseInputItemFunctionCallOutputOutputUnionParam
+
+	if len(sent) > 0 {
+		items := responses.ResponseFunctionCallOutputItemListParam{
+			{OfInputText: &responses.ResponseInputTextContentParam{Text: string(part.Result)}},
+		}
+		for _, note := range notes {
+			items = append(items, responses.ResponseFunctionCallOutputItemUnionParam{
+				OfInputText: &responses.ResponseInputTextContentParam{Text: note},
+			})
+		}
+
+		for _, img := range sent {
+			items = append(items, responses.ResponseFunctionCallOutputItemUnionParam{
+				OfInputImage: &responses.ResponseInputImageContentParam{ImageURL: param.NewOpt(toolimage.DataURL(img))},
+			})
+		}
+
+		output.OfResponseFunctionCallOutputItemArray = items
+	} else {
+		output.OfString = param.NewOpt(strings.Join(append([]string{string(part.Result)}, notes...), "\n"))
+	}
 
 	functionOutput := &responses.ResponseInputItemFunctionCallOutputParam{
 		CallID: part.ID,
-		Output: responses.ResponseInputItemFunctionCallOutputOutputUnionParam{
-			OfString: param.NewOpt(output),
-		},
-		Type: constant.FunctionCallOutput(""),
+		Output: output,
+		Type:   constant.FunctionCallOutput(""),
 	}
 
 	return responses.ResponseInputItemUnionParam{
@@ -240,26 +297,71 @@ func (*RequestMapper) mapToolResponseMessage(part *llm.ToolResponsePart) (respon
 	}, nil
 }
 
-// mapReasoningMessage converts a reasoning part to a reasoning input item.
-func (*RequestMapper) mapReasoningMessage(part *llm.ReasoningPart) (responses.ResponseInputItemUnionParam, error) {
-	if part == nil {
-		return responses.ResponseInputItemUnionParam{}, errors.New("nil ReasoningPart")
+// appendReasoningItem adds a reasoning part to items as part of the
+// reasoning item OpenAI issued: a part whose item ID matches the reasoning
+// item just before it joins that item as its next summary. OpenAI looks a
+// replayed reasoning item up by ID, so the ID must be the issued one, and a
+// part with no item ID (for example another provider's thinking) has nothing
+// to reference and is skipped.
+func appendReasoningItem(items []responses.ResponseInputItemUnionParam, part *llm.ReasoningPart) []responses.ResponseInputItemUnionParam {
+	id := reasoningItemID(part)
+	if id == "" {
+		return items
+	}
+
+	summaries := []responses.ResponseReasoningItemSummaryParam{}
+	if part.Text != "" {
+		summaries = append(summaries, responses.ResponseReasoningItemSummaryParam{
+			Text: part.Text,
+			Type: constant.SummaryText(""),
+		})
+	}
+
+	if last := len(items) - 1; last >= 0 && items[last].OfReasoning != nil && items[last].OfReasoning.ID == id {
+		items[last].OfReasoning.Summary = append(items[last].OfReasoning.Summary, summaries...)
+		if part.Signature != "" && !items[last].OfReasoning.EncryptedContent.Valid() {
+			items[last].OfReasoning.EncryptedContent = param.NewOpt(part.Signature)
+		}
+
+		return items
 	}
 
 	reasoning := &responses.ResponseReasoningItemParam{
-		ID:   part.ID,
-		Type: constant.Reasoning(""),
-		Summary: []responses.ResponseReasoningItemSummaryParam{
-			{
-				Text: part.Text,
-				Type: constant.SummaryText(""),
-			},
-		},
+		ID:      id,
+		Type:    constant.Reasoning(""),
+		Summary: summaries,
+	}
+	if part.Signature != "" {
+		reasoning.EncryptedContent = param.NewOpt(part.Signature)
 	}
 
-	return responses.ResponseInputItemUnionParam{
-		OfReasoning: reasoning,
-	}, nil
+	return append(items, responses.ResponseInputItemUnionParam{OfReasoning: reasoning})
+}
+
+// reasoningItemID returns the ID of the reasoning item a part came from.
+// Sessions saved before parts kept the item ID hold "<item id>-<summary
+// index>"; the suffix is dropped when it matches the part's recorded index.
+func reasoningItemID(part *llm.ReasoningPart) string {
+	if idx, ok := summaryIndex(part.Metadata[reasoningMetadataSummaryIndex]); ok {
+		return strings.TrimSuffix(part.ID, "-"+strconv.Itoa(idx))
+	}
+
+	return part.ID
+}
+
+// summaryIndex reads a summary index recorded in memory (int, int64) or
+// read back from JSON (float64).
+func summaryIndex(v any) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case int64:
+		return int(n), true
+	case float64:
+		return int(n), n == float64(int(n))
+	default:
+		return 0, false
+	}
 }
 
 // mapResponseFormat converts unified ResponseFormat to OpenAI Responses API format.
@@ -337,32 +439,23 @@ func (rm *RequestMapper) mapToolDefinitions(tools []llm.ToolDefinition) ([]respo
 	apiTools := make([]responses.ToolUnionParam, 0, len(tools))
 
 	for _, tool := range tools {
-		// Parse the parameters JSON schema
-		var parametersMap map[string]any
-		if len(tool.Parameters) > 0 {
-			err := json.Unmarshal(tool.Parameters, &parametersMap)
-			if err != nil {
-				return nil, fmt.Errorf("invalid parameters JSON for tool %s: %w", tool.Name, err)
-			}
-		} else {
-			// If no parameters provided, use an empty object schema
-			parametersMap = map[string]any{
-				"type":       "object",
-				"properties": map[string]any{},
-			}
+		parametersMap, err := jsonschema.DecodeToolParameters(tool.Parameters, rm.optionalToolArguments)
+		if err != nil {
+			return nil, fmt.Errorf("invalid parameters JSON for tool %s: %w", tool.Name, err)
 		}
 
-		// Apply OpenAI schema transformation to ensure compatibility
-		// This ensures all properties are marked as required and uses union types for optional fields
-		adaptedSchema := rm.schemaMapper.AdaptSchemaForOpenAI(parametersMap)
+		if !rm.optionalToolArguments {
+			parametersMap = rm.schemaMapper.AdaptSchemaForOpenAI(parametersMap)
+		}
 
 		// Create function tool parameter
 		functionTool := &responses.FunctionToolParam{
 			Type:        constant.Function(""),
 			Name:        tool.Name,
 			Description: param.NewOpt(tool.Description),
-			Parameters:  adaptedSchema,      // Use the OpenAI-adapted schema
-			Strict:      param.NewOpt(true), // Enable strict parameter validation for reliability
+			Parameters:  parametersMap,
+			// If omitted, Responses can infer strict mode from the schema and make optional arguments required.
+			Strict: param.NewOpt(!rm.optionalToolArguments),
 		}
 
 		// Create the tool union parameter with the function variant

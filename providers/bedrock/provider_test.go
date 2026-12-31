@@ -170,8 +170,14 @@ func TestLookupModel(t *testing.T) {
 			wantDef: ModelClaudeSonnet5Global,
 		},
 		{
-			name:   "Sonnet 5 eu profile is not published yet",
-			input:  "eu." + ModelClaudeSonnet5,
+			name:    "Sonnet 5 EU profile is its own entry",
+			input:   ModelClaudeSonnet5EU,
+			wantOK:  true,
+			wantDef: ModelClaudeSonnet5EU,
+		},
+		{
+			name:   "Sonnet 5 India profile is not offered",
+			input:  "in." + ModelClaudeSonnet5,
 			wantOK: false,
 		},
 		{
@@ -469,7 +475,7 @@ func TestNewModel_SupportedModels(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, model)
 			assert.Equal(t, tt.modelName, model.Name())
-			assert.Equal(t, "aws.bedrock", model.Provider())
+			assert.Equal(t, llm.ProviderID("aws.bedrock"), model.Provider())
 		})
 	}
 }
@@ -557,7 +563,8 @@ func TestNewModel_ClaudeOpus5Routing(t *testing.T) {
 		wantID    string
 		wantErr   bool
 	}{
-		{"bare defaults to US", "", ModelClaudeOpus5, ModelClaudeOpus5US, false},
+		// An unset region skips the family table; "us" is InferenceProfileRegion's fallback.
+		{"bare with unset region falls back to US", "", ModelClaudeOpus5, ModelClaudeOpus5US, false},
 		{"bare from US", "us-east-1", ModelClaudeOpus5, ModelClaudeOpus5US, false},
 		{"bare from Canada Central", "ca-central-1", ModelClaudeOpus5, ModelClaudeOpus5US, false},
 		{"bare from Calgary", "ca-west-1", ModelClaudeOpus5, ModelClaudeOpus5US, false},
@@ -614,11 +621,15 @@ func TestNewModel_ClaudeFable51Routing(t *testing.T) {
 		wantID    string
 		wantErr   bool
 	}{
-		{"bare defaults to US", "", ModelClaudeFable51, ModelClaudeFable51US, false},
+		// An unset region skips the family table; "us" is InferenceProfileRegion's fallback.
+		{"bare with unset region falls back to US", "", ModelClaudeFable51, ModelClaudeFable51US, false},
 		{"bare from US", "us-east-1", ModelClaudeFable51, ModelClaudeFable51US, false},
 		{"bare from Canada Central", "ca-central-1", ModelClaudeFable51, ModelClaudeFable51US, false},
 		{"bare from EU routes global", "eu-west-1", ModelClaudeFable51, ModelClaudeFable51Global, false},
 		{"bare from Sydney routes global", "ap-southeast-2", ModelClaudeFable51, ModelClaudeFable51Global, false},
+		{"bare from Melbourne routes AU", "ap-southeast-4", ModelClaudeSonnet55, ModelClaudeSonnet55AU, false},
+		{"explicit AU from Tokyo", "ap-northeast-1", ModelClaudeSonnet55AU, "", true},
+		{"explicit AU from US", "us-east-1", ModelClaudeSonnet55AU, "", true},
 		{"bare from Tokyo routes global", "ap-northeast-1", ModelClaudeFable51, ModelClaudeFable51Global, false},
 		{"bare from GovCloud", "us-gov-west-1", ModelClaudeFable51, "", true},
 		{"bare from unknown region", "unknown", ModelClaudeFable51, "", true},
@@ -626,6 +637,63 @@ func TestNewModel_ClaudeFable51Routing(t *testing.T) {
 		{"explicit global from EU", "eu-west-1", ModelClaudeFable51Global, ModelClaudeFable51Global, false},
 		{"explicit US from EU", "eu-west-1", ModelClaudeFable51US, "", true},
 		{"explicit EU is unpublished", "eu-west-1", "eu." + ModelClaudeFable51, "", true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			p := &Provider{client: nil, region: tt.region}
+
+			model, err := p.NewModel(tt.modelName)
+			if tt.wantErr {
+				require.Error(t, err)
+
+				return
+			}
+
+			require.NoError(t, err)
+
+			m, ok := model.(*Model)
+			require.True(t, ok)
+			assert.Equal(t, tt.wantID, m.config.APIModelID)
+		})
+	}
+}
+
+func TestNewModel_ClaudeSonnet55Routing(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		region    string
+		modelName string
+		wantID    string
+		wantErr   bool
+	}{
+		// An unset region skips the family table; "us" is InferenceProfileRegion's fallback.
+		{"bare with unset region falls back to US", "", ModelClaudeSonnet55, ModelClaudeSonnet55US, false},
+		{"bare from US", "us-east-1", ModelClaudeSonnet55, ModelClaudeSonnet55US, false},
+		{"bare from Calgary", "ca-west-1", ModelClaudeSonnet55, ModelClaudeSonnet55US, false},
+		{"bare from EU", "eu-west-1", ModelClaudeSonnet55, ModelClaudeSonnet55EU, false},
+		{"bare from Zurich", "eu-central-2", ModelClaudeSonnet55, ModelClaudeSonnet55EU, false},
+		{"bare from Sydney routes AU", "ap-southeast-2", ModelClaudeSonnet55, ModelClaudeSonnet55AU, false},
+		{"bare from Melbourne routes AU", "ap-southeast-4", ModelClaudeSonnet55, ModelClaudeSonnet55AU, false},
+		{"explicit AU from Tokyo", "ap-northeast-1", ModelClaudeSonnet55AU, "", true},
+		{"explicit AU from US", "us-east-1", ModelClaudeSonnet55AU, "", true},
+		{"bare from Tokyo routes JP", "ap-northeast-1", ModelClaudeSonnet55, ModelClaudeSonnet55JP, false},
+		{"bare from Osaka routes JP", "ap-northeast-3", ModelClaudeSonnet55, ModelClaudeSonnet55JP, false},
+		{"bare from Seoul routes global", "ap-northeast-2", ModelClaudeSonnet55, ModelClaudeSonnet55Global, false},
+		{"bare from GovCloud", "us-gov-west-1", ModelClaudeSonnet55, "", true},
+		{"bare from unknown region", "unknown", ModelClaudeSonnet55, "", true},
+		{"explicit US from US", "us-east-1", ModelClaudeSonnet55US, ModelClaudeSonnet55US, false},
+		{"explicit EU from EU", "eu-west-1", ModelClaudeSonnet55EU, ModelClaudeSonnet55EU, false},
+		{"explicit global from US", "us-east-1", ModelClaudeSonnet55Global, ModelClaudeSonnet55Global, false},
+		{"explicit US from EU", "eu-west-1", ModelClaudeSonnet55US, "", true},
+		{"explicit EU from US", "us-east-1", ModelClaudeSonnet55EU, "", true},
+		{"explicit AU from Sydney", "ap-southeast-2", "au." + ModelClaudeSonnet55, ModelClaudeSonnet55AU, false},
+		{"explicit JP from Tokyo", "ap-northeast-1", "jp." + ModelClaudeSonnet55, ModelClaudeSonnet55JP, false},
+		{"explicit JP from US", "us-east-1", ModelClaudeSonnet55JP, "", true},
 	}
 
 	for _, tt := range tests {
@@ -1302,7 +1370,7 @@ func TestModelsDiscovery(t *testing.T) {
 	assert.NotEmpty(t, models)
 
 	for _, m := range models {
-		assert.Equal(t, "aws.bedrock", m.Provider())
+		assert.Equal(t, llm.ProviderID("aws.bedrock"), m.Provider())
 		assert.NotEmpty(t, m.ID)
 		assert.NotEmpty(t, m.DisplayName)
 		assert.Positive(t, m.Constraints.MaxInputTokens,
@@ -1326,7 +1394,7 @@ func TestModelsDiscovery_ProviderDataSharingMetadata(t *testing.T) {
 		metadataByName[m.ID] = m.Attributes
 	}
 
-	for _, name := range []string{ModelClaudeFable51Global, ModelClaudeFable51US, ModelClaudeFable5Global, ModelClaudeFable5US, ModelClaudeFable5EU} {
+	for _, name := range []string{ModelClaudeFable52Global, ModelClaudeFable52US, ModelClaudeOpus56Global, ModelClaudeOpus56US, ModelClaudeFable51Global, ModelClaudeFable51US, ModelClaudeFable5Global, ModelClaudeFable5US, ModelClaudeFable5EU} {
 		assert.Equal(t, "true", metadataByName[name][ModelMetadataRequiresProviderDataSharing])
 	}
 
@@ -1341,7 +1409,11 @@ func TestModelsDiscovery_InferenceGeoMetadata(t *testing.T) {
 
 	for _, m := range Catalog().All() {
 		prefix, _, _ := strings.Cut(m.ID, ".")
-		if _, isProfile := profileLabels[prefix]; isProfile {
+		_, isProfile := profileLabels[prefix]
+		// A profile NewModel doesn't recognise as one would get a second prefix.
+		assert.Equal(t, isProfile, hasRegionPrefix(m.ID), "offering %s: profile labels and routing prefixes disagree", m.ID)
+
+		if isProfile {
 			assert.Equal(t, prefix, m.Attributes[ModelMetadataInferenceGeo], "offering %s", m.ID)
 		} else {
 			assert.NotContains(t, m.Attributes, ModelMetadataInferenceGeo, "offering %s", m.ID)
@@ -1412,6 +1484,13 @@ func TestRequestMapper_ResponseFormat(t *testing.T) {
 			},
 		})
 		require.NoError(t, err)
+		assert.Nil(t, in.AdditionalModelRequestFields, "Claude must not receive OpenAI strict fields")
+
+		stream, err := rm.ToConverseStreamInput(&llm.Request{
+			ResponseFormat: &llm.ResponseFormat{Type: llm.ResponseFormatJSONSchema, JSONSchema: &llm.JSONSchema{Name: "person", Schema: []byte(schema)}},
+		})
+		require.NoError(t, err, "Claude streaming schemas are not subject to the GPT-6 restriction")
+		assert.Equal(t, in.OutputConfig, stream.OutputConfig)
 		require.NotNil(t, in.OutputConfig)
 		require.NotNil(t, in.OutputConfig.TextFormat)
 		assert.Equal(t, types.OutputFormatTypeJsonSchema, in.OutputConfig.TextFormat.Type)
@@ -1419,6 +1498,8 @@ func TestRequestMapper_ResponseFormat(t *testing.T) {
 		member, ok := in.OutputConfig.TextFormat.Structure.(*types.OutputFormatStructureMemberJsonSchema)
 		require.True(t, ok)
 		assert.JSONEq(t, adapted, aws.ToString(member.Value.Schema))
+		assert.Equal(t, "person", aws.ToString(member.Value.Name))
+		assert.Nil(t, member.Value.Description)
 	})
 
 	t.Run("streaming input carries the same format", func(t *testing.T) {
@@ -1455,4 +1536,53 @@ func TestRequestMapper_ResponseFormat(t *testing.T) {
 		})
 		require.ErrorIs(t, err, llm.ErrUnsupportedFeature)
 	})
+}
+
+// AWS requires strict in additionalModelRequestFields as well as outputConfig.
+// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-1-sol.html
+func TestRequestMapper_OpenAISchemaStrict(t *testing.T) {
+	t.Parallel()
+
+	for _, id := range []string{ModelGPT6AstraGlobal, ModelGPT6AstraUS, ModelGPT6SolGlobal, ModelGPT6SolUS, ModelGPT61SolGlobal, ModelGPT61SolUS, ModelGPT61TerraGlobal, ModelGPT61TerraUS, ModelGPT6LunaGlobal, ModelGPT6LunaUS} {
+		t.Run(id, func(t *testing.T) {
+			t.Parallel()
+
+			mapper := NewRequestMapper(&Config{APIModelID: id})
+			req := &llm.Request{ResponseFormat: &llm.ResponseFormat{Type: llm.ResponseFormatJSONSchema, JSONSchema: &llm.JSONSchema{Name: "answer", Description: "an answer", Schema: json.RawMessage(`{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}`)}}}
+			in, err := mapper.ToConverseInput(req)
+			require.NoError(t, err)
+			stream, err := mapper.ToConverseStreamInput(req)
+			offering, ok := Catalog().Lookup(id)
+			require.True(t, ok)
+			// GPT-6.1 Sol explicitly documents ConverseStream schema support.
+			if id == ModelGPT61SolGlobal || id == ModelGPT61SolUS {
+				require.NoError(t, err)
+				assert.Equal(t, in.OutputConfig, stream.OutputConfig)
+				payload, err := stream.AdditionalModelRequestFields.MarshalSmithyDocument()
+				require.NoError(t, err)
+				assert.JSONEq(t, `{"text":{"format":{"strict":true}}}`, string(payload))
+				assert.NotContains(t, offering.Attributes, ModelMetadataStructuredOutputStreaming)
+			} else {
+				require.ErrorIs(t, err, llm.ErrUnsupportedFeature)
+				assert.Equal(t, "false", offering.Attributes[ModelMetadataStructuredOutputStreaming])
+			}
+
+			member, ok := in.OutputConfig.TextFormat.Structure.(*types.OutputFormatStructureMemberJsonSchema)
+			require.True(t, ok)
+			assert.Equal(t, "answer", aws.ToString(member.Value.Name))
+			assert.Equal(t, "an answer", aws.ToString(member.Value.Description))
+
+			require.NotNil(t, in.AdditionalModelRequestFields)
+			payload, err := in.AdditionalModelRequestFields.MarshalSmithyDocument()
+			require.NoError(t, err)
+			assert.JSONEq(t, `{"text":{"format":{"strict":true}}}`, string(payload))
+
+			text, err := mapper.ToConverseInput(&llm.Request{ResponseFormat: &llm.ResponseFormat{Type: llm.ResponseFormatText}})
+			require.NoError(t, err)
+			assert.Nil(t, text.AdditionalModelRequestFields)
+
+			_, err = mapper.ToConverseStreamInput(&llm.Request{ResponseFormat: &llm.ResponseFormat{Type: llm.ResponseFormatText}})
+			require.NoError(t, err)
+		})
+	}
 }

@@ -26,17 +26,33 @@ import (
 // These are model family identifiers (non-timestamped). The Anthropic API
 // accepts them directly and resolves to the latest snapshot.
 const (
+	ModelClaudeFable52  = "claude-fable-5-2"
 	ModelClaudeFable51  = "claude-fable-5-1"
 	ModelClaudeFable5   = "claude-fable-5"
+	ModelClaudeOpus56   = "claude-opus-5-6"
+	ModelClaudeOpus55   = "claude-opus-5-5"
 	ModelClaudeOpus5    = "claude-opus-5"
+	ModelClaudeSonnet56 = "claude-sonnet-5-6"
+	ModelClaudeSonnet55 = "claude-sonnet-5-5"
 	ModelClaudeSonnet5  = "claude-sonnet-5"
 	ModelClaudeSonnet46 = "claude-sonnet-4-6"
+
+	// ModelClaudeSonnet45 is Claude Sonnet 4.5.
+	//
+	// Deprecated: Anthropic deprecated Claude Sonnet 4.5 on 2026-09-30; it
+	// retires 2026-11-30. Use [ModelClaudeSonnet55].
 	ModelClaudeSonnet45 = "claude-sonnet-4-5"
+	ModelClaudeHaiku55  = "claude-haiku-5-5"
 	ModelClaudeHaiku45  = "claude-haiku-4-5"
 	ModelClaudeOpus48   = "claude-opus-4-8"
 	ModelClaudeOpus47   = "claude-opus-4-7"
 	ModelClaudeOpus46   = "claude-opus-4-6"
-	ModelClaudeOpus45   = "claude-opus-4-5"
+
+	// ModelClaudeOpus45 is Claude Opus 4.5.
+	//
+	// Deprecated: Anthropic deprecated Claude Opus 4.5 on 2026-11-23; it
+	// retires 2027-01-22. Use [ModelClaudeOpus55].
+	ModelClaudeOpus45 = "claude-opus-4-5"
 
 	// ModelClaudeOpus41 is Claude Opus 4.1.
 	//
@@ -78,8 +94,11 @@ const (
 	SpeedFast     = llm.SpeedFast
 )
 
+// ProviderName is the catalog key Provider.Name() returns; see pricing.ProviderKey.
+const ProviderName = "anthropic"
+
 var catalogOnce = sync.OnceValue(func() *catalog.Catalog {
-	return catalog.MustNew("anthropic", entries())
+	return catalog.MustNew(ProviderName, entries())
 })
 
 // Catalog returns the validated Anthropic model catalog: every offering
@@ -90,11 +109,12 @@ func Catalog() *catalog.Catalog {
 	return catalogOnce()
 }
 
-// claudeCaps is the capability set shared by every catalogued Claude
-// model. Structured outputs are generally available via
-// output_config.format with a json_schema; JSONMode is false because
-// Anthropic has no schemaless JSON mode. Every catalogued Claude is
-// multimodal-in.
+// claudeCaps is the shared Claude capability set. Structured outputs are
+// generally available via output_config.format with a json_schema; JSONMode is
+// false because Anthropic has no schemaless JSON mode. Every catalogued Claude
+// is multimodal-in. Hosted tool search is off here and opted into per entry
+// with claudeCapsWithToolSearch, so a new model fails closed to local discovery
+// until its support is verified.
 var claudeCaps = llm.ModelCapabilities{
 	Streaming:        true,
 	Tools:            true,
@@ -105,12 +125,49 @@ var claudeCaps = llm.ModelCapabilities{
 	Reasoning:        true,
 }
 
+// claudeCapsWithToolSearch marks the models on Anthropic's tool search
+// compatibility list as of 2026-10-26 (Fable 5.2 added 2026-11-12, Opus 5.6
+// 2026-12-24, Sonnet 5.6 2026-12-25): Fable 5.2, Fable 5.1, Fable 5, Opus 5.6,
+// Opus 5.5, Opus 5, Opus 4.8, 4.7, 4.6 and 4.5, Sonnet 5.6, 5.5, 5, 4.6 and 4.5,
+// Haiku 5.5 and 4.5. Opus 4.1 is
+// explicitly unsupported, so it keeps claudeCaps and local discovery:
+// https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool#model-compatibility
+var claudeCapsWithToolSearch = func() llm.ModelCapabilities {
+	caps := claudeCaps
+	caps.ToolSearchProtocol = llm.ToolSearchProtocolAnthropic
+
+	return caps
+}()
+
 // claudeModalities is shared by every catalogued Claude model: text,
 // image, and PDF inputs; text output.
 var claudeModalities = catalog.Modalities{
 	Input:  []catalog.Modality{catalog.ModalityText, catalog.ModalityImage, catalog.ModalityDocument},
 	Output: []catalog.Modality{catalog.ModalityText},
 }
+
+var messagesWireAPIs = []catalog.WireAPI{
+	{Protocol: catalog.WireProtocolAnthropicMessages, Transport: catalog.WireTransportDirect},
+}
+
+// messagesTokenCounting is /v1/messages/count_tokens, which Anthropic
+// documents for every active model:
+// https://platform.claude.com/docs/en/build-with-claude/token-counting
+// Retired models stay empty because the page lists only active ones.
+var messagesTokenCounting = []catalog.WireAPI{
+	{Protocol: catalog.WireProtocolAnthropicMessages, Transport: catalog.WireTransportDirect},
+}
+
+// US-only inference (inference_geo "us") bills every rate of Claude 4.6 and
+// later at 1.1x, brackets and fast mode included; pricing selects it from the
+// response's usage.inference_geo. The pricing page prints no US rates, so the
+// override cards below are estimated at 1.1x the printed ones, per
+// https://platform.claude.com/docs/en/about-claude/pricing#data-residency-pricing
+// (read 2026-11-02).
+var (
+	usInferenceGeo     = pricing.Selector{Region: "us"}
+	fastUSInferenceGeo = pricing.Selector{Speed: SpeedFast, Region: "us"}
+)
 
 // entries returns the authored Anthropic catalog.
 //
@@ -127,11 +184,67 @@ var claudeModalities = catalog.Modalities{
 // failure stays explainable.
 func entries() []catalog.Entry {
 	return []catalog.Entry{
+		//nolint:dupl // same entry shape as Opus 5.5, different published rates
 		{
-			ID:           ModelClaudeFable51,
-			Model:        catalog.ModelClaudeFable51,
-			Capabilities: claudeCaps,
+			ID:            ModelClaudeFable52,
+			Model:         catalog.ModelClaudeFable52,
+			WireAPIs:      messagesWireAPIs,
+			TokenCounting: messagesTokenCounting,
+			// On the tool search compatibility list at
+			// https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool
+			// (read 2026-11-12).
+			Capabilities: claudeCapsWithToolSearch,
 			Modalities:   claudeModalities,
+			Constraints: llm.ModelConstraints{
+				MaxInputTokens:  1000000, // 1M context window
+				MaxOutputTokens: 128000,  // 128K output tokens
+				// Adaptive thinking is always on, forced tool_choice returns
+				// 400, and temperature, top_p and top_k must be omitted, per
+				// https://platform.claude.com/docs/en/models/fable-5-2/overview
+				// (read 2026-11-12). Fast mode is offered.
+				SupportedParams: []string{"max_tokens", "reasoning_effort", "speed"},
+			},
+			Reasoning: catalog.ReasoningSupport{
+				// All five levels; the API default is high, per
+				// https://platform.claude.com/docs/en/build-with-claude/effort.
+				Efforts:  []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh, ReasoningEffortXHigh, ReasoningEffortMax},
+				Adaptive: true,
+				// Replayed thinking must keep an unchanged prefix; see
+				// platform.claude.com/docs/en/build-with-claude/preserved-thinking.
+				ThinkingPrefixCheck: true,
+			},
+			Speeds: []Speed{SpeedStandard, SpeedFast},
+			// Released November 9, 2026 on the model page; retirement floor
+			// "Not sooner than November 9, 2027" on the model-deprecations page
+			// (read 2026-11-12).
+			Life: catalog.Lifecycle{
+				Available: catalog.MustDate("2026-11-09"),
+			},
+			// Rates from https://platform.claude.com/docs/en/about-claude/pricing
+			// (read 2026-11-12): cache hits are 0.025x base input. Fast mode is
+			// $16/$80 across the full window, with the cache multipliers applied
+			// on top, as the page says.
+			Pricing: pricing.FlatInfoFromRates(
+				pricing.NewRates(8.00, 40.00, 0.20).WithCacheCreation(10.00, 16.00, 0),
+			).WithOverride(
+				pricing.Selector{Speed: SpeedFast},
+				pricing.RateCard{
+					Base: pricing.NewRates(16.00, 80.00, 0.40).
+						WithCacheCreation(20.00, 32.00, 0),
+				},
+			).WithOverride(usInferenceGeo, pricing.RateCard{
+				Base: pricing.NewRates(8.80, 44.00, 0.22).WithCacheCreation(11.00, 17.60, 0),
+			}).WithOverride(fastUSInferenceGeo, pricing.RateCard{
+				Base: pricing.NewRates(17.60, 88.00, 0.44).WithCacheCreation(22.00, 35.20, 0),
+			}),
+		},
+		{
+			ID:            ModelClaudeFable51,
+			Model:         catalog.ModelClaudeFable51,
+			WireAPIs:      messagesWireAPIs,
+			TokenCounting: messagesTokenCounting,
+			Capabilities:  claudeCapsWithToolSearch,
+			Modalities:    claudeModalities,
 			Constraints: llm.ModelConstraints{
 				MaxInputTokens:  1000000, // 1M context window
 				MaxOutputTokens: 128000,  // 128K output tokens
@@ -143,6 +256,9 @@ func entries() []catalog.Entry {
 			Reasoning: catalog.ReasoningSupport{
 				Efforts:  []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh, ReasoningEffortXHigh, ReasoningEffortMax},
 				Adaptive: true,
+				// Replayed thinking must keep an unchanged prefix; see
+				// platform.claude.com/docs/en/build-with-claude/preserved-thinking.
+				ThinkingPrefixCheck: true,
 			},
 			Life: catalog.Lifecycle{
 				Available: catalog.MustDate("2026-09-01"),
@@ -152,13 +268,17 @@ func entries() []catalog.Entry {
 			// prices Fable 5.1 hits at 0.025x base input ($0.25/MTok).
 			Pricing: pricing.FlatInfoFromRates(
 				pricing.NewRates(10.00, 50.00, 0.25).WithCacheCreation(12.50, 20.00, 0),
-			),
+			).WithOverride(usInferenceGeo, pricing.RateCard{
+				Base: pricing.NewRates(11.00, 55.00, 0.275).WithCacheCreation(13.75, 22.00, 0),
+			}),
 		},
 		{
-			ID:           ModelClaudeFable5,
-			Model:        catalog.ModelClaudeFable5,
-			Capabilities: claudeCaps,
-			Modalities:   claudeModalities,
+			ID:            ModelClaudeFable5,
+			Model:         catalog.ModelClaudeFable5,
+			WireAPIs:      messagesWireAPIs,
+			TokenCounting: messagesTokenCounting,
+			Capabilities:  claudeCapsWithToolSearch,
+			Modalities:    claudeModalities,
 			Constraints: llm.ModelConstraints{
 				MaxInputTokens:  1000000, // 1M context window
 				MaxOutputTokens: 128000,  // 128K output tokens
@@ -172,20 +292,114 @@ func entries() []catalog.Entry {
 				Adaptive: true,
 			},
 			Life: catalog.Lifecycle{
-				Available: catalog.MustDate("2026-06-07"),
+				Available: catalog.MustDate("2026-06-09"),
 			},
 			// Flat across the full 1M window: Claude 4.6 and later bill long
 			// context at standard rates. Cache rates derived from Anthropic's
 			// multipliers (5m-write = 1.25x input, 1h-write = 2x, read = 0.10x).
 			Pricing: pricing.FlatInfoFromRates(
 				pricing.NewRates(10.00, 50.00, 1.00).WithCacheCreation(12.50, 20.00, 0),
-			),
+			).WithOverride(usInferenceGeo, pricing.RateCard{
+				Base: pricing.NewRates(11.00, 55.00, 1.10).WithCacheCreation(13.75, 22.00, 0),
+			}),
 		},
 		{
-			ID:           ModelClaudeOpus5,
-			Model:        catalog.ModelClaudeOpus5,
-			Capabilities: claudeCaps,
+			ID:            ModelClaudeOpus56,
+			Model:         catalog.ModelClaudeOpus56,
+			WireAPIs:      messagesWireAPIs,
+			TokenCounting: messagesTokenCounting,
+			// On the tool search compatibility list at
+			// https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool
+			// (read 2026-12-24).
+			Capabilities: claudeCapsWithToolSearch,
 			Modalities:   claudeModalities,
+			Constraints: llm.ModelConstraints{
+				MaxInputTokens:  1000000, // 1M context window
+				MaxOutputTokens: 128000,  // 128K output tokens
+				// Adaptive thinking is always on: thinking.type disabled and
+				// enabled both return 400, as do non-default sampling
+				// parameters and tool_choice "any" and "tool". Fast mode is
+				// not offered on the Claude API: the fast-mode page lists Opus
+				// 5.6 only on Claude Models on Google Cloud, per
+				// https://platform.claude.com/docs/en/build-with-claude/fast-mode
+				// (read 2026-12-24).
+				SupportedParams: []string{"max_tokens", "reasoning_effort"},
+			},
+			Reasoning: catalog.ReasoningSupport{
+				// All five levels; the API default is medium, per
+				// https://platform.claude.com/docs/en/build-with-claude/effort.
+				Efforts:  []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh, ReasoningEffortXHigh, ReasoningEffortMax},
+				Adaptive: true,
+				// Listed on platform.claude.com/docs/en/build-with-claude/preserved-thinking
+				// (read 2026-12-24).
+				ThinkingPrefixCheck: true,
+			},
+			// Retirement is "Not sooner than December 21, 2027", a floor.
+			Life: catalog.Lifecycle{
+				Available: catalog.MustDate("2026-12-21"),
+			},
+			// platform.claude.com/docs/en/about-claude/pricing (read
+			// 2026-12-24): cache hits on Opus 5.6 are 0.05x base input, as on
+			// Opus 5.5; writes are 1.25x (5m) and 2x (1h).
+			Pricing: pricing.FlatInfoFromRates(
+				pricing.NewRates(4.00, 20.00, 0.20).WithCacheCreation(5.00, 8.00, 0),
+			).WithOverride(usInferenceGeo, pricing.RateCard{
+				Base: pricing.NewRates(4.40, 22.00, 0.22).WithCacheCreation(5.50, 8.80, 0),
+			}),
+		},
+		{
+			ID:            ModelClaudeOpus55,
+			Model:         catalog.ModelClaudeOpus55,
+			WireAPIs:      messagesWireAPIs,
+			TokenCounting: messagesTokenCounting,
+			Capabilities:  claudeCapsWithToolSearch,
+			Modalities:    claudeModalities,
+			Constraints: llm.ModelConstraints{
+				MaxInputTokens:  1000000, // 1M context window
+				MaxOutputTokens: 128000,  // 128K output tokens
+				// Opus 5.5 thinking is adaptive and always on: thinking.type
+				// disabled and enabled both return 400, as do non-default
+				// sampling parameters. tool_choice "any" and "tool" also return
+				// 400; only "auto" and "none" are accepted.
+				SupportedParams: []string{"max_tokens", "reasoning_effort", "speed"},
+			},
+			Reasoning: catalog.ReasoningSupport{
+				// All five levels; the API default is medium.
+				Efforts:  []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh, ReasoningEffortXHigh, ReasoningEffortMax},
+				Adaptive: true,
+				// Replayed thinking must keep an unchanged prefix; see
+				// platform.claude.com/docs/en/build-with-claude/preserved-thinking.
+				ThinkingPrefixCheck: true,
+			},
+			Speeds: []Speed{SpeedStandard, SpeedFast},
+			Life: catalog.Lifecycle{
+				Available: catalog.MustDate("2026-09-22"),
+			},
+			// platform.claude.com/docs/en/about-claude/pricing: cache hits on
+			// Opus 5.5 are 0.05x base input, not the usual 0.10x; writes keep
+			// 1.25x (5m) and 2x (1h). Fast mode is $8/$40 across the full
+			// window, with the same cache multipliers applied on top.
+			Pricing: pricing.FlatInfoFromRates(
+				pricing.NewRates(4.00, 20.00, 0.20).WithCacheCreation(5.00, 8.00, 0),
+			).WithOverride(
+				pricing.Selector{Speed: SpeedFast},
+				pricing.RateCard{
+					Base: pricing.NewRates(8.00, 40.00, 0.40).
+						WithCacheCreation(10.00, 16.00, 0),
+				},
+			).WithOverride(usInferenceGeo, pricing.RateCard{
+				Base: pricing.NewRates(4.40, 22.00, 0.22).WithCacheCreation(5.50, 8.80, 0),
+			}).WithOverride(fastUSInferenceGeo, pricing.RateCard{
+				Base: pricing.NewRates(8.80, 44.00, 0.44).WithCacheCreation(11.00, 17.60, 0),
+			}),
+		},
+		{
+			ID:            ModelClaudeOpus5,
+			Model:         catalog.ModelClaudeOpus5,
+			WireAPIs:      messagesWireAPIs,
+			TokenCounting: messagesTokenCounting,
+			Capabilities:  claudeCapsWithToolSearch,
+			Modalities:    claudeModalities,
 			Constraints: llm.ModelConstraints{
 				MaxInputTokens:  1000000, // 1M context window
 				MaxOutputTokens: 128000,  // 128K output tokens
@@ -210,79 +424,178 @@ func entries() []catalog.Entry {
 					Base: pricing.NewRates(10.00, 50.00, 1.00).
 						WithCacheCreation(12.50, 20.00, 0),
 				},
-			),
+			).WithOverride(usInferenceGeo, pricing.RateCard{
+				Base: pricing.NewRates(5.50, 27.50, 0.55).WithCacheCreation(6.875, 11.00, 0),
+			}).WithOverride(fastUSInferenceGeo, pricing.RateCard{
+				Base: pricing.NewRates(11.00, 55.00, 1.10).WithCacheCreation(13.75, 22.00, 0),
+			}),
 		},
 		{
-			ID:           ModelClaudeOpus48,
-			Model:        catalog.ModelClaudeOpus48,
-			Capabilities: claudeCaps,
-			Modalities:   claudeModalities,
+			ID:            ModelClaudeOpus48,
+			Model:         catalog.ModelClaudeOpus48,
+			WireAPIs:      messagesWireAPIs,
+			TokenCounting: messagesTokenCounting,
+			Capabilities:  claudeCapsWithToolSearch,
+			Modalities:    claudeModalities,
 			Constraints: llm.ModelConstraints{
-				TemperatureRange: [2]float64{0.0, 1.0},
-				MaxInputTokens:   1000000, // 1M context window
-				MaxOutputTokens:  128000,  // 128K output tokens
+				MaxInputTokens:  1000000, // 1M context window
+				MaxOutputTokens: 128000,  // 128K output tokens
 				// Opus 4.8 rejects thinking.type.enabled — thinking budget is not
-				// user-controllable. Use adaptive thinking + effort to bias
-				// reasoning depth.
-				SupportedParams: []string{"temperature", "top_p", "top_k", "max_tokens", "reasoning_effort", "speed"},
+				// user-controllable — and returns 400 for non-default sampling
+				// parameters (Claude 4.7 and later, per the model-deprecations
+				// API parameter table). Use adaptive thinking + effort to bias
+				// reasoning depth. Fast mode was removed on November 30, 2026:
+				// speed:"fast" now returns an error, per
+				// https://platform.claude.com/docs/en/release-notes/overview and
+				// https://platform.claude.com/docs/en/build-with-claude/fast-mode
+				// (read 2026-12-07).
+				SupportedParams: []string{"max_tokens", "reasoning_effort"},
 			},
 			Reasoning: catalog.ReasoningSupport{
 				Efforts:  []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh, ReasoningEffortXHigh, ReasoningEffortMax},
 				Adaptive: true,
 			},
-			Speeds: []Speed{SpeedStandard, SpeedFast},
 			Life: catalog.Lifecycle{
 				Available: catalog.MustDate("2026-05-28"),
 			},
+			// Rates from https://platform.claude.com/docs/en/about-claude/pricing
+			// (read 2026-12-07); its fast mode table no longer lists Opus 4.8.
 			Pricing: pricing.FlatInfoFromRates(
 				pricing.NewRates(5.00, 25.00, 0.50).WithCacheCreation(6.25, 10.00, 0),
-			).WithOverride(
-				pricing.Selector{Speed: SpeedFast},
-				pricing.RateCard{
-					// Fast mode is flat across the full window, including
-					// requests over 200K input tokens.
-					Base: pricing.NewRates(10.00, 50.00, 1.00).
-						WithCacheCreation(12.50, 20.00, 0),
-				},
-			),
+			).WithOverride(usInferenceGeo, pricing.RateCard{
+				Base: pricing.NewRates(5.50, 27.50, 0.55).WithCacheCreation(6.875, 11.00, 0),
+			}),
 		},
 		{
-			ID:           ModelClaudeOpus47,
-			Model:        catalog.ModelClaudeOpus47,
-			Capabilities: claudeCaps,
-			Modalities:   claudeModalities,
+			ID:            ModelClaudeOpus47,
+			Model:         catalog.ModelClaudeOpus47,
+			WireAPIs:      messagesWireAPIs,
+			TokenCounting: messagesTokenCounting,
+			Capabilities:  claudeCapsWithToolSearch,
+			Modalities:    claudeModalities,
 			Constraints: llm.ModelConstraints{
-				TemperatureRange: [2]float64{0.0, 1.0},
-				MaxInputTokens:   1000000, // 1M context window
-				MaxOutputTokens:  128000,  // 128K output tokens
+				MaxInputTokens:  1000000, // 1M context window
+				MaxOutputTokens: 128000,  // 128K output tokens
 				// Opus 4.7 rejects thinking.type.enabled — thinking budget is not
-				// user-controllable. Use adaptive thinking + effort to bias
-				// reasoning depth.
-				SupportedParams: []string{"temperature", "top_p", "top_k", "max_tokens", "reasoning_effort", "speed"},
+				// user-controllable — and returns 400 for non-default sampling
+				// parameters (Claude 4.7 and later, per the model-deprecations
+				// API parameter table). Use adaptive thinking + effort to bias
+				// reasoning depth. Fast mode is not offered: the fast-mode page
+				// lists only Fable 5.2, Mythos 5.2, Opus 5.5 and Opus 5, and a
+				// request to any other model returns an error, per
+				// https://platform.claude.com/docs/en/build-with-claude/fast-mode
+				// (read 2026-12-14).
+				SupportedParams: []string{"max_tokens", "reasoning_effort"},
 			},
 			Reasoning: catalog.ReasoningSupport{
 				Efforts:  []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh, ReasoningEffortXHigh, ReasoningEffortMax},
 				Adaptive: true,
 			},
 			Life: catalog.Lifecycle{
-				Available: catalog.MustDate("2026-04-14"),
+				Available: catalog.MustDate("2026-04-16"),
 			},
 			Pricing: pricing.FlatInfoFromRates(
 				pricing.NewRates(5.00, 25.00, 0.50).WithCacheCreation(6.25, 10.00, 0),
-			),
+			).WithOverride(usInferenceGeo, pricing.RateCard{
+				Base: pricing.NewRates(5.50, 27.50, 0.55).WithCacheCreation(6.875, 11.00, 0),
+			}),
 		},
 		{
-			ID:           ModelClaudeSonnet5,
-			Model:        catalog.ModelClaudeSonnet5,
-			Capabilities: claudeCaps,
+			ID:            ModelClaudeSonnet56,
+			Model:         catalog.ModelClaudeSonnet56,
+			WireAPIs:      messagesWireAPIs,
+			TokenCounting: messagesTokenCounting,
+			// On the tool search compatibility list at
+			// https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool
+			// (read 2026-12-25).
+			Capabilities: claudeCapsWithToolSearch,
 			Modalities:   claudeModalities,
 			Constraints: llm.ModelConstraints{
-				TemperatureRange: [2]float64{0.0, 1.0},
-				MaxInputTokens:   1000000, // 1M context window
-				MaxOutputTokens:  128000,  // 128K output tokens
+				MaxInputTokens:  1000000, // 1M context window
+				MaxOutputTokens: 128000,  // 128K output tokens
+				// Adaptive thinking is always on: thinking.type disabled,
+				// between_tools and enabled all return 400, as do sampling
+				// parameters and tool_choice "any" and "tool", per the request
+				// requirements at
+				// https://platform.claude.com/docs/en/models/sonnet-5-6/migration-guide
+				// (read 2026-12-25). Fast mode is not offered: the fast-mode page
+				// does not list Sonnet 5.6, per
+				// https://platform.claude.com/docs/en/build-with-claude/fast-mode
+				// (read 2026-12-25).
+				SupportedParams: []string{"max_tokens", "reasoning_effort"},
+			},
+			Reasoning: catalog.ReasoningSupport{
+				// All five levels; the API default is medium, per
+				// https://platform.claude.com/docs/en/build-with-claude/effort.
+				Efforts:  []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh, ReasoningEffortXHigh, ReasoningEffortMax},
+				Adaptive: true,
+				// Listed on platform.claude.com/docs/en/build-with-claude/preserved-thinking
+				// (read 2026-12-25).
+				ThinkingPrefixCheck: true,
+			},
+			// Retirement is "Not sooner than December 21, 2027", a floor.
+			Life: catalog.Lifecycle{
+				Available: catalog.MustDate("2026-12-21"),
+			},
+			// platform.claude.com/docs/en/about-claude/pricing (read
+			// 2026-12-25): cache hits on Sonnet 5.6 are 0.05x base input, as on
+			// Sonnet 5.5; writes are 1.25x (5m) and 2x (1h).
+			Pricing: pricing.FlatInfoFromRates(
+				pricing.NewRates(2.00, 10.00, 0.10).WithCacheCreation(2.50, 4.00, 0),
+			).WithOverride(usInferenceGeo, pricing.RateCard{
+				Base: pricing.NewRates(2.20, 11.00, 0.11).WithCacheCreation(2.75, 4.40, 0),
+			}),
+		},
+		{
+			// Standard cache hits: $0.10/MTok (0.05x input), verified 2026-10-16.
+			// Current rates only; historical usage is not effective-dated.
+			// https://platform.claude.com/docs/en/about-claude/pricing
+			ID:            ModelClaudeSonnet55,
+			Model:         catalog.ModelClaudeSonnet55,
+			WireAPIs:      messagesWireAPIs,
+			TokenCounting: messagesTokenCounting,
+			Capabilities:  claudeCapsWithToolSearch,
+			Modalities:    claudeModalities,
+			Constraints: llm.ModelConstraints{
+				MaxInputTokens:  1000000, // 1M context window
+				MaxOutputTokens: 128000,  // 128K output tokens
+				// Adaptive thinking only; sampling parameters and forced
+				// tool_choice return 400. No fast mode.
+				SupportedParams: []string{"max_tokens", "reasoning_effort"},
+			},
+			Reasoning: catalog.ReasoningSupport{
+				Efforts:  []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh, ReasoningEffortXHigh, ReasoningEffortMax},
+				Adaptive: true,
+				// Replayed thinking must keep an unchanged prefix; see
+				// platform.claude.com/docs/en/build-with-claude/preserved-thinking.
+				ThinkingPrefixCheck: true,
+			},
+			Life: catalog.Lifecycle{
+				Available: catalog.MustDate("2026-09-28"),
+			},
+			Pricing: pricing.FlatInfoFromRates(
+				pricing.NewRates(2.00, 10.00, 0.10).WithCacheCreation(2.50, 4.00, 0),
+			).WithOverride(usInferenceGeo, pricing.RateCard{
+				Base: pricing.NewRates(2.20, 11.00, 0.11).WithCacheCreation(2.75, 4.40, 0),
+			}),
+		},
+		{
+			ID:            ModelClaudeSonnet5,
+			Model:         catalog.ModelClaudeSonnet5,
+			WireAPIs:      messagesWireAPIs,
+			TokenCounting: messagesTokenCounting,
+			// Tool search per the compatibility list at
+			// https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool
+			// (read 2026-10-26).
+			Capabilities: claudeCapsWithToolSearch,
+			Modalities:   claudeModalities,
+			Constraints: llm.ModelConstraints{
+				MaxInputTokens:  1000000, // 1M context window
+				MaxOutputTokens: 128000,  // 128K output tokens
 				// Sonnet 5 shares Opus 4.7's request surface: manual thinking budget
-				// is removed (adaptive thinking + effort instead), no fast mode.
-				SupportedParams: []string{"temperature", "top_p", "top_k", "max_tokens", "reasoning_effort"},
+				// is removed (adaptive thinking + effort instead), non-default
+				// sampling parameters return 400, no fast mode.
+				SupportedParams: []string{"max_tokens", "reasoning_effort"},
 			},
 			Reasoning: catalog.ReasoningSupport{
 				// First Sonnet-tier model with xhigh; supports the full effort range.
@@ -290,21 +603,26 @@ func entries() []catalog.Entry {
 				Adaptive: true,
 			},
 			Life: catalog.Lifecycle{
-				Available: catalog.MustDate("2026-06-29"),
+				Available: catalog.MustDate("2026-06-30"),
 			},
 			// $2/$10 is Sonnet 5's standard price: announced as introductory
 			// through 2026-08-31, but the increase to $3/$15 scheduled for
 			// 2026-09-01 was cancelled. Cache rates from Anthropic's
-			// multipliers (5m-write 1.25x, 1h-write 2x, read 0.10x).
+			// multipliers (5m-write 1.25x, 1h-write 2x, read 0.10x). Sonnet 5.5
+			// instead uses 0.05x reads; its write multipliers are unchanged.
 			Pricing: pricing.FlatInfoFromRates(
 				pricing.NewRates(2.00, 10.00, 0.20).WithCacheCreation(2.50, 4.00, 0),
-			),
+			).WithOverride(usInferenceGeo, pricing.RateCard{
+				Base: pricing.NewRates(2.20, 11.00, 0.22).WithCacheCreation(2.75, 4.40, 0),
+			}),
 		},
 		{
-			ID:           ModelClaudeSonnet46,
-			Model:        catalog.ModelClaudeSonnet46,
-			Capabilities: claudeCaps,
-			Modalities:   claudeModalities,
+			ID:            ModelClaudeSonnet46,
+			Model:         catalog.ModelClaudeSonnet46,
+			WireAPIs:      messagesWireAPIs,
+			TokenCounting: messagesTokenCounting,
+			Capabilities:  claudeCapsWithToolSearch,
+			Modalities:    claudeModalities,
 			Constraints: llm.ModelConstraints{
 				TemperatureRange: [2]float64{0.0, 1.0},
 				MaxInputTokens:   1000000, // 1M context window
@@ -312,7 +630,8 @@ func entries() []catalog.Entry {
 				SupportedParams:  []string{"temperature", "top_p", "top_k", "max_tokens", "reasoning_effort", "thinking_budget"},
 			},
 			Reasoning: catalog.ReasoningSupport{
-				Efforts:  []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh},
+				// max but not xhigh, per platform.claude.com/docs/en/build-with-claude/effort.
+				Efforts:  []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh, ReasoningEffortMax},
 				Adaptive: true,
 				Budget:   true,
 			},
@@ -321,37 +640,101 @@ func entries() []catalog.Entry {
 			},
 			Pricing: pricing.FlatInfoFromRates(
 				pricing.NewRates(3.00, 15.00, 0.30).WithCacheCreation(3.75, 6.00, 0),
-			),
+			).WithOverride(usInferenceGeo, pricing.RateCard{
+				Base: pricing.NewRates(3.30, 16.50, 0.33).WithCacheCreation(4.125, 6.60, 0),
+			}),
 		},
 		{
-			ID:           ModelClaudeSonnet45,
-			Model:        catalog.ModelClaudeSonnet45,
-			Capabilities: claudeCaps,
-			Modalities:   claudeModalities,
+			// The model-deprecations page retires claude-sonnet-4-5-20250929,
+			// the snapshot this alias resolves to, on an exact date (not a
+			// "not sooner than" floor). Bedrock and Vertex keep their own
+			// schedules.
+			ID:            ModelClaudeSonnet45,
+			Model:         catalog.ModelClaudeSonnet45,
+			WireAPIs:      messagesWireAPIs,
+			TokenCounting: messagesTokenCounting,
+			Capabilities:  claudeCapsWithToolSearch,
+			Modalities:    claudeModalities,
 			Constraints: llm.ModelConstraints{
 				TemperatureRange: [2]float64{0.0, 1.0},
 				MaxInputTokens:   200000, // 200K context window
 				MaxOutputTokens:  64000,  // 64K output tokens
-				SupportedParams:  []string{"temperature", "top_p", "top_k", "max_tokens"},
+				SupportedParams:  []string{"temperature", "top_p", "top_k", "max_tokens", "thinking_budget"},
 			},
+			// Thinking "Extended", effort "Not supported", per
+			// https://platform.claude.com/docs/en/models/sonnet-4-5/overview
+			// (read 2026-10-26).
+			Reasoning: catalog.ReasoningSupport{Budget: true},
 			Life: catalog.Lifecycle{
-				Available: catalog.MustDate("2025-09-29"),
+				Available:  catalog.MustDate("2025-09-29"),
+				Deprecated: catalog.MustDate("2026-09-30"),
+				Retires:    catalog.MustDate("2026-11-30"),
+				ReplacedBy: ModelClaudeSonnet55,
 			},
 			Pricing: pricing.FlatInfoFromRates(
 				pricing.NewRates(3.00, 15.00, 0.30).WithCacheCreation(3.75, 6.00, 0),
 			),
 		},
 		{
-			ID:           ModelClaudeHaiku45,
-			Model:        catalog.ModelClaudeHaiku45,
-			Capabilities: claudeCaps,
-			Modalities:   claudeModalities,
+			ID:            ModelClaudeHaiku55,
+			Model:         catalog.ModelClaudeHaiku55,
+			WireAPIs:      messagesWireAPIs,
+			TokenCounting: messagesTokenCounting,
+			Capabilities:  claudeCapsWithToolSearch,
+			Modalities:    claudeModalities,
+			Constraints: llm.ModelConstraints{
+				MaxInputTokens:  1000000, // 1M context window
+				MaxOutputTokens: 128000,  // 128K output tokens
+				// Adaptive thinking only, on by default; a non-default
+				// temperature, top_p or top_k returns 400. No fast mode.
+				SupportedParams: []string{"max_tokens", "reasoning_effort"},
+			},
+			Reasoning: catalog.ReasoningSupport{
+				// All five levels; the API default is medium.
+				Efforts:  []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh, ReasoningEffortXHigh, ReasoningEffortMax},
+				Adaptive: true,
+				// Replayed thinking must keep an unchanged prefix; see
+				// platform.claude.com/docs/en/build-with-claude/preserved-thinking.
+				ThinkingPrefixCheck: true,
+			},
+			Life: catalog.Lifecycle{
+				Available: catalog.MustDate("2026-10-07"),
+			},
+			// platform.claude.com/docs/en/about-claude/pricing: the only Claude
+			// 4.6+ model priced by prompt length. Prompts over 100,000 tokens
+			// pay the higher row for every rate, cache included. Cache rates
+			// keep the standard multipliers (5m 1.25x, 1h 2x, read 0.10x).
+			Pricing: pricing.TieredInfo(
+				pricing.NewRates(0.10, 0.50, 0.01).WithCacheCreation(0.125, 0.20, 0),
+				pricing.Bracket{
+					MinContextTokens: 100_001,
+					Rates:            pricing.NewRates(0.50, 2.50, 0.05).WithCacheCreation(0.625, 1.00, 0),
+				},
+			).WithOverride(usInferenceGeo, pricing.RateCard{
+				Base: pricing.NewRates(0.11, 0.55, 0.011).WithCacheCreation(0.1375, 0.22, 0),
+				Brackets: []pricing.Bracket{{
+					MinContextTokens: 100_001,
+					Rates:            pricing.NewRates(0.55, 2.75, 0.055).WithCacheCreation(0.6875, 1.10, 0),
+				}},
+			}),
+		},
+		{
+			ID:            ModelClaudeHaiku45,
+			Model:         catalog.ModelClaudeHaiku45,
+			WireAPIs:      messagesWireAPIs,
+			TokenCounting: messagesTokenCounting,
+			Capabilities:  claudeCapsWithToolSearch,
+			Modalities:    claudeModalities,
 			Constraints: llm.ModelConstraints{
 				TemperatureRange: [2]float64{0.0, 1.0},
 				MaxInputTokens:   200000, // 200K context window
 				MaxOutputTokens:  64000,  // 64K output tokens
-				SupportedParams:  []string{"temperature", "top_p", "top_k", "max_tokens"},
+				SupportedParams:  []string{"temperature", "top_p", "top_k", "max_tokens", "thinking_budget"},
 			},
+			// Thinking "Extended", effort "Not supported", per
+			// https://platform.claude.com/docs/en/models/haiku-4-5/overview
+			// (read 2026-10-26).
+			Reasoning: catalog.ReasoningSupport{Budget: true},
 			Life: catalog.Lifecycle{
 				Available: catalog.MustDate("2025-10-15"),
 			},
@@ -360,47 +743,67 @@ func entries() []catalog.Entry {
 			),
 		},
 		{
-			ID:           ModelClaudeOpus46,
-			Model:        catalog.ModelClaudeOpus46,
-			Capabilities: claudeCaps,
-			Modalities:   claudeModalities,
+			ID:            ModelClaudeOpus46,
+			Model:         catalog.ModelClaudeOpus46,
+			WireAPIs:      messagesWireAPIs,
+			TokenCounting: messagesTokenCounting,
+			Capabilities:  claudeCapsWithToolSearch,
+			Modalities:    claudeModalities,
 			Constraints: llm.ModelConstraints{
 				TemperatureRange: [2]float64{0.0, 1.0},
 				MaxInputTokens:   1000000, // 1M context window
 				MaxOutputTokens:  128000,  // 128K output tokens
-				SupportedParams:  []string{"temperature", "top_p", "top_k", "max_tokens", "reasoning_effort", "thinking_budget", "speed"},
+				// "Claude Opus 4.6 doesn't support fast mode": a request with the
+				// fast-mode beta header runs at standard speed, per
+				// https://platform.claude.com/docs/en/build-with-claude/fast-mode
+				// (read 2026-12-14), so speed is not offered.
+				SupportedParams: []string{"temperature", "top_p", "top_k", "max_tokens", "reasoning_effort", "thinking_budget"},
 			},
 			Reasoning: catalog.ReasoningSupport{
 				Efforts:  []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh, ReasoningEffortMax},
 				Adaptive: true,
 				Budget:   true,
 			},
-			// Opus 4.6 accepts speed:"fast" but runs at standard speed and
-			// bills at standard rates, so there is no fast-mode override.
-			Speeds: []Speed{SpeedStandard, SpeedFast},
 			Life: catalog.Lifecycle{
-				Available: catalog.MustDate("2026-02-04"),
+				Available: catalog.MustDate("2026-02-05"),
 			},
 			Pricing: pricing.FlatInfoFromRates(
 				pricing.NewRates(5.00, 25.00, 0.50).WithCacheCreation(6.25, 10.00, 0),
-			),
+			).WithOverride(usInferenceGeo, pricing.RateCard{
+				Base: pricing.NewRates(5.50, 27.50, 0.55).WithCacheCreation(6.875, 11.00, 0),
+			}),
 		},
 		{
-			ID:           ModelClaudeOpus45,
-			Model:        catalog.ModelClaudeOpus45,
-			Capabilities: claudeCaps,
-			Modalities:   claudeModalities,
+			ID:            ModelClaudeOpus45,
+			Model:         catalog.ModelClaudeOpus45,
+			WireAPIs:      messagesWireAPIs,
+			TokenCounting: messagesTokenCounting,
+			Capabilities:  claudeCapsWithToolSearch,
+			Modalities:    claudeModalities,
 			Constraints: llm.ModelConstraints{
 				TemperatureRange: [2]float64{0.0, 1.0},
 				MaxInputTokens:   200000, // 200K context window
 				MaxOutputTokens:  64000,  // 64K output tokens
-				SupportedParams:  []string{"temperature", "top_p", "top_k", "max_tokens", "reasoning_effort"},
+				SupportedParams:  []string{"temperature", "top_p", "top_k", "max_tokens", "reasoning_effort", "thinking_budget"},
 			},
+			// Thinking "Extended" per
+			// https://platform.claude.com/docs/en/models/opus-4-5/overview
+			// (read 2026-10-26); effort works alongside budget_tokens.
 			Reasoning: catalog.ReasoningSupport{
 				Efforts: []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh},
+				Budget:  true,
 			},
+			// The model-deprecations page deprecates claude-opus-4-5-20251101,
+			// the snapshot this alias resolves to, on November 23, 2026 and
+			// retires it on an exact date, January 22, 2027, with
+			// claude-opus-5-5 as the recommended replacement
+			// (https://platform.claude.com/docs/en/about-claude/model-deprecations,
+			// read 2026-11-30).
 			Life: catalog.Lifecycle{
-				Available: catalog.MustDate("2025-11-24"),
+				Available:  catalog.MustDate("2025-11-24"),
+				Deprecated: catalog.MustDate("2026-11-23"),
+				Retires:    catalog.MustDate("2027-01-22"),
+				ReplacedBy: ModelClaudeOpus55,
 			},
 			Pricing: pricing.FlatInfoFromRates(
 				pricing.NewRates(5.00, 25.00, 0.50).
@@ -414,6 +817,7 @@ func entries() []catalog.Entry {
 			// explainable.
 			ID:           ModelClaudeOpus41,
 			Model:        catalog.ModelClaudeOpus41,
+			WireAPIs:     messagesWireAPIs,
 			Capabilities: claudeCaps,
 			Modalities:   claudeModalities,
 			Constraints: llm.ModelConstraints{

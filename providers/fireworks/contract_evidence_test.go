@@ -1,0 +1,207 @@
+// Copyright 2026 Redpanda Data, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package fireworks_test
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/redpanda-data/ai-sdk-go/catalog"
+)
+
+type contractRequestOptions struct {
+	UserPrompt           string `json:"user_prompt,omitempty"`
+	CachePrefixBytes     int    `json:"cache_prefix_bytes,omitempty"`
+	CacheSettleMS        int    `json:"cache_settle_ms,omitempty"`
+	MaxOutputTokens      int    `json:"max_output_tokens,omitempty"`
+	ReplyMaxOutputTokens int    `json:"reply_max_output_tokens,omitempty"`
+	ToolResult           string `json:"tool_result,omitempty"`
+	ExpectedToolResult   string `json:"expected_tool_result,omitempty"`
+	CacheProbeID         string `json:"cache_probe_id,omitempty"`
+	CacheRepeatCount     int    `json:"cache_repeat_count,omitempty"`
+	AffinityOverride     string `json:"affinity_override,omitempty"`
+	CacheIsolation       string `json:"cache_isolation,omitempty"`
+	ClaudeSessionID      string `json:"claude_session_id,omitempty"`
+	PromptCacheKey       string `json:"prompt_cache_key,omitempty"`
+	User                 string `json:"user,omitempty"`
+	PerfMetrics          bool   `json:"perf_metrics,omitempty"`
+	FormatProof          bool   `json:"format_proof,omitempty"`
+	AdaptiveProof        bool   `json:"adaptive_proof,omitempty"`
+	ExpectedPlain        string `json:"expected_plain,omitempty"`
+	CacheCrossover       bool   `json:"cache_crossover,omitempty"`
+}
+
+type contractCaptureProvenance struct {
+	TestVersion    int       `json:"test_version"`
+	CapturedAt     time.Time `json:"captured_at"`
+	SDKRevision    string    `json:"sdk_revision"`
+	OriginalFailed bool      `json:"original_failed,omitempty"`
+}
+
+type contractSourceReport struct {
+	Path string `json:"path"`
+	Kind string `json:"kind"`
+}
+
+type contractCacheBranch struct {
+	Model         string               `json:"model"`
+	API           catalog.WireProtocol `json:"api"`
+	Stream        bool                 `json:"stream"`
+	HitObserved   bool                 `json:"hit_observed"`
+	FreshObserved bool                 `json:"fresh_observed"`
+}
+
+func contractCachePrompt(c contractCase, size int) string {
+	var b strings.Builder
+	for n := 0; b.Len() < size; n++ {
+		_, _ = fmt.Fprintf(&b, "Record %04d: cobalt lantern meadow %d; river stone compass %d; library index %d preserves distinct observations.\n", n, n*17, n*23, n*31)
+	}
+
+	probe := c.key()
+	if c.Options.CacheProbeID != "" {
+		probe = c.Options.CacheProbeID
+	}
+
+	return b.String()[:size] + "\nProbe " + probe + ". Reply with exactly OK."
+}
+
+func contractHash(b []byte) string { sum := sha256.Sum256(b); return hex.EncodeToString(sum[:]) }
+func contractReadReport(t *testing.T, path string) contractManifest {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var report contractManifest
+	require.NoError(t, json.Unmarshal(b, &report))
+
+	return report
+}
+
+func contractWriteEvidence(t *testing.T, path string, report contractManifest) {
+	t.Helper()
+
+	b, err := json.MarshalIndent(report, "", "  ")
+	require.NoError(t, err)
+	contractAtomicWrite(t, path, append(b, '\n'))
+}
+
+func contractObserveEvidence(t *testing.T, e *contractEvidence) {
+	t.Helper()
+
+	e.CacheHitObserved = false
+
+	e.FreshInputObserved = false
+	for _, exchange := range e.Exchanges {
+		if exchange.Status != 200 || exchange.ErrorClass != "" || contractControlRejection(e.Case.Feature) {
+			continue
+		}
+
+		if e.Options.CacheCrossover {
+			var body map[string]any
+			require.NoError(t, json.Unmarshal(exchange.Request, &body))
+
+			if body["stream"] != e.Case.Stream {
+				continue
+			}
+		}
+		var r contractResult
+
+		if e.Case.Feature == contractCancel {
+			var final bool
+
+			r, final = contractCancelledUsage(e.Case, exchange)
+			if !final {
+				continue
+			}
+		} else {
+			r = contractParse(t, e.Case, exchange)
+			contractAssertUsage(t, e.Case, r)
+			contractAssertPrice(t, e.Case, r)
+		}
+
+		fresh := r.Input
+		if e.Case.API != catalog.WireProtocolAnthropicMessages {
+			fresh -= r.Cached
+		}
+
+		e.CacheHitObserved = e.CacheHitObserved || r.Cached > 0
+		e.FreshInputObserved = e.FreshInputObserved || fresh > 0
+	}
+}
+
+func contractCacheGaps(t *testing.T, report *contractManifest, cases []contractCase) []contractCacheBranch {
+	t.Helper()
+
+	observed := map[contractCacheBranch]contractCacheBranch{}
+
+	for _, row := range append(append([]contractEvidence{}, report.Evidence...), report.Supplemental...) {
+		e := row
+		if e.Failed || !e.NativeVerified {
+			continue
+		}
+
+		contractObserveEvidence(t, &e)
+		key := contractCacheBranch{Model: e.Case.Model, API: e.Case.API, Stream: e.Case.Stream}
+		value := observed[key]
+		value.Model = key.Model
+		value.API = key.API
+		value.Stream = key.Stream
+		value.HitObserved = value.HitObserved || e.CacheHitObserved
+		value.FreshObserved = value.FreshObserved || e.FreshInputObserved
+		observed[key] = value
+	}
+	var missing []contractCacheBranch
+
+	for _, c := range cases {
+		if c.Feature != contractCacheRepeat {
+			continue
+		}
+
+		key := contractCacheBranch{Model: c.Model, API: c.API, Stream: c.Stream}
+
+		value, ok := observed[key]
+		if !ok {
+			value = key
+		}
+
+		if !value.HitObserved || !value.FreshObserved {
+			missing = append(missing, value)
+		}
+	}
+
+	return missing
+}
+
+func TestFireworksContractNativeReplay(t *testing.T) {
+	t.Parallel()
+
+	report := contractLoadManifest(t)
+	for _, e := range append(append(append([]contractEvidence{}, report.Evidence...), report.Supplemental...), report.Diagnostics...) {
+		t.Run(e.Case.key(), func(t *testing.T) {
+			t.Parallel()
+			require.False(t, e.Failed, "failed recording is not a regression fixture")
+			contractVerifyCrossoverCapture(t, e)
+			contractReplay(t, e, 0)
+			contractReplay(t, e, 3)
+		})
+	}
+}

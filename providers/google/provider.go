@@ -31,32 +31,67 @@ import (
 
 // Provider implements the Google Gemini model provider.
 type Provider struct {
-	APIKey     string
-	BaseURL    string
+	APIKey  string
+	BaseURL string
+	// HTTPClient is the client the caller passed to WithHTTPClient. Requests
+	// go through a copy made when the provider is built, so a later change to
+	// this client doesn't reach them.
 	HTTPClient *http.Client
 	Timeout    time.Duration
 	client     *genai.Client
-	context    context.Context //nolint:containedctx // Context required for Gemini client lifetime management
 }
 
-// Name returns the provider identifier.
-func (*Provider) Name() string {
-	return "gcp.gemini"
+// NewProviderWithClient creates a provider over a genai client the caller
+// built. It takes no API key: whatever authenticates the client is already
+// on it. The provider makes its own copy of client so it can read
+// x-should-retry from error responses and report stream error events that
+// genai would drop. It doesn't change the caller's client.
+func NewProviderWithClient(ctx context.Context, client *genai.Client) (*Provider, error) {
+	if client == nil {
+		return nil, errors.New("genai client is required")
+	}
+
+	if ctx == nil {
+		return nil, errors.New("context is required")
+	}
+
+	// genai drops response headers from its errors, so the header has to be
+	// read in the HTTP client. The same client rewrites data: {"error": ...}
+	// stream events, which genai would otherwise drop. A genai client's HTTP
+	// client can't be replaced after the client is built, so build a new genai
+	// client from the old one's settings with the HTTP client wrapped. The
+	// settings already include an HTTP client, so genai doesn't look for
+	// credentials again.
+	cfg := client.ClientConfig()
+	cfg.HTTPClient = wrapHTTPClient(cfg.HTTPClient)
+
+	// For the Gemini API, genai fills Project and Location from the
+	// GOOGLE_CLOUD_PROJECT and GOOGLE_CLOUD_LOCATION environment variables.
+	// genai refuses to build a client that has those and an API key, so clear
+	// them. The Gemini API doesn't use them or Credentials.
+	if cfg.Backend != genai.BackendVertexAI {
+		cfg.Project, cfg.Location, cfg.Credentials = "", "", nil
+	}
+
+	wrapped, err := genai.NewClient(ctx, &cfg)
+	if err != nil {
+		return nil, fmt.Errorf("rebuild genai client: %w", err)
+	}
+
+	return &Provider{client: wrapped}, nil
 }
 
 // ProviderOption configures a Provider instance using functional options.
 type ProviderOption func(*Provider) error
 
 // NewProvider creates a new Google Gemini provider with the required API key and optional configuration.
-//
-//nolint:contextcheck // Context is intentionally stored for Gemini client operations
 func NewProvider(ctx context.Context, apiKey string, opts ...ProviderOption) (*Provider, error) {
 	if apiKey == "" {
 		return nil, errors.New("API key is required")
 	}
 
 	if ctx == nil {
-		ctx = context.Background()
+		return nil, errors.New("context is required")
 	}
 
 	timeout := 10 * time.Minute
@@ -67,7 +102,6 @@ func NewProvider(ctx context.Context, apiKey string, opts ...ProviderOption) (*P
 			Timeout: timeout,
 		},
 		Timeout: timeout,
-		context: ctx,
 	}
 
 	for _, opt := range opts {
@@ -84,7 +118,7 @@ func NewProvider(ctx context.Context, apiKey string, opts ...ProviderOption) (*P
 
 	// Set HTTPClient if provided
 	if p.HTTPClient != nil {
-		clientConfig.HTTPClient = p.HTTPClient
+		clientConfig.HTTPClient = wrapHTTPClient(p.HTTPClient)
 	}
 
 	// Set BaseURL via HTTPOptions if provided
@@ -102,6 +136,11 @@ func NewProvider(ctx context.Context, apiKey string, opts ...ProviderOption) (*P
 	return p, nil
 }
 
+// Name returns the provider identifier.
+func (*Provider) Name() llm.ProviderID {
+	return ProviderName
+}
+
 // WithBaseURL sets a custom API endpoint for the Google provider.
 func WithBaseURL(url string) ProviderOption {
 	return func(p *Provider) error {
@@ -115,7 +154,9 @@ func WithBaseURL(url string) ProviderOption {
 	}
 }
 
-// WithHTTPClient sets a custom HTTP client for API requests.
+// WithHTTPClient sets a custom HTTP client for API requests. The provider
+// sends requests through a copy of client made at construction, so later
+// changes to client (Timeout, Transport, Jar) don't affect it.
 func WithHTTPClient(client *http.Client) ProviderOption {
 	return func(p *Provider) error {
 		if client == nil {
@@ -167,6 +208,14 @@ func (p *Provider) NewModel(modelName string, opts ...Option) (llm.Model, error)
 		return nil, fmt.Errorf("unsupported model: %s", modelName)
 	}
 
+	return p.NewModelFromOffering(modelName, offering, opts...)
+}
+
+// NewModelFromOffering creates a model from an offering the caller resolved
+// from its own catalog. Requests name modelName, or the WithCustomModelName
+// value when set. The model reports the offering's provider. It reports the
+// offering ID as InvokedModelID when the offering is not Google's.
+func (p *Provider) NewModelFromOffering(modelName string, offering catalog.Offering, opts ...Option) (llm.Model, error) {
 	cfg := &Config{
 		ModelName:   modelName,
 		Constraints: offering.Constraints,
@@ -195,13 +244,19 @@ func (p *Provider) NewModel(modelName string, opts ...Option) (llm.Model, error)
 		return nil, fmt.Errorf("model %s does not support thinking budget %d", modelName, *cfg.ThinkingBudget)
 	}
 
+	responseMapper := NewResponseMapper(offering.ID)
+	responseMapper.reportOffering = offering.Provider() != ProviderName
+
+	requestMapper := NewRequestMapper(cfg)
+	requestMapper.noImageInput = !offering.Capabilities.Vision
+	requestMapper.inlineToolImages = strings.HasPrefix(offering.ID, "gemini-1") || strings.HasPrefix(offering.ID, "gemini-2")
+
 	return &Model{
-		provider:       p,
 		config:         cfg,
 		offering:       offering,
 		client:         p.client,
-		requestMapper:  NewRequestMapper(cfg),
-		responseMapper: NewResponseMapper(offering.ID),
+		requestMapper:  requestMapper,
+		responseMapper: responseMapper,
 	}, nil
 }
 

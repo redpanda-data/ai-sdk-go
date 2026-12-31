@@ -25,6 +25,7 @@ import (
 	"github.com/openai/openai-go/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
@@ -307,6 +308,69 @@ func TestFinishReasonMapping(t *testing.T) {
 
 			result, _ := mapper.mapFinishReason(tt.reason, tt.hasToolCalls)
 			assert.Equal(t, tt.expected, result)
+		})
+	}
+}
+
+func TestNonStrictToolsWire(t *testing.T) {
+	t.Parallel()
+
+	const (
+		schema       = `{"type":"object","properties":{"id":{"type":"integer"},"filter":{"type":"object","properties":{"term":{"type":"string"}}}},"required":["id"]}`
+		strictSchema = `{"type":"object","additionalProperties":false,"properties":{"id":{"type":"integer"},"filter":{"type":["object","null"],"additionalProperties":false,"properties":{"term":{"type":["string","null"]}},"required":["term"]}},"required":["id","filter"]}`
+		empty        = `{"type":"object","properties":{}}`
+		strictEmpty  = `{"type":"object","properties":{},"required":[],"additionalProperties":false}`
+		precise      = `{"type":"object","properties":{"id":{"type":"integer","maximum":9007199254740993}}}`
+	)
+
+	tests := []struct {
+		name           string
+		opts           []Option
+		parameters     string
+		wantParameters string
+		wantStrict     string
+		wantMaximum    string
+	}{
+		{name: "default", parameters: schema, wantParameters: strictSchema, wantStrict: "true"},
+		{name: "opt in", opts: []Option{WithNonStrictTools()}, parameters: schema, wantParameters: schema, wantStrict: "false"},
+		{name: "default without parameters", wantParameters: strictEmpty, wantStrict: "true"},
+		{name: "opt in without parameters", opts: []Option{WithNonStrictTools()}, wantParameters: empty, wantStrict: "false"},
+		{name: "opt in preserves numeric precision", opts: []Option{WithNonStrictTools()}, parameters: precise, wantParameters: precise, wantStrict: "false", wantMaximum: "9007199254740993"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			provider, err := NewProvider("placeholder-key")
+			require.NoError(t, err)
+			model, err := provider.NewModel("custom-model", tt.opts...)
+			require.NoError(t, err)
+
+			m, ok := model.(*Model)
+			require.True(t, ok)
+
+			params, err := m.requestMapper.ToProvider(&llm.Request{
+				Tools: []llm.ToolDefinition{{Name: "lookup", Parameters: json.RawMessage(tt.parameters)}},
+				ResponseFormat: &llm.ResponseFormat{
+					Type:       llm.ResponseFormatJSONSchema,
+					JSONSchema: &llm.JSONSchema{Name: "answer", Schema: json.RawMessage(schema)},
+				},
+			})
+			require.NoError(t, err)
+			body, err := json.Marshal(params)
+			require.NoError(t, err)
+
+			tool := gjson.GetBytes(body, "tools.0.function")
+			assert.Equal(t, tt.wantStrict, tool.Get("strict").Raw)
+			assert.JSONEq(t, tt.wantParameters, tool.Get("parameters").Raw)
+
+			if tt.wantMaximum != "" {
+				assert.Equal(t, tt.wantMaximum, tool.Get("parameters.properties.id.maximum").Raw)
+			}
+
+			format := gjson.GetBytes(body, "response_format.json_schema")
+			assert.Equal(t, "true", format.Get("strict").Raw)
+			assert.JSONEq(t, strictSchema, format.Get("schema").Raw)
 		})
 	}
 }

@@ -215,6 +215,33 @@ func TestTransformOutputMessage_OTelCompliance(t *testing.T) {
 			finishReason: "length",
 			want:         `{"role":"assistant","parts":[{"type":"text","content":"This is a very long response that was cut off..."}],"finish_reason":"length"}`,
 		},
+		{
+			// Claude's omitted-display thinking carries only a signature. The
+			// schema requires content on a reasoning part, and there is no
+			// readable reasoning to record, so the part is left out.
+			name: "signature-only reasoning is omitted",
+			message: llm.NewMessage(llm.RoleAssistant,
+				&llm.ReasoningPart{Signature: "sig-omitted"},
+				&llm.ToolRequestPart{ID: "call_1", Name: "lookup", Arguments: json.RawMessage(`{}`)},
+			),
+			finishReason: "tool_call",
+			want:         `{"role":"assistant","parts":[{"type":"tool_call","name":"lookup","id":"call_1","arguments":{}}],"finish_reason":"tool_call"}`,
+		},
+		{
+			// Redacted thinking carries an encrypted payload and a display
+			// placeholder, not text the model produced, so it is left out too.
+			name: "redacted reasoning is omitted",
+			message: llm.NewMessage(llm.RoleAssistant,
+				&llm.ReasoningPart{
+					Text:      "[redacted thinking]",
+					Signature: "opaque-data",
+					Metadata:  map[string]any{"redacted": true, "redacted_provider": "anthropic"},
+				},
+				llm.NewTextPart("The answer is 4."),
+			),
+			finishReason: "stop",
+			want:         `{"role":"assistant","parts":[{"type":"text","content":"The answer is 4."}],"finish_reason":"stop"}`,
+		},
 	}
 
 	for _, tt := range tests {
@@ -315,6 +342,21 @@ func TestTransformPart_AllTypes(t *testing.T) {
 			want: genai.Part{
 				Type:    "reasoning",
 				Content: "First, I need to consider...",
+			},
+		},
+		{
+			// Hosted tool search is recorded as a tool_search call so the
+			// discovery step shows up in transcripts instead of an empty part.
+			name: "tool search part",
+			part: &llm.ToolSearchPart{
+				Provider: "openai",
+				Data:     json.RawMessage(`{"type":"tool_search_output"}`),
+				Tools:    []string{"jira__create_issue"},
+			},
+			want: genai.Part{
+				Type:      "tool_call",
+				Name:      "tool_search",
+				Arguments: json.RawMessage(`{"provider":"openai","tools":["jira__create_issue"],"data":{"type":"tool_search_output"}}`),
 			},
 		},
 	}

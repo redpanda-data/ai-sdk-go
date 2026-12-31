@@ -22,82 +22,199 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestMangleHeadIfTooLong(t *testing.T) {
+// queryGeneratorTools are tool names of a real gateway server whose long ID
+// pushes most of its namespaced names over 64 characters. The hash-first form
+// gave most of those a leading digit, which Gemini refuses.
+var queryGeneratorTools = []string{
+	"automatic_feedback_loop", "execute_bigquery_sql", "explain_sql", "generate_sql",
+	"get_query_job", "get_query_reasoning", "om_find_context", "om_find_join_path",
+	"om_find_related_terms", "om_find_tables_for_term", "om_get_article",
+	"om_get_attached_knowledge", "om_get_domain_assets", "om_get_entity_context",
+	"om_get_glossary_term", "om_get_lineage", "om_get_pk_fk_constraints",
+	"om_get_table_metadata", "om_list_articles", "om_list_domains",
+	"om_search_column_descriptions", "om_search_columns", "om_search_glossary_terms",
+	"om_search_table_descriptions", "om_submit_feedback", "run_query_job",
+	"search_metadata", "submit_feedback", "submit_query",
+}
+
+const queryGeneratorServer = "pandaplatform-analytics-query-generator-service"
+
+// assertProviderSafe checks what every provider needs of a function name.
+func assertProviderSafe(t *testing.T, name string, maxLen int) {
+	t.Helper()
+
+	assert.LessOrEqual(t, len(name), maxLen, "%q is longer than %d", name, maxLen)
+
+	if assert.NotEmpty(t, name) {
+		assert.True(t, validLead(name[0]), "%q must start with a letter or an underscore", name)
+	}
+}
+
+func TestNamespacedToolName(t *testing.T) {
 	t.Parallel()
 
-	t.Run("short names pass through unchanged", func(t *testing.T) {
-		t.Parallel()
+	tests := []struct {
+		name     string
+		serverID string
+		tool     string
+		want     string // exact result; empty to check only the shape
+		keepTool bool   // the result ends in __{tool}
+	}{
+		{
+			name:     "short name passes through",
+			serverID: "github",
+			tool:     "create-issue",
+			want:     "github__create-issue",
+		},
+		{
+			name:     "exactly maxLen passes through",
+			serverID: strings.Repeat("a", 30),
+			tool:     strings.Repeat("b", 32),
+			want:     strings.Repeat("a", 30) + "__" + strings.Repeat("b", 32),
+		},
+		{
+			name:     "one over keeps the tool and most of the server",
+			serverID: strings.Repeat("a", 30),
+			tool:     strings.Repeat("b", 33),
+			keepTool: true,
+		},
+		{
+			name:     "long server ID keeps the tool",
+			serverID: queryGeneratorServer,
+			tool:     "get_query_reasoning",
+			keepTool: true,
+		},
+		{
+			name:     "server ID starting with a digit gets a letter",
+			serverID: "1password-" + strings.Repeat("x", 40),
+			tool:     "list_vault_items",
+			keepTool: true,
+		},
+		{
+			name:     "tool too long for the readable form falls back",
+			serverID: "servicenow-catalog",
+			tool:     "post_api_sn_sc_servicecatalog_items_by_sys_id_versioning_checkout",
+		},
+		{
+			name:     "tool longer than maxLen falls back",
+			serverID: "s",
+			tool:     strings.Repeat("x", 100),
+		},
+	}
 
-		assert.Equal(t, "github__create-issue", mangleHeadIfTooLong("github__create-issue", 64))
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	t.Run("exact length passes through", func(t *testing.T) {
-		t.Parallel()
+			got := namespacedToolName(tt.serverID, tt.tool, maxToolNameLen)
+			assertProviderSafe(t, got, maxToolNameLen)
+			assert.Equal(t, got, namespacedToolName(tt.serverID, tt.tool, maxToolNameLen), "deterministic")
 
-		name := strings.Repeat("a", 64)
-		assert.Equal(t, name, mangleHeadIfTooLong(name, 64))
-	})
+			if tt.want != "" {
+				assert.Equal(t, tt.want, got)
+				return
+			}
 
-	t.Run("one over gets mangled", func(t *testing.T) {
-		t.Parallel()
+			assert.Len(t, got, maxToolNameLen, "a shortened name uses the whole budget")
 
-		name := strings.Repeat("a", 65)
-		result := mangleHeadIfTooLong(name, 64)
-		assert.Len(t, result, 64)
-		assert.NotEqual(t, name, result)
-	})
+			if tt.keepTool {
+				assert.True(t, strings.HasSuffix(got, namespaceSep+tt.tool), "%q should keep the tool name whole", got)
+			}
 
-	t.Run("mangled output never exceeds maxLen", func(t *testing.T) {
-		t.Parallel()
+			assert.False(t, strings.HasPrefix(got, tt.serverID+namespaceSep),
+				"%q must not route as the plain server ID", got)
+		})
+	}
+}
 
-		names := []string{
-			"servicenow-catalog__delete_api_sn_sc_servicecatalog_cart_by_sys_id_empty",
-			"servicenow-catalog__post_api_sn_sc_servicecatalog_items_by_sys_id_versioning_checkout",
-			"long-server-id__very_long_tool_name_that_exceeds_the_sixty_four_character_limit_by_quite_a_bit",
+func TestNamespacedToolNameReadableForm(t *testing.T) {
+	t.Parallel()
+
+	got := namespacedToolName(queryGeneratorServer, "get_query_reasoning", maxToolNameLen)
+
+	head := maxToolNameLen - len(namespaceSep) - len("get_query_reasoning") - serverHashLen
+	assert.Equal(t, queryGeneratorServer[:head], got[:head], "keeps the start of the server ID")
+	assert.Equal(t, namespaceSep+"get_query_reasoning", got[head+serverHashLen:])
+}
+
+func TestNamespacedToolNameFallbackForm(t *testing.T) {
+	t.Parallel()
+
+	tool := "post_api_sn_sc_servicecatalog_items_by_sys_id_versioning_checkout"
+	got := namespacedToolName("servicenow-catalog", tool, maxToolNameLen)
+
+	assert.Equal(t, byte(leadLetter), got[0])
+	assert.Equal(t, byte('_'), got[1+headHashLen])
+	assert.True(t, strings.HasSuffix(got, "sys_id_versioning_checkout"), "%q should end with the tail of the tool", got)
+}
+
+// TestNamespacedToolNameQueryGenerator is the regression: every name of a
+// real server must be one Gemini accepts, and no two may collide.
+func TestNamespacedToolNameQueryGenerator(t *testing.T) {
+	t.Parallel()
+
+	seen := map[string]string{}
+	shortened := 0
+
+	for _, tool := range queryGeneratorTools {
+		got := namespacedToolName(queryGeneratorServer, tool, maxToolNameLen)
+		assertProviderSafe(t, got, maxToolNameLen)
+
+		if prev, ok := seen[got]; ok {
+			t.Errorf("%q and %q both became %q", prev, tool, got)
 		}
-		for _, name := range names {
-			result := mangleHeadIfTooLong(name, 64)
-			assert.LessOrEqual(t, len(result), 64, "name %q mangled to %q (%d chars)", name, result, len(result))
+
+		seen[got] = tool
+		if got != queryGeneratorServer+namespaceSep+tool {
+			shortened++
+
+			assert.True(t, strings.HasSuffix(got, namespaceSep+tool), "%q should keep the tool name whole", got)
 		}
-	})
+	}
 
-	t.Run("deterministic", func(t *testing.T) {
-		t.Parallel()
+	require.Positive(t, shortened, "test setup: some of these names are over 64 characters")
+}
 
-		name := "servicenow-catalog__delete_api_sn_sc_servicecatalog_cart_by_sys_id_empty"
-		a := mangleHeadIfTooLong(name, 64)
-		b := mangleHeadIfTooLong(name, 64)
-		assert.Equal(t, a, b)
-	})
+func TestNamespacedToolNameShortBudgets(t *testing.T) {
+	t.Parallel()
 
-	t.Run("preserves tail", func(t *testing.T) {
-		t.Parallel()
+	tests := []struct {
+		name   string
+		maxLen int
+	}{
+		{"zero", 0},
+		{"one", 1},
+		{"tiny", 5},
+		{"just the fallback hash", 1 + headHashLen},
+		{"room for one tail character", 1 + headHashLen + 2},
+	}
 
-		name := "servicenow-catalog__delete_api_sn_sc_servicecatalog_cart_by_sys_id_empty"
-		result := mangleHeadIfTooLong(name, 64)
-		assert.True(t, strings.HasSuffix(result, "sys_id_empty"), "result %q should end with tail of original", result)
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	t.Run("different inputs produce different outputs", func(t *testing.T) {
-		t.Parallel()
+			got := namespacedToolName("server", strings.Repeat("x", 100), tt.maxLen)
+			if tt.maxLen == 0 {
+				assert.Empty(t, got)
+				return
+			}
 
-		a := mangleHeadIfTooLong("servicenow-catalog__delete_api_sn_sc_servicecatalog_cart_by_sys_id_empty", 64)
-		b := mangleHeadIfTooLong("servicenow-catalog__post_api_sn_sc_servicecatalog_items_by_sys_id_versioning_checkout", 64)
-		assert.NotEqual(t, a, b)
-	})
+			assertProviderSafe(t, got, tt.maxLen)
+		})
+	}
+}
 
-	t.Run("zero maxLen", func(t *testing.T) {
-		t.Parallel()
+func TestNamespacedToolNameDistinct(t *testing.T) {
+	t.Parallel()
 
-		assert.Empty(t, mangleHeadIfTooLong("anything", 0))
-	})
+	// Same kept server prefix and same tool: only the hash tells them apart.
+	a := namespacedToolName(strings.Repeat("a", 40)+"-one", "tool_name_long_enough", maxToolNameLen)
+	b := namespacedToolName(strings.Repeat("a", 40)+"-two", "tool_name_long_enough", maxToolNameLen)
+	assert.NotEqual(t, a, b)
 
-	t.Run("tiny maxLen", func(t *testing.T) {
-		t.Parallel()
-
-		result := mangleHeadIfTooLong(strings.Repeat("x", 100), 5)
-		assert.LessOrEqual(t, len(result), 5)
-	})
+	c := namespacedToolName("servicenow-catalog", "delete_api_sn_sc_servicecatalog_cart_by_sys_id_empty", maxToolNameLen)
+	d := namespacedToolName("servicenow-catalog", "post_api_sn_sc_servicecatalog_items_by_sys_id_versioning_checkout", maxToolNameLen)
+	assert.NotEqual(t, c, d)
 }
 
 func TestNamespaceToolMangling(t *testing.T) {

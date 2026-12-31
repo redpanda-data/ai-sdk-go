@@ -1,0 +1,182 @@
+{
+  "anthropic": {
+    "providers": ["anthropic", "vertex", "bedrock"],
+    "hosts": ["platform.claude.com", "cloud.google.com", "docs.cloud.google.com", "aws.amazon.com", "docs.aws.amazon.com", "pricing.us-east-1.amazonaws.com"],
+    "gate": {
+      "model_prefix": "anthropic/claude-",
+      "must_contain": "Claude",
+      "pages": [
+        {"id": "anthropic-pricing", "type": "markdown", "url": "https://platform.claude.com/docs/en/about-claude/pricing.md"},
+        {"id": "anthropic-models", "type": "markdown", "url": "https://platform.claude.com/docs/en/models/overview.md"},
+        {"id": "anthropic-deprecations", "type": "markdown", "url": "https://platform.claude.com/docs/en/about-claude/model-deprecations.md"},
+        {"id": "anthropic-tool-search", "type": "markdown", "url": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool.md"},
+        {"id": "anthropic-features", "type": "markdown", "url": "https://platform.claude.com/docs/en/build-with-claude/overview.md"},
+        {"id": "anthropic-effort", "type": "markdown", "url": "https://platform.claude.com/docs/en/build-with-claude/effort.md"},
+        {"id": "vertex-pricing", "type": "html", "url": "https://cloud.google.com/model-garden/partner-models/pricing?hl=en", "fragment": "anthropics-claude-models"},
+        {"id": "vertex-claude", "type": "html", "url": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/partner-models/claude?hl=en"},
+        {"id": "vertex-locations", "type": "html", "url": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/resources/locations?hl=en"},
+        {"id": "bedrock-model-cards", "type": "markdown", "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-cards-anthropic.md"},
+        {"id": "bedrock-lifecycle-legacy", "type": "markdown", "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.md"},
+        {"id": "bedrock-lifecycle", "type": "markdown", "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle.md", "must_contain": "Model lifecycle"},
+        {"id": "aws-price-list", "type": "pricelist", "url": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrockFoundationModels/current/index.json", "match": "^Claude .*\\(Amazon Bedrock Edition\\)$", "min_lines": 100}
+      ],
+      "per_model": [
+        {"provider": "anthropic", "id": "anthropic-model-{slug}", "type": "markdown", "url": "https://platform.claude.com/docs/en/models/{slug}/overview.md"},
+        {"provider": "gcp.vertex", "id": "vertex-model-{slug}", "type": "html", "url": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/partner-models/claude/{slug}?hl=en"},
+        {"provider": "aws.bedrock", "id": "bedrock-card-{slug}", "type": "markdown", "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-{slug}.md"}
+      ]
+    }
+  },
+  "openai": {
+    "providers": ["openai", "bedrock", "fireworks"],
+    "hosts": ["developers.openai.com", "aws.amazon.com", "docs.aws.amazon.com", "pricing.us-east-1.amazonaws.com", "docs.fireworks.ai", "fireworks.ai"],
+    "gate": {
+      "model_prefix": "openai/",
+      "must_contain": "GPT",
+      "pages": [
+        {"id": "openai-pricing", "type": "markdown", "url": "https://developers.openai.com/api/docs/pricing.md"},
+        {"id": "openai-models", "type": "markdown", "url": "https://developers.openai.com/api/docs/models.md"},
+        {"id": "openai-deprecations", "type": "markdown", "url": "https://developers.openai.com/api/docs/deprecations.md"},
+        {"id": "openai-changelog", "type": "markdown", "url": "https://developers.openai.com/api/docs/changelog.md"},
+        {"id": "fireworks-pricing", "type": "markdown", "url": "https://docs.fireworks.ai/serverless/pricing.md", "must_contain": "Serverless Pricing"},
+        {"id": "fireworks-changelog", "type": "markdown", "url": "https://docs.fireworks.ai/updates/changelog.md", "must_contain": "Changelog"},
+        {"id": "fireworks-gpt-oss-120b", "type": "html", "url": "https://fireworks.ai/models/fireworks/gpt-oss-120b", "must_contain": "gpt-oss-120b"},
+        {"id": "bedrock-model-cards", "type": "markdown", "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-cards-openai.md"},
+        {"id": "bedrock-lifecycle-legacy", "type": "markdown", "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.md", "must_contain": "Legacy"},
+        {"id": "bedrock-lifecycle", "type": "markdown", "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle.md", "must_contain": "Model lifecycle"},
+        {"id": "aws-price-list", "type": "pricelist", "url": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrockFoundationModels/current/index.json", "match": "^OpenAI .*\\(Amazon Bedrock Edition\\)$", "min_lines": 10}
+      ]
+    }
+  },
+  "google": {
+    "providers": ["google", "vertex", "bedrock"],
+    "hosts": ["ai.google.dev", "aistudio.google.com", "cloud.google.com", "docs.cloud.google.com", "aws.amazon.com", "docs.aws.amazon.com", "pricing.us-east-1.amazonaws.com"],
+    "gate": {
+      "model_prefix": "google/",
+      "must_contain": "Gemini",
+      "pages": [
+        {"id": "gemini-pricing", "type": "markdown", "url": "https://ai.google.dev/gemini-api/docs/pricing.md.txt"},
+        {"id": "gemini-models", "type": "markdown", "url": "https://ai.google.dev/gemini-api/docs/models.md.txt"},
+        {"id": "gemini-deprecations", "type": "markdown", "url": "https://ai.google.dev/gemini-api/docs/deprecations.md.txt"},
+        {"id": "gemini-changelog", "type": "markdown", "url": "https://ai.google.dev/gemini-api/docs/changelog.md.txt"},
+        {"id": "vertex-pricing-gemini-4", "type": "html", "url": "https://cloud.google.com/model-garden/pricing?hl=en", "fragment": "gemini-4"},
+        {"id": "vertex-pricing-gemini-3", "type": "html", "url": "https://cloud.google.com/model-garden/pricing?hl=en", "fragment": "googlemodels"},
+        {"id": "vertex-model-versions", "type": "html", "url": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions?hl=en"},
+        {"id": "vertex-locations", "type": "html", "url": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/resources/locations?hl=en"},
+        {"id": "bedrock-model-cards", "type": "markdown", "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-cards-google.md", "must_contain": "Gemma"},
+        {"id": "bedrock-lifecycle-legacy", "type": "markdown", "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.md", "must_contain": "Legacy"},
+        {"id": "bedrock-lifecycle", "type": "markdown", "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle.md", "must_contain": "Model lifecycle"}
+      ]
+    }
+  },
+  "amazon": {
+    "providers": ["bedrock"],
+    "hosts": ["aws.amazon.com", "docs.aws.amazon.com", "pricing.us-east-1.amazonaws.com"],
+    "gate": {
+      "model_prefix": "amazon/",
+      "must_contain": "Nova",
+      "pages": [
+        {"id": "bedrock-model-cards", "type": "markdown", "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-cards-amazon.md"},
+        {"id": "bedrock-lifecycle-legacy", "type": "markdown", "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.md", "must_contain": "Legacy"},
+        {"id": "bedrock-lifecycle", "type": "markdown", "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle.md", "must_contain": "Model lifecycle"}
+      ],
+      "per_model": [
+        {"provider": "aws.bedrock", "id": "bedrock-card-{slug}", "type": "markdown", "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-{slug}.md"}
+      ]
+    }
+  },
+  "meta": {
+    "providers": ["meta", "bedrock"],
+    "hosts": ["dev.meta.ai", "research.meta.ai", "aws.amazon.com", "docs.aws.amazon.com", "pricing.us-east-1.amazonaws.com"],
+    "gate": {
+      "model_prefix": "meta/",
+      "must_contain": "Muse",
+      "pages": [
+        {"id": "meta-models", "type": "markdown", "url": "https://dev.meta.ai/docs/models.md"},
+        {"id": "meta-pricing", "type": "markdown", "url": "https://dev.meta.ai/docs/pricing-rate-limits.md"},
+        {"id": "meta-reasoning", "type": "markdown", "url": "https://dev.meta.ai/docs/reasoning.md"},
+        {"id": "bedrock-model-cards", "type": "markdown", "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-cards-meta.md", "must_contain": "Llama"},
+        {"id": "bedrock-lifecycle-legacy", "type": "markdown", "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.md", "must_contain": "Legacy"},
+        {"id": "bedrock-lifecycle", "type": "markdown", "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle.md", "must_contain": "Model lifecycle"}
+      ]
+    }
+  },
+  "mistral": {
+    "providers": ["bedrock"],
+    "hosts": ["docs.mistral.ai", "aws.amazon.com", "docs.aws.amazon.com", "pricing.us-east-1.amazonaws.com"],
+    "gate": {
+      "model_prefix": "mistral/",
+      "must_contain": "Mistral",
+      "pages": [
+        {"id": "bedrock-model-cards", "type": "markdown", "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-cards-mistral-ai.md"},
+        {"id": "bedrock-lifecycle-legacy", "type": "markdown", "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.md", "must_contain": "Legacy"},
+        {"id": "bedrock-lifecycle", "type": "markdown", "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle.md", "must_contain": "Model lifecycle"}
+      ],
+      "per_model": [
+        {"provider": "aws.bedrock", "id": "bedrock-card-{slug}", "type": "markdown", "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-mistral-ai-{slug}.md"}
+      ]
+    }
+  },
+  "zai": {
+    "providers": ["fireworks"],
+    "hosts": ["docs.z.ai", "z.ai", "huggingface.co", "docs.fireworks.ai", "fireworks.ai"],
+    "gate": {
+      "model_prefix": "zai/",
+      "must_contain": "GLM",
+      "pages": [
+        {"id": "zai-glm-5-3", "type": "markdown", "url": "https://docs.z.ai/guides/llm/glm-5.3.md"},
+        {"id": "zai-glm-5-3-flash", "type": "markdown", "url": "https://docs.z.ai/guides/llm/glm-5.3-flash.md"},
+        {"id": "fireworks-pricing", "type": "markdown", "url": "https://docs.fireworks.ai/serverless/pricing.md", "must_contain": "Serverless Pricing"},
+        {"id": "fireworks-changelog", "type": "markdown", "url": "https://docs.fireworks.ai/updates/changelog.md", "must_contain": "Changelog"},
+        {"id": "fireworks-glm-5p3", "type": "html", "url": "https://fireworks.ai/models/fireworks/glm-5p3"},
+        {"id": "fireworks-glm-5p3-flash", "type": "html", "url": "https://fireworks.ai/models/fireworks/glm-5p3-flash"}
+      ]
+    }
+  },
+  "minimax": {
+    "providers": ["fireworks"],
+    "hosts": ["huggingface.co", "docs.fireworks.ai", "fireworks.ai"],
+    "gate": {
+      "model_prefix": "minimax/",
+      "must_contain": "MiniMax",
+      "pages": [
+        {"id": "fireworks-pricing", "type": "markdown", "url": "https://docs.fireworks.ai/serverless/pricing.md", "must_contain": "Serverless Pricing"},
+        {"id": "fireworks-changelog", "type": "markdown", "url": "https://docs.fireworks.ai/updates/changelog.md", "must_contain": "Changelog"},
+        {"id": "fireworks-minimax-m3", "type": "html", "url": "https://fireworks.ai/models/fireworks/minimax-m3", "must_contain": "Minimax M3"}
+      ]
+    }
+  },
+  "deepseek": {
+    "providers": ["fireworks"],
+    "hosts": ["api-docs.deepseek.com", "docs.fireworks.ai", "fireworks.ai"],
+    "gate": {
+      "model_prefix": "deepseek/",
+      "must_contain": "DeepSeek",
+      "pages": [
+        {"id": "deepseek-release-0910", "type": "html", "url": "https://api-docs.deepseek.com/news/news260910"},
+        {"id": "deepseek-release-1017", "type": "html", "url": "https://api-docs.deepseek.com/news/news261017"},
+        {"id": "deepseek-models", "type": "html", "url": "https://api-docs.deepseek.com/api/list-models"},
+        {"id": "deepseek-pricing", "type": "html", "url": "https://api-docs.deepseek.com/quick_start/pricing"},
+        {"id": "fireworks-pricing", "type": "markdown", "url": "https://docs.fireworks.ai/serverless/pricing.md", "must_contain": "Serverless Pricing"},
+        {"id": "fireworks-changelog", "type": "markdown", "url": "https://docs.fireworks.ai/updates/changelog.md", "must_contain": "Changelog"},
+        {"id": "fireworks-deepseek-v4p1-flash", "type": "html", "url": "https://fireworks.ai/models/deepseek-ai/deepseek-v4p1-flash"},
+        {"id": "fireworks-deepseek-v4p1-flash-1017", "type": "html", "url": "https://fireworks.ai/models/deepseek-ai/deepseek-v4p1-flash-1017"}
+      ]
+    }
+  },
+  "moonshotai": {
+    "providers": ["fireworks"],
+    "hosts": ["platform.kimi.ai", "www.kimi.com", "docs.fireworks.ai", "fireworks.ai"],
+    "gate": {
+      "model_prefix": "moonshotai/",
+      "must_contain": "Kimi",
+      "pages": [
+        {"id": "kimi-changelog", "type": "markdown", "url": "https://platform.kimi.ai/docs/platform-changelog.md"},
+        {"id": "kimi-k3", "type": "markdown", "url": "https://platform.kimi.ai/docs/guide/kimi-k3-quickstart.md"},
+        {"id": "fireworks-pricing", "type": "markdown", "url": "https://docs.fireworks.ai/serverless/pricing.md", "must_contain": "Serverless Pricing"},
+        {"id": "fireworks-changelog", "type": "markdown", "url": "https://docs.fireworks.ai/updates/changelog.md", "must_contain": "Changelog"},
+        {"id": "fireworks-kimi-k3", "type": "html", "url": "https://fireworks.ai/models/fireworks/kimi-k3"}
+      ]
+    }
+  }
+}

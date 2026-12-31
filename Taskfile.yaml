@@ -5,7 +5,7 @@ dotenv: ['.env.local', '.env']
 vars:
   BUILD_ROOT: "{{.ROOT_DIR}}/.build"
   BIN_DIR: "{{.BUILD_ROOT}}/.bin"
-  GO_VERSION: 1.26.5
+  GO_VERSION: 1.26.12
   GO_ROOT: "{{.BUILD_ROOT}}/go{{.GO_VERSION}}"
   GO_BIN: "{{.GO_ROOT}}/bin/go"
   MODULE_PATH: github.com/redpanda-data/ai-sdk-go
@@ -19,6 +19,7 @@ vars:
 
 includes:
   install: taskfiles/install.yaml
+  fireworks: taskfiles/fireworks.yaml
 
 tasks:
   license:
@@ -26,14 +27,42 @@ tasks:
     deps:
       - install:addlicense
     cmds:
-      - '{{.BIN_DIR}}/addlicense -f header.txt -ignore ".build/**" **/*.go'
+      # git ls-files, not a **/*.go glob: Task's shell has no globstar, so
+      # ** matched only one directory level and skipped deeper packages.
+      # --others keeps new, not-yet-committed files in scope; -z with
+      # xargs -0 passes each path verbatim. pipefail fails the task when
+      # git does (no .git), and -r skips addlicense on an empty list.
+      # addlicense skips generated files ("Code generated ... DO NOT EDIT");
+      # license:check still holds them to the exact header, which they get
+      # from the comment above `syntax` in their source .proto.
+      - 'set -o pipefail; git ls-files -z --cached --others --exclude-standard "*.go" | xargs -0 -r {{.BIN_DIR}}/addlicense -f header.txt'
 
   license:check:
     desc: Check that all Go files have Apache 2.0 license headers
     deps:
       - install:addlicense
     cmds:
-      - '{{.BIN_DIR}}/addlicense -f header.txt -ignore ".build/**" -check **/*.go'
+      # Same file set as license, so a local task ci fails on a new,
+      # unheadered file before CI does; CI's fresh checkout has no
+      # untracked files to trip over.
+      - 'set -o pipefail; git ls-files -z --cached --others --exclude-standard "*.go" | xargs -0 -r {{.BIN_DIR}}/addlicense -f header.txt -check'
+      # addlicense -check accepts any Copyright or SPDX line, so also require
+      # the exact rendered header.txt as each file's first lines.
+      - |
+        set -o pipefail
+        # A temp file, not one under .build: the reconcile PR job runs this
+        # check in a sandbox where the checkout is read-only.
+        want="$(mktemp)"
+        trap 'rm -f "$want"' EXIT
+        sed -e 's|^|// |' -e 's| *$||' header.txt > "$want"
+        git ls-files -z --cached --others --exclude-standard "*.go" |
+          xargs -0 -r sh -c '
+            want=$1; n=$(($(wc -l < "$want"))); shift; status=0
+            for f; do
+              [ -f "$f" ] || continue # tracked but deleted, not yet staged
+              head -n "$n" "$f" | cmp -s - "$want" || { echo "$f: license header differs from header.txt" >&2; status=1; }
+            done
+            exit $status' check "$want"
 
   lint:
     desc: Run golangci-lint on all directories with Go files (excluding build/)
@@ -92,6 +121,24 @@ tasks:
           (cd "$dir" && GOROOT={{.GO_ROOT}} GOTOOLCHAIN=local {{.GO_BIN}} build ./...)
         done
 
+  examples:lint:
+    desc: Report example code that uses deprecated identifiers, such as a retiring model's constant
+    deps:
+      - install:golangci-lint
+    cmds:
+      # Every issue, not only new ones: the PR that deprecates a model changes
+      # its constant, not the example that calls it.
+      - |
+        set -eu
+        status=0
+        for mod in examples/*/go.mod; do
+          dir=$(dirname "$mod")
+          echo "==> linting $dir"
+          # Report every example before failing the task.
+          (cd "$dir" && GOROOT={{.GO_ROOT}} GOTOOLCHAIN=local PATH={{.GO_ROOT}}/bin:$PATH {{.BIN_DIR}}/golangci-lint run -c {{.ROOT_DIR}}/.golangci.examples.yaml --timeout 10m ./...) || status=1
+        done
+        exit "$status"
+
   test:conformance:
     desc: Run the Vercel AI SDK UI message stream conformance suite (requires node + bun)
     dir: adapter/vercelaisdk/uimessagestream/conformance
@@ -99,14 +146,25 @@ tasks:
       - bash run.sh
 
   security:
-    desc: Run security vulnerability checks (govulncheck + osv-scanner)
+    desc: Scan the root and example modules (govulncheck + osv-scanner)
     deps:
       - install:go
       - install:govulncheck
       - install:osv-scanner
     cmds:
-      - 'GOROOT={{.GO_ROOT}} GOTOOLCHAIN=local {{.BIN_DIR}}/govulncheck ./...'
-      - 'GOROOT={{.GO_ROOT}} GOTOOLCHAIN=local {{.BIN_DIR}}/osv-scanner --lockfile go.mod'
+      - |
+        set -eu
+        # Scan each module independently, even if a parent or future go.work exists.
+        export GOWORK=off GOROOT="{{.GO_ROOT}}" GOTOOLCHAIN=local PATH="{{.GO_ROOT}}/bin:$PATH"
+        status=0
+        for mod in go.mod examples/*/go.mod; do
+          dir=$(dirname "$mod")
+          echo "==> scanning $dir (govulncheck + OSV)"
+          # Show every scanner's findings before failing the task.
+          (cd "$dir" && "{{.BIN_DIR}}/govulncheck" ./...) || status=1
+          (cd "$dir" && "{{.BIN_DIR}}/osv-scanner" scan source --lockfile=go.mod) || status=1
+        done
+        exit "$status"
 
   catalog:snapshot:
     desc: Regenerate the committed model-catalog snapshot (catalog/snapshot.json)
@@ -114,6 +172,13 @@ tasks:
       - install:go
     cmds:
       - 'GOROOT={{.GO_ROOT}} GOTOOLCHAIN=local {{.GO_BIN}} run ./cmd/catalog-snapshot -out catalog/snapshot.json'
+
+  catalog:gate:
+    desc: Run the reconcile workflow's fingerprint gate (cmd/catalog-gate); pass its flags after --
+    deps:
+      - install:go
+    cmds:
+      - 'GOROOT={{.GO_ROOT}} GOTOOLCHAIN=local {{.GO_BIN}} run ./cmd/catalog-gate {{.CLI_ARGS}}'
 
   catalog:check:
     desc: Fail when the committed model-catalog snapshot is stale

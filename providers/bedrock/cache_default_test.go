@@ -134,3 +134,96 @@ func hasSystemCachePoint(blocks []types.SystemContentBlock) bool {
 
 	return false
 }
+
+// TestNewModel_NoCachePointFamiliesDisableCaching checks that caching-by-default
+// is overridden for families whose Converse endpoint rejects CachePoint blocks.
+func TestNewModel_NoCachePointFamiliesDisableCaching(t *testing.T) {
+	t.Parallel()
+
+	provider, err := NewProvider(context.Background(), WithAWSConfig(aws.Config{Region: "us-east-1"}))
+	require.NoError(t, err)
+
+	for id, wantCaching := range map[string]bool{
+		ModelMistralLarge3:    false,
+		ModelGPT6AstraUS:      false,
+		ModelGPT6AstraGlobal:  false,
+		ModelGPT61SolUS:       false,
+		ModelGPT61SolGlobal:   false,
+		ModelGPT61TerraUS:     false,
+		ModelGPT61TerraGlobal: false,
+		ModelGPT6SolUS:        false,
+		ModelGPT6SolGlobal:    false,
+		ModelClaudeSonnet45US: true,
+		ModelClaudeOpus55US:   true,
+	} {
+		t.Run(id, func(t *testing.T) {
+			t.Parallel()
+
+			m, err := provider.NewModel(id)
+			require.NoError(t, err)
+
+			bm, ok := m.(*Model)
+			require.True(t, ok)
+			assert.Equal(t, wantCaching, bm.config.EnableCaching)
+		})
+	}
+}
+
+// TestNoCachePointModelIDs checks that a NoCachePoints family opts out every
+// profile ID but its bare ID only when invokable, so the flag does not leak
+// onto a mantle family that shares the bare ID.
+func TestNoCachePointModelIDs(t *testing.T) {
+	t.Parallel()
+
+	for id, want := range map[string]bool{
+		ModelMistralLarge3:    true,
+		ModelGPT6AstraUS:      true,
+		ModelGPT6AstraGlobal:  true,
+		ModelGPT61SolUS:       true,
+		ModelGPT61SolGlobal:   true,
+		ModelGPT61TerraUS:     true,
+		ModelGPT61TerraGlobal: true,
+		ModelGPT6Astra:        false,
+		ModelGPT61Sol:         false,
+		ModelGPT61Terra:       false,
+	} {
+		assert.Equal(t, want, noCachePointModelIDs[id], id)
+	}
+}
+
+// TestGPT6RoutesByID checks the two surfaces of each GPT-6 model on
+// Bedrock: the bare ID is a mantle (Responses) model with effort control,
+// while the profiles run on Converse, which offers none.
+func TestGPT6RoutesByID(t *testing.T) {
+	t.Parallel()
+
+	lowToMax := []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh, ReasoningEffortXHigh, ReasoningEffortMax}
+
+	for _, tt := range []struct {
+		bare, us, global string
+		efforts          []ReasoningEffort
+	}{
+		{ModelGPT6Astra, ModelGPT6AstraUS, ModelGPT6AstraGlobal, lowToMax},
+		{ModelGPT61Sol, ModelGPT61SolUS, ModelGPT61SolGlobal, lowToMax},
+		{ModelGPT6Sol, ModelGPT6SolUS, ModelGPT6SolGlobal, append([]ReasoningEffort{ReasoningEffortNone}, lowToMax...)},
+		{ModelGPT61Terra, ModelGPT61TerraUS, ModelGPT61TerraGlobal, append([]ReasoningEffort{ReasoningEffortNone}, lowToMax...)},
+	} {
+		t.Run(tt.bare, func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, IsMantleModel(tt.bare))
+			assert.False(t, IsMantleModel(tt.us))
+			assert.False(t, IsMantleModel(tt.global))
+
+			bare, ok := Catalog().Lookup(tt.bare)
+			require.True(t, ok)
+			assert.Equal(t, tt.efforts, bare.Reasoning.Efforts)
+
+			for _, id := range []string{tt.us, tt.global} {
+				profile, ok := Catalog().Lookup(id)
+				require.True(t, ok)
+				assert.Empty(t, profile.Reasoning.Efforts)
+			}
+		})
+	}
+}

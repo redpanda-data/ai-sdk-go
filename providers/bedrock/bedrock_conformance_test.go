@@ -32,12 +32,19 @@ import (
 	"github.com/redpanda-data/ai-sdk-go/providers/bedrock"
 	"github.com/redpanda-data/ai-sdk-go/providers/bedrock/bedrocktest"
 	"github.com/redpanda-data/ai-sdk-go/providers/conformance"
+	"github.com/redpanda-data/ai-sdk-go/providers/testutil"
 )
 
 // BedrockFixture implements the conformance.Fixture interface for the Bedrock provider.
 type BedrockFixture struct {
 	provider *bedrock.Provider
 	region   string
+	// modelName is the bare model ID; the fixture invokes it through the
+	// test region's geo inference profile.
+	modelName string
+	// discovery enables the catalog-wide tests, which only need to run once
+	// rather than once per model.
+	discovery bool
 }
 
 // NewBedrockFixture creates a new Bedrock test fixture.
@@ -71,9 +78,9 @@ func (f *BedrockFixture) Name() string {
 func (f *BedrockFixture) NewStandardModel(t *testing.T) llm.Model {
 	t.Helper()
 
-	model, err := f.provider.NewModel(bedrocktest.TestModelName)
+	model, err := f.provider.NewModel(f.profileID())
 	if err != nil {
-		t.Fatalf("Failed to create standard model: %v", err)
+		t.Fatalf("Failed to create model %s: %v", f.profileID(), err)
 	}
 
 	return retry.WrapModel(model)
@@ -82,7 +89,10 @@ func (f *BedrockFixture) NewStandardModel(t *testing.T) llm.Model {
 func (f *BedrockFixture) NewReasoningModel(t *testing.T) llm.Model {
 	t.Helper()
 
-	model, err := f.provider.NewModel(bedrocktest.TestReasoningModelName, bedrock.WithThinking(8192))
+	model, err := f.provider.NewModel(f.profileID(),
+		bedrock.WithReasoningEffort(bedrock.ReasoningEffortHigh),
+		bedrock.WithMaxTokens(32768),
+	)
 	if err != nil {
 		t.Skipf("No reasoning model available: %v", err)
 		return nil
@@ -92,20 +102,27 @@ func (f *BedrockFixture) NewReasoningModel(t *testing.T) llm.Model {
 }
 
 func (f *BedrockFixture) Catalog() *catalog.Catalog {
-	// The catalog exposes one entry per inference profile (global. and each
-	// geo). Conformance runs in a single AWS region with limited IAM, so we
-	// rebuild a test-local catalog holding only the variants reachable from
-	// the test region: the matching geo profile (e.g. "us." when running in
-	// us-east-1). Other geo profiles fail with ValidationException
-	// (cross-geography from a single entry-point region) and the global.
-	// profile resolves to foundation-model ARNs that the CI's SCP explicitly
-	// denies. Per-variant catalog correctness is covered by unit tests in
-	// provider_test.go.
-	geoPrefix := bedrock.InferenceProfileRegion(f.region) + "."
+	if !f.discovery {
+		return nil
+	}
+
+	return regionCatalog(f.provider.Catalog(), f.region)
+}
+
+// regionCatalog rebuilds full with only the variants reachable from region.
+// The catalog exposes one entry per inference profile (global. and each geo).
+// Conformance runs in a single AWS region with limited IAM, so it gets only
+// the matching geo profile (e.g. "us." when running in us-east-1). Other geo
+// profiles fail with ValidationException (cross-geography from a single
+// entry-point region) and the global. profile resolves to foundation-model
+// ARNs that the CI's SCP explicitly denies. Per-variant catalog correctness is
+// covered by unit tests in provider_test.go.
+func regionCatalog(full *catalog.Catalog, region string) *catalog.Catalog {
+	geoPrefix := bedrock.InferenceProfileRegion(region) + "."
 
 	var entries []catalog.Entry
 
-	for _, o := range f.provider.Catalog().All() {
+	for _, o := range full.All() {
 		// Fable 5 requires Bedrock provider data sharing. Keep the generic
 		// all-model conformance loop on models that CI can fully generate with;
 		// the dedicated Fable integration below still verifies Bedrock wiring by
@@ -115,11 +132,40 @@ func (f *BedrockFixture) Catalog() *catalog.Catalog {
 		}
 
 		if strings.HasPrefix(o.ID, geoPrefix) {
-			entries = append(entries, o.Entry)
+			// Conformance never reads replacements, and Bedrock's name a
+			// model's global. copy, which this subset can't hold.
+			e := o.Entry
+			e.Life.ReplacedBy = ""
+			entries = append(entries, e)
 		}
 	}
 
-	return catalog.MustNew(f.provider.Name(), entries)
+	return catalog.MustNew(full.Provider(), entries)
+}
+
+// TestRegionCatalogBuildsWithGlobalReplacement builds the conformance catalog
+// without credentials, so a catalog it can't build fails in every CI run, not
+// only in the keyed one.
+func TestRegionCatalogBuildsWithGlobalReplacement(t *testing.T) {
+	t.Parallel()
+
+	entries := make([]catalog.Entry, 0, bedrock.Catalog().Len())
+	for _, o := range bedrock.Catalog().All() {
+		if o.ID == bedrock.ModelClaudeSonnet45US {
+			o.Life.ReplacedBy = bedrock.ModelClaudeSonnet55Global
+		}
+
+		entries = append(entries, o.Entry)
+	}
+
+	full := catalog.MustNew(bedrock.ProviderName, entries)
+
+	var sub *catalog.Catalog
+
+	require.NotPanics(t, func() { sub = regionCatalog(full, bedrocktest.TestRegion) })
+
+	_, ok := sub.Lookup(bedrock.ModelClaudeSonnet45US)
+	assert.True(t, ok, "the deprecated model stays in the subset")
 }
 
 func TestModelRequiresProviderDataSharing(t *testing.T) {
@@ -174,6 +220,8 @@ func TestBedrockFable5Invocation_Integration(t *testing.T) {
 		region = bedrocktest.TestRegion
 	}
 
+	testutil.SkipIfRetired(t, bedrock.Catalog(), bedrock.InferenceProfileRegion(region)+"."+bedrock.ModelClaudeFable5)
+
 	provider, err := bedrock.NewProvider(context.Background(), bedrock.WithRegion(region))
 	if err != nil {
 		t.Fatalf("Failed to create provider: %v", err)
@@ -209,6 +257,8 @@ func TestBedrockAdaptiveThinking_Integration(t *testing.T) {
 	t.Parallel()
 
 	fixture := NewBedrockFixture(t)
+
+	testutil.SkipIfRetired(t, bedrock.Catalog(), bedrock.InferenceProfileRegion(fixture.region)+"."+bedrock.ModelClaudeOpus47)
 
 	model, err := fixture.provider.NewModel(
 		bedrock.ModelClaudeOpus47,
@@ -267,10 +317,30 @@ func (f *BedrockFixture) NewModel(modelName string) (llm.Model, error) {
 	return f.provider.NewModel(modelName)
 }
 
+// profileID returns the geo inference profile for the fixture's model in
+// the test region, e.g. "us." + the bare ID in us-east-1.
+func (f *BedrockFixture) profileID() string {
+	return bedrock.InferenceProfileRegion(f.region) + "." + f.modelName
+}
+
 // TestBedrockConformance_Integration runs the generic conformance test suite for the Bedrock provider.
 func TestBedrockConformance_Integration(t *testing.T) {
 	t.Parallel()
 
-	fixture := NewBedrockFixture(t)
-	testsuite.Run(t, conformance.NewSuite(fixture))
+	modelsToTest := []string{
+		bedrock.ModelClaudeSonnet55,
+		bedrock.ModelClaudeOpus55,
+		bedrock.ModelClaudeHaiku55,
+	}
+
+	for i, modelName := range modelsToTest {
+		t.Run(modelName, func(t *testing.T) {
+			t.Parallel()
+
+			fixture := NewBedrockFixture(t)
+			fixture.modelName = modelName
+			fixture.discovery = i == 0
+			testsuite.Run(t, conformance.NewSuite(fixture))
+		})
+	}
 }

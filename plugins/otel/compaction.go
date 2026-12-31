@@ -21,6 +21,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/redpanda-data/ai-sdk-go/agent"
+	"github.com/redpanda-data/ai-sdk-go/store/session"
 )
 
 // CompactionSpanName is the name of the span emitted for each context
@@ -30,16 +31,10 @@ import (
 // instead of copying the string.
 const CompactionSpanName = "redpanda.compaction"
 
-// ObserveEvent implements agent.EventObserver: each CompactionEvent becomes a
-// zero-duration redpanda.compaction child span of the current emission span,
-// falling back to the invocation span, stamped at the time the pass ran.
-// Other events are ignored.
-func (t *TracingInterceptor) ObserveEvent(ctx context.Context, inv *agent.InvocationMetadata, event agent.Event) {
-	ce, ok := event.(agent.CompactionEvent)
-	if !ok {
-		return
-	}
-
+// recordCompaction turns a CompactionEvent into a redpanda.compaction child
+// span of the current emission span, falling back to the invocation span,
+// covering the pass from its start for its reported duration.
+func (t *TracingInterceptor) recordCompaction(ctx context.Context, inv *agent.InvocationMetadata, ce agent.CompactionEvent) {
 	// Prefer the span in ctx; fall back to the stored invocation span.
 	if !trace.SpanContextFromContext(ctx).IsValid() {
 		if invSpan, found := getInvocationSpan(inv); found {
@@ -49,20 +44,32 @@ func (t *TracingInterceptor) ObserveEvent(ctx context.Context, inv *agent.Invoca
 
 	report := ce.Report
 
-	attrs := make([]attribute.KeyValue, 0, 19)
+	attrs := make([]attribute.KeyValue, 0, 24)
 	attrs = append(attrs,
 		attribute.String("redpanda.compaction.phase", string(report.Phase)),
 		attribute.Int("redpanda.compaction.pruned_results", report.PrunedResults),
 		attribute.Int("redpanda.compaction.dropped_messages", report.DroppedMessages),
+		attribute.Int("redpanda.compaction.dropped_attachments", report.DroppedAttachments),
 	)
 	attrs = append(attrs, contextUsageAttrs("redpanda.compaction.before", report.Before)...)
 	attrs = append(attrs, contextUsageAttrs("redpanda.compaction.after", report.After)...)
+
+	// Group under the conversation id like every other span of the
+	// invocation: transcript consumers read spans by conversation, and a
+	// compaction span without one is invisible to them.
+	if inv != nil {
+		if cid := session.ConversationID(inv.Session()); cid != "" {
+			attrs = append(attrs, genAIConversationID(cid))
+		}
+	}
+
+	attrs = append(attrs, invocationAttributes(inv)...)
 
 	_, span := t.tracer.Start(ctx, CompactionSpanName,
 		trace.WithTimestamp(report.At),
 		trace.WithAttributes(attrs...),
 	)
-	span.End(trace.WithTimestamp(report.At))
+	span.End(trace.WithTimestamp(report.At.Add(report.Duration)))
 
 	// Later chat spans carry gen_ai.conversation.compacted.
 	markConversationCompacted(inv)
@@ -71,7 +78,7 @@ func (t *TracingInterceptor) ObserveEvent(ctx context.Context, inv *agent.Invoca
 // contextUsageAttrs flattens one side of a report's context breakdown.
 // Values are conservative heuristic token estimates.
 func contextUsageAttrs(prefix string, u agent.ContextUsage) []attribute.KeyValue {
-	return []attribute.KeyValue{
+	attrs := []attribute.KeyValue{
 		attribute.Int(prefix+".tokens", u.Total),
 		attribute.Int(prefix+".system_prompt", u.SystemPrompt),
 		attribute.Int(prefix+".tool_definitions", u.ToolDefinitions),
@@ -81,4 +88,12 @@ func contextUsageAttrs(prefix string, u agent.ContextUsage) []attribute.KeyValue
 		attribute.Int(prefix+".tool_results", u.ToolResults),
 		attribute.Int(prefix+".framing", u.Framing),
 	}
+
+	// Omitted rather than stamped as 0 when the window is unknown: a zero
+	// would read as a 0-token window to anyone scaling the footprint by it.
+	if u.MaxContextSize > 0 {
+		attrs = append(attrs, attribute.Int(prefix+".max_context_size", u.MaxContextSize))
+	}
+
+	return attrs
 }

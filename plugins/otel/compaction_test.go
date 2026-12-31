@@ -57,21 +57,24 @@ func TestTracingInterceptor_EmitsCompactionSpan(t *testing.T) {
 
 	report := agent.CompactionReport{
 		At:              time.Now().UTC(),
+		Duration:        3 * time.Millisecond,
 		Phase:           agent.CompactionPhaseProactive,
 		PrunedResults:   3,
 		DroppedMessages: 1,
 		Before: agent.ContextUsage{
 			Total: 150_000, SystemPrompt: 2_000, ToolDefinitions: 1_000,
 			Text: 20_000, ToolCalls: 7_000, ToolResults: 119_500, Framing: 500,
+			MaxContextSize: 200_000,
 		},
 		After: agent.ContextUsage{
 			Total: 90_000, SystemPrompt: 2_000, ToolDefinitions: 1_000,
 			Text: 20_000, ToolCalls: 7_000, ToolResults: 59_600, Framing: 400,
+			MaxContextSize: 200_000,
 		},
 	}
 
-	_, err := interceptor.InterceptTurn(t.Context(), &agent.TurnInfo{Inv: inv},
-		func(ctx context.Context, info *agent.TurnInfo) (agent.FinishReason, error) {
+	_, err := interceptor.InterceptInvocation(t.Context(), &agent.InvocationInfo{Inv: inv},
+		func(ctx context.Context, info *agent.InvocationInfo) (agent.FinishReason, error) {
 			// Strip the span from the context to force the fallback.
 			ctx = trace.ContextWithSpanContext(ctx, trace.SpanContext{})
 			interceptor.ObserveEvent(ctx, info.Inv, agent.CompactionEvent{Report: report})
@@ -103,8 +106,12 @@ func TestTracingInterceptor_EmitsCompactionSpan(t *testing.T) {
 	assert.Equal(t, int64(90_000), attrs["redpanda.compaction.after.tokens"])
 	assert.Equal(t, int64(119_500), attrs["redpanda.compaction.before.tool_results"])
 	assert.Equal(t, int64(2_000), attrs["redpanda.compaction.after.system_prompt"])
+	assert.Equal(t, int64(200_000), attrs["redpanda.compaction.before.max_context_size"])
+	assert.Equal(t, int64(200_000), attrs["redpanda.compaction.after.max_context_size"])
+	assert.Equal(t, "sess-compact", attrs["gen_ai.conversation.id"],
+		"transcript consumers group spans by conversation; a compaction span without it is dropped")
 
-	// Child of the invocation span, stamped at the pass time.
+	// Child of the invocation span, covering the pass.
 	var invocationSpan *tracetest.SpanStub
 
 	for i := range spans {
@@ -116,6 +123,7 @@ func TestTracingInterceptor_EmitsCompactionSpan(t *testing.T) {
 	require.NotNil(t, invocationSpan)
 	assert.Equal(t, invocationSpan.SpanContext.SpanID(), compactionSpan.Parent.SpanID())
 	assert.Equal(t, report.At, compactionSpan.StartTime)
+	assert.Equal(t, report.At.Add(report.Duration), compactionSpan.EndTime)
 }
 
 // TestTracingInterceptor_CompactionParentsUnderEmissionSpan: with a live
@@ -133,8 +141,8 @@ func TestTracingInterceptor_CompactionParentsUnderEmissionSpan(t *testing.T) {
 
 	var emissionSpanID trace.SpanID
 
-	_, err := interceptor.InterceptTurn(t.Context(), &agent.TurnInfo{Inv: inv},
-		func(ctx context.Context, info *agent.TurnInfo) (agent.FinishReason, error) {
+	_, err := interceptor.InterceptInvocation(t.Context(), &agent.InvocationInfo{Inv: inv},
+		func(ctx context.Context, info *agent.InvocationInfo) (agent.FinishReason, error) {
 			// Distinct from the invocation span stored in metadata.
 			ctx, emissionSpan := tp.Tracer("test").Start(ctx, "emission-scope")
 			defer emissionSpan.End()
@@ -191,8 +199,8 @@ func TestTracingInterceptor_MarksLaterChatSpansCompacted(t *testing.T) {
 
 	inv := agent.NewInvocationMetadata(sess, agent.Info{Name: "test-agent"})
 
-	_, err := interceptor.InterceptTurn(t.Context(), &agent.TurnInfo{Inv: inv},
-		func(ctx context.Context, info *agent.TurnInfo) (agent.FinishReason, error) {
+	_, err := interceptor.InterceptInvocation(t.Context(), &agent.InvocationInfo{Inv: inv},
+		func(ctx context.Context, info *agent.InvocationInfo) (agent.FinishReason, error) {
 			chat(ctx, info.Inv) // before compaction
 
 			interceptor.ObserveEvent(ctx, info.Inv, agent.CompactionEvent{Report: agent.CompactionReport{
@@ -209,8 +217,8 @@ func TestTracingInterceptor_MarksLaterChatSpansCompacted(t *testing.T) {
 	// Second invocation over the same (rewritten, persisted) session.
 	inv2 := agent.NewInvocationMetadata(sess, agent.Info{Name: "test-agent"})
 
-	_, err = interceptor.InterceptTurn(t.Context(), &agent.TurnInfo{Inv: inv2},
-		func(ctx context.Context, info *agent.TurnInfo) (agent.FinishReason, error) {
+	_, err = interceptor.InterceptInvocation(t.Context(), &agent.InvocationInfo{Inv: inv2},
+		func(ctx context.Context, info *agent.InvocationInfo) (agent.FinishReason, error) {
 			chat(ctx, info.Inv)
 
 			return agent.FinishReasonStop, nil

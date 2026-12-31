@@ -32,19 +32,19 @@ const mutated = "mutated"
 func testRegistry() Registry {
 	return Registry{
 		"acme/robin-1": {
-			DisplayName: "Robin 1", Series: "robin",
+			Publisher: "acme", DisplayName: "Robin 1", Series: "robin",
 			Released: MustDate("2025-01-10"),
 		},
 		"acme/robin-2": {
-			DisplayName: "Robin 2", Series: "robin",
+			Publisher: "acme", DisplayName: "Robin 2", Series: "robin",
 			Released: MustDate("2025-08-01"), Knowledge: MustDate("2025-05-31"),
 		},
 		"acme/robin-3": {
-			DisplayName: "Robin 3", Series: "robin",
+			Publisher: "acme", DisplayName: "Robin 3", Series: "robin",
 			Released: MustDate("2026-03-15"),
 		},
 		"acme/wren-1": {
-			DisplayName: "Wren 1", Series: "wren",
+			Publisher: "acme", DisplayName: "Wren 1", Series: "wren",
 			Released: MustDate("2025-06-01"),
 		},
 	}
@@ -300,7 +300,7 @@ func TestNewNormalization(t *testing.T) {
 	assert.Equal(t, []Modality{ModalityText}, o.Modalities.Input)
 	assert.Equal(t, []Modality{ModalityText}, o.Modalities.Output)
 	assert.Equal(t, StageGA, o.Life.Stage, "empty Stage defaults to GA")
-	assert.Equal(t, "acme", o.Provider())
+	assert.Equal(t, llm.ProviderID("acme"), o.Provider())
 	assert.Equal(t, "Robin 2", o.Facts().DisplayName)
 }
 
@@ -652,4 +652,26 @@ func TestVisionAudioDerivedFromModalities(t *testing.T) {
 	require.True(t, ok)
 	assert.True(t, o.Capabilities.Vision, "image input modality must derive Vision")
 	assert.True(t, o.Capabilities.Audio, "audio input modality must derive Audio")
+}
+
+// TestTypedNilSatisfiesPricingSource rests on (*Catalog).Provider() and
+// PricingByID() each carrying a nil guard, since WithSource calls both
+// eagerly. It lives here because pricing may not import catalog.
+func TestTypedNilSatisfiesPricingSource(t *testing.T) {
+	t.Parallel()
+
+	_, err := pricing.NewCatalog(pricing.WithSource((*Catalog)(nil)))
+	require.ErrorContains(t, err, "empty provider name")
+}
+
+func TestNewRejectsFactsWithNoPublisher(t *testing.T) {
+	t.Parallel()
+
+	registry := testRegistry()
+	facts := registry["acme/robin-2"]
+	facts.Publisher = ""
+	registry["acme/robin-2"] = facts
+
+	_, err := New("acme", []Entry{validEntry("robin-2", "acme/robin-2")}, WithRegistry(registry))
+	require.ErrorContains(t, err, `Facts for "acme/robin-2" have an empty Publisher`)
 }

@@ -57,6 +57,47 @@ func TestResponseMapper_Metadata(t *testing.T) {
 // that truncation signals win over the hasToolCalls-based ToolCalls upgrade.
 // Before the fix, any completed tool_use block forced FinishReason to
 // ToolCalls, silently swallowing max_tokens / context_window signals.
+// TestResponseMapper_SchemaEnforcementFailedIsDiscarded checks that a
+// schema_enforcement_failed response becomes an error, so its tool calls
+// never reach the caller.
+func TestResponseMapper_SchemaEnforcementFailedIsDiscarded(t *testing.T) {
+	t.Parallel()
+
+	mapper := NewResponseMapper()
+
+	cases := map[string][]anthropic.BetaContentBlockUnion{
+		"with tool calls": {{
+			Type:  blockTypeToolUse,
+			ID:    "toolu_1",
+			Name:  "query",
+			Input: []byte(`{"q":"SELECT 1"}`),
+		}},
+		"text only": {{Type: blockTypeText, Text: `{"answer":`}},
+	}
+
+	for name, content := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			resp, err := mapper.FromProvider(&anthropic.BetaMessage{
+				ID:         "msg_schema",
+				Model:      anthropic.Model("claude-opus-5-6"),
+				Content:    content,
+				StopReason: stopReasonSchemaEnforcementFailed,
+				Usage:      anthropic.BetaUsage{InputTokens: 1, OutputTokens: 1},
+			})
+			require.Error(t, err)
+			assert.Nil(t, resp)
+			require.ErrorIs(t, err, llm.ErrInvalidInput)
+			assert.False(t, llm.IsRetryable(err))
+
+			var perr *llm.ProviderError
+			require.ErrorAs(t, err, &perr)
+			assert.Equal(t, "schema_enforcement_failed", perr.Code)
+		})
+	}
+}
+
 func TestResponseMapper_FinishReasonTruncationWithToolCalls(t *testing.T) {
 	t.Parallel()
 

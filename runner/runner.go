@@ -25,11 +25,17 @@ import (
 	"fmt"
 	"iter"
 	"log/slog"
+	"time"
 
 	"github.com/redpanda-data/ai-sdk-go/agent"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage"
 	"github.com/redpanda-data/ai-sdk-go/llm"
 	"github.com/redpanda-data/ai-sdk-go/store/session"
 )
+
+// sessionSaveTimeout bounds the session save that ends a run. That save runs
+// detached from the run's cancellation (see Run).
+const sessionSaveTimeout = 10 * time.Second
 
 // Runner orchestrates agent execution with session management.
 //
@@ -95,6 +101,14 @@ func New(ag agent.Agent, sessionStore session.Store, opts ...Option) (*Runner, e
 // Events from the agent are forwarded directly to the caller. When
 // execution completes (InvocationEndEvent), the session is saved.
 //
+// # Attributes
+//
+// WithUserID and WithAttribute record what the application knows about the
+// caller, such as the end user or a tenant. Attributes are fixed for the run,
+// exported by the otel plugin on every span, and inherited by in-process
+// sub-agents. Their values are the caller's unverified claims and must not be
+// used for authorization.
+//
 // # Event Flow
 //
 // Events are forwarded from Agent.Run() without modification:
@@ -127,7 +141,7 @@ func New(ag agent.Agent, sessionStore session.Store, opts ...Option) (*Runner, e
 //
 // Consumer pattern:
 //
-//	for evt, err := range runner.Run(ctx, userID, sessionID, userMsg) {
+//	for evt, err := range runner.Run(ctx, sessionID, userMsg) {
 //	    if err != nil {
 //	        // CONTROL FLOW: Fatal error, system can't continue
 //	        return
@@ -142,7 +156,7 @@ func New(ag agent.Agent, sessionStore session.Store, opts ...Option) (*Runner, e
 //
 // # Example
 //
-//	for evt, err := range runner.Run(ctx, "user-123", "session-123", userMsg) {
+//	for evt, err := range runner.Run(ctx, "session-123", userMsg, runner.WithUserID("user-123")) {
 //	    if err != nil {
 //	        log.Printf("Error: %v", err)
 //	        return
@@ -159,10 +173,15 @@ func New(ag agent.Agent, sessionStore session.Store, opts ...Option) (*Runner, e
 //	}
 func (r *Runner) Run(
 	ctx context.Context,
-	_ string, // UserID will be used in the future.
 	sessionID string,
 	userMessage llm.Message,
+	opts ...RunOption,
 ) iter.Seq2[agent.Event, error] {
+	var runCfg runConfig
+	for _, o := range opts {
+		o(&runCfg)
+	}
+
 	return func(yield func(agent.Event, error) bool) {
 		// 1. Load or create session
 		sess, err := r.loadOrCreateSession(ctx, sessionID)
@@ -176,16 +195,23 @@ func (r *Runner) Run(
 
 		// 3. Create invocation metadata with agent snapshot
 		// The snapshot captures agent identity for observability.
-		inv := agent.NewInvocationMetadata(sess, r.config.agent.Info())
+		inv := agent.NewInvocationMetadata(sess, r.config.agent.Info(),
+			agent.WithAttributes(runCfg.attributes))
 
 		// Track whether the consumer stopped iteration (yield returned false).
 		// When yield returns false, we must not call it again or Go panics with
 		// "range function continued iteration after function for loop body returned false".
 		consumerStopped := false
 
-		// 4. Save session on exit (handles normal completion, cancellation, errors)
+		// 4. Save session on exit (handles normal completion, cancellation, errors).
+		// A canceled ctx is how a caller stops a turn, and a save on it fails, so
+		// the turn and the user's message would be lost. The save keeps ctx's
+		// values but not its cancellation, and sessionSaveTimeout bounds it.
 		defer func() {
-			if err := r.config.sessionStore.Save(ctx, sess); err != nil {
+			saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sessionSaveTimeout)
+			defer cancel()
+
+			if err := r.config.sessionStore.Save(saveCtx, sess); err != nil {
 				// Only yield error if consumer hasn't explicitly stopped iteration.
 				// If consumer broke out of their for loop (yield returned false),
 				// calling yield again would panic.
@@ -210,6 +236,8 @@ func (r *Runner) Run(
 
 				continue
 			}
+
+			r.logDroppedAttachments(ctx, sess.ID, evt)
 
 			// Save session after each assistant message (incremental persistence)
 			// Note: Agent already appended the message to sess.Messages, we just save it
@@ -238,6 +266,33 @@ func (r *Runner) Run(
 			if _, ok := evt.(agent.InvocationEndEvent); ok {
 				return
 			}
+		}
+	}
+}
+
+// logDroppedAttachments logs tool result attachments the model will not see,
+// or will not see again.
+func (r *Runner) logDroppedAttachments(ctx context.Context, sessionID string, evt agent.Event) {
+	switch e := evt.(type) {
+	case agent.ToolResponseEvent:
+		if dropped := toolimage.CountOmitted(e.Response.Attachments); dropped > 0 {
+			r.config.logger.InfoContext(ctx, "tool result attachments dropped",
+				"sessionID", sessionID,
+				"tool", e.Response.Name,
+				"toolCallID", e.Response.ID,
+				"attachments", dropped)
+		}
+	case agent.StatusEvent:
+		if e.EvictedAttachments > 0 {
+			r.config.logger.InfoContext(ctx, "request limits evicted tool result attachments",
+				"sessionID", sessionID,
+				"attachments", e.EvictedAttachments)
+		}
+	case agent.CompactionEvent:
+		if e.Report.DroppedAttachments > 0 {
+			r.config.logger.InfoContext(ctx, "compaction dropped tool result attachments",
+				"sessionID", sessionID,
+				"attachments", e.Report.DroppedAttachments)
 		}
 	}
 }
