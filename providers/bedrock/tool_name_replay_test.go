@@ -211,7 +211,8 @@ func TestMapAssistantMessage_ReplayAvoidsRegisteredTool(t *testing.T) {
 }
 
 // bedrockPeer is a ConverseStream endpoint that rejects, like Bedrock, any toolUse
-// whose name is outside the allowed grammar.
+// whose name is outside the allowed grammar, and any tool block sent without
+// toolConfig.
 type bedrockPeer struct {
 	srv *httptest.Server
 
@@ -228,6 +229,7 @@ type converseRequest struct {
 	Messages []struct {
 		Role    string `json:"role"`
 		Content []struct {
+			Text    string `json:"text"`
 			ToolUse *struct {
 				Name      string `json:"name"`
 				ToolUseID string `json:"toolUseId"`
@@ -238,6 +240,8 @@ type converseRequest struct {
 			} `json:"toolResult"`
 		} `json:"content"`
 	} `json:"messages"`
+	ToolConfig                   json.RawMessage `json:"toolConfig"`
+	AdditionalModelRequestFields json.RawMessage `json:"additionalModelRequestFields"`
 }
 
 func newBedrockPeer(t *testing.T, replies ...[]byte) *bedrockPeer {
@@ -265,6 +269,16 @@ func (p *bedrockPeer) serve(w http.ResponseWriter, r *http.Request) {
 
 	for mi, m := range req.Messages {
 		for ci, c := range m.Content {
+			if (c.ToolUse != nil || c.ToolResult != nil) && req.ToolConfig == nil {
+				p.rejected++
+
+				w.Header().Set("X-Amzn-Errortype", "ValidationException")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"message":"The toolConfig field must be defined when using toolUse and toolResult content blocks."}`))
+
+				return
+			}
+
 			if c.ToolUse != nil && !wireToolName.MatchString(c.ToolUse.Name) {
 				p.rejected++
 

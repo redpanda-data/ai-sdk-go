@@ -25,7 +25,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/redpanda-data/ai-sdk-go/agent"
+	"github.com/redpanda-data/ai-sdk-go/agent/llmagent"
+	"github.com/redpanda-data/ai-sdk-go/internal/toolimage/toolimagetest"
 	"github.com/redpanda-data/ai-sdk-go/llm"
+	"github.com/redpanda-data/ai-sdk-go/store/session"
+	"github.com/redpanda-data/ai-sdk-go/tool"
 )
 
 // TestToConverseInput_StaleToolHistoryWithoutToolConfig is the Bedrock parity
@@ -392,4 +397,134 @@ func TestToConverseInput_EmptyToolResultWithCachingDoesNotProduceInvalidMessage(
 
 	_, ok = last.Content[1].(*types.ContentBlockMemberCachePoint)
 	assert.True(t, ok, "cache point must still be appended after flattening")
+}
+
+// An agent loses its only tools between two messages of one chat, as in
+// INC-3127: the MCP server refused the user, so the agent dropped its tools.
+func TestAgent_ChatContinuesAfterToolsDisappear(t *testing.T) {
+	t.Parallel()
+
+	const toolName = "servicenow__get_incident"
+
+	dropBlock := `{"thinking":{"type":"adaptive","block_binding":{"prefix_mismatch_behavior":"drop_block"}},` +
+		`"anthropic_beta":["thinking-binding-controls-2026-08-01"]}`
+
+	for modelName, wantFields := range map[string]string{
+		ModelClaudeSonnet5Global:  "",
+		ModelClaudeSonnet55Global: dropBlock,
+	} {
+		t.Run(modelName, func(t *testing.T) {
+			t.Parallel()
+
+			toolCall := encodeStream(t,
+				streamEvent{"messageStart", `{"role":"assistant"}`},
+				streamEvent{"contentBlockDelta", `{"contentBlockIndex":0,"delta":{"reasoningContent":{"text":"I should look it up."}}}`},
+				streamEvent{"contentBlockDelta", `{"contentBlockIndex":0,"delta":{"reasoningContent":{"signature":"sig"}}}`},
+				streamEvent{"contentBlockStop", `{"contentBlockIndex":0}`},
+				streamEvent{"contentBlockStart", `{"contentBlockIndex":1,"start":{"toolUse":{"toolUseId":"call-0001","name":"` + toolName + `"}}}`},
+				streamEvent{"contentBlockDelta", `{"contentBlockIndex":1,"delta":{"toolUse":{"input":"{\"number\":\"INC1\"}"}}}`},
+				streamEvent{"contentBlockStop", `{"contentBlockIndex":1}`},
+				streamEvent{"messageStop", `{"stopReason":"tool_use"}`},
+				streamEvent{"metadata", usageEvent},
+			)
+			peer := newBedrockPeer(t, toolCall, textReply(t))
+
+			registry := tool.NewRegistry(tool.RegistryConfig{})
+			require.NoError(t, registry.Register(&echoTool{name: toolName}))
+
+			model := newTestModel(t, modelName, WithAWSConfig(testAWSConfig(peer.srv.URL)))
+			ag, err := llmagent.New("it-assist", "You are IT Assist.", model, llmagent.WithTools(registry))
+			require.NoError(t, err)
+
+			sess := &session.State{
+				ID:       "sess-1",
+				Messages: []llm.Message{llm.NewMessage(llm.RoleUser, llm.NewTextPart("Look up INC1."))},
+			}
+			require.Equal(t, agent.FinishReasonStop, runAgent(t, ag, sess).FinishReason)
+
+			require.NoError(t, registry.Unregister(toolName))
+
+			sess.Messages = append(sess.Messages, llm.NewMessage(llm.RoleUser, llm.NewTextPart("Any update?")))
+			require.Equal(t, agent.FinishReasonStop, runAgent(t, ag, sess).FinishReason)
+
+			peer.mu.Lock()
+			defer peer.mu.Unlock()
+
+			require.Zero(t, peer.rejected)
+			require.Len(t, peer.requests, 3)
+
+			withTools, withoutTools := peer.requests[1], peer.requests[2]
+
+			assert.NotNil(t, withTools.Messages[1].Content[1].ToolUse, "blocks stay structured while the agent has the tool")
+			assert.NotNil(t, withTools.Messages[2].Content[0].ToolResult)
+			assert.Empty(t, withTools.AdditionalModelRequestFields)
+
+			assert.Equal(t, `[Called servicenow__get_incident with parameters: {"number":"INC1"}]`, withoutTools.Messages[1].Content[1].Text)
+			assert.Equal(t, `[Tool output: {"ok":true}]`, withoutTools.Messages[2].Content[0].Text)
+
+			if wantFields == "" {
+				assert.Empty(t, withoutTools.AdditionalModelRequestFields)
+			} else {
+				assert.JSONEq(t, wantFields, string(withoutTools.AdditionalModelRequestFields))
+			}
+		})
+	}
+}
+
+// The binding joins the configured thinking fields instead of replacing them.
+func TestStaleToolHistory_KeepsConfiguredThinking(t *testing.T) {
+	t.Parallel()
+
+	p, err := NewProvider(context.Background(), WithAWSConfig(aws.Config{Region: "us-east-1"}))
+	require.NoError(t, err)
+
+	model, err := p.NewModel(ModelClaudeSonnet55Global, WithReasoningEffort(ReasoningEffortHigh))
+	require.NoError(t, err)
+
+	m, ok := model.(*Model)
+	require.True(t, ok)
+
+	input, err := m.requestMapper.ToConverseInput(&llm.Request{Messages: []llm.Message{
+		llm.NewMessage(llm.RoleAssistant, llm.NewToolRequestPart("call_1", "ping", json.RawMessage(`{}`))),
+		llm.NewMessage(llm.RoleUser, llm.NewToolResponsePart("call_1", "ping", json.RawMessage(`{}`), false)),
+	}})
+	require.NoError(t, err)
+
+	assert.JSONEq(t, `{
+		"thinking":{"type":"adaptive","display":"summarized","block_binding":{"prefix_mismatch_behavior":"drop_block"}},
+		"output_config":{"effort":"high"},
+		"anthropic_beta":["thinking-binding-controls-2026-08-01"]
+	}`, string(marshalDocument(input.AdditionalModelRequestFields)))
+}
+
+func TestStaleToolHistory_KeepsImages(t *testing.T) {
+	t.Parallel()
+
+	resp := llm.NewToolResponsePart("call_1", "read_page", json.RawMessage(`{"text":"page"}`), false)
+	resp.Attachments = []llm.Attachment{
+		{Name: "kept.png", MIMEType: "image/png", Data: toolimagetest.PNG(1, 1)},
+		{Name: "bad.bmp", MIMEType: "image/bmp", Data: []byte("bmp")},
+	}
+
+	input, err := newMapper(t).ToConverseInput(&llm.Request{Messages: []llm.Message{
+		llm.NewMessage(llm.RoleAssistant, llm.NewToolRequestPart("call_1", "read_page", json.RawMessage(`{}`))),
+		llm.NewMessage(llm.RoleUser, resp),
+	}})
+	require.NoError(t, err)
+
+	content := input.Messages[1].Content
+	require.Len(t, content, 3)
+
+	text, ok := content[0].(*types.ContentBlockMemberText)
+	require.True(t, ok, "%T", content[0])
+	assert.Equal(t, `[Tool output: {"text":"page"}
+[image 1: "kept.png"]
+[attachment "bad.bmp" (image/bmp) could not be shown to this model]]`, text.Value)
+
+	img, ok := content[1].(*types.ContentBlockMemberImage)
+	require.True(t, ok, "%T", content[1])
+	assert.Equal(t, types.ImageFormatPng, img.Value.Format)
+	assert.Equal(t, &types.ImageSourceMemberBytes{Value: resp.Attachments[0].Data}, img.Value.Source)
+
+	assert.IsType(t, &types.ContentBlockMemberCachePoint{}, content[2])
 }
