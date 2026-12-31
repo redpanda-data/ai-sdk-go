@@ -116,6 +116,10 @@ func (rm *RequestMapper) buildConverseParams(req *llm.Request) (*converseParams,
 		additional = rm.buildThinkingFields()
 	}
 
+	if offering, ok := lookupModel(rm.config.APIModelID); ok && offering.Reasoning.ThinkingPrefixCheck && rm.config.BudgetTokens == 0 {
+		additional = withThinkingBlockBinding(additional)
+	}
+
 	if len(req.Tools) > 0 {
 		toolConfig, err := rm.mapToolConfig(req.Tools, req.ToolChoice)
 		if err != nil {
@@ -132,10 +136,7 @@ func (rm *RequestMapper) buildConverseParams(req *llm.Request) (*converseParams,
 	// https://github.com/langchain-ai/langchain-aws/pull/595
 	if p.tools == nil && hasToolUseOrResultBlocks(p.messages) {
 		p.messages = convertToolBlocksToText(p.messages)
-
-		if offering, ok := lookupModel(rm.config.APIModelID); ok && offering.Reasoning.ThinkingPrefixCheck {
-			additional = withThinkingBlockBinding(additional)
-		}
+		p.system = append(p.system, &types.SystemContentBlockMemberText{Value: toolsUnavailableNote})
 	}
 
 	if req.ResponseFormat != nil {
@@ -631,10 +632,17 @@ func validateStreamingResponseFormat(modelID string, format *llm.ResponseFormat)
 	return nil
 }
 
-// withThinkingBlockBinding asks Bedrock to drop the signed reasoning that
-// flattening invalidates. Models with ThinkingPrefixCheck otherwise reject the
-// request, because each thinking block is bound to the messages before it.
-// They think adaptively by default, so naming that type changes nothing.
+// toolsUnavailableNote goes with a flattened history. Without it the model
+// imitates the flattened calls and answers with text that looks like a tool call.
+const toolsUnavailableNote = "The tools used earlier in this conversation are not available right now. " +
+	"Do not write tool calls as text. If a request needs one of those tools, tell the user that it is unavailable."
+
+// withThinkingBlockBinding asks Bedrock to drop, rather than reject, replayed
+// reasoning whose prefix changed. Models with ThinkingPrefixCheck bind each
+// thinking block to the tools and messages before it, and both change when an
+// agent loses its tools or gets them back. The Anthropic provider does the same
+// in applyThinkingBlockBinding. These models think adaptively by default, so
+// naming that type changes nothing.
 // https://platform.claude.com/docs/en/build-with-claude/preserved-thinking
 func withThinkingBlockBinding(additional map[string]any) map[string]any {
 	if additional == nil {

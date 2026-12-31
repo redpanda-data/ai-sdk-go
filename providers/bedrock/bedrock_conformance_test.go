@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -287,7 +288,9 @@ func TestBedrockAdaptiveThinking_Integration(t *testing.T) {
 }
 
 // TestBedrockChatWithoutItsTools_Integration continues a chat after the agent
-// lost the tool that the history calls.
+// lost the tool that the history calls, and again after the tool is back. The
+// second question makes the model reason, so that a signed block from the turn
+// without tools is replayed.
 func TestBedrockChatWithoutItsTools_Integration(t *testing.T) {
 	t.Parallel()
 
@@ -309,15 +312,16 @@ func TestBedrockChatWithoutItsTools_Integration(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
 
-			question := llm.NewMessage(llm.RoleUser, llm.NewTextPart(
-				"Find the smallest prime p above 10 where p+2 and p+6 are also prime. Then call get_ticket with p as the number.",
-			))
-
-			resp, err := model.Generate(ctx, &llm.Request{Messages: []llm.Message{question}, Tools: []llm.ToolDefinition{{
+			tools := []llm.ToolDefinition{{
 				Name:        "get_ticket",
 				Description: "Reads a ticket by number.",
 				Parameters:  json.RawMessage(`{"type":"object","properties":{"number":{"type":"integer"}},"required":["number"]}`),
-			}}})
+			}}
+			question := llm.NewMessage(llm.RoleUser, llm.NewTextPart(
+				"Call get_ticket for ticket 11, then summarize it.",
+			))
+
+			resp, err := model.Generate(ctx, &llm.Request{Messages: []llm.Message{question}, Tools: tools})
 			require.NoError(t, err)
 
 			calls := resp.Message.ToolRequests()
@@ -328,7 +332,17 @@ func TestBedrockChatWithoutItsTools_Integration(t *testing.T) {
 				results = append(results, llm.NewToolResponsePart(call.ID, call.Name, json.RawMessage(`{"title":"VPN drops hourly"}`), false))
 			}
 
-			resp, err = model.Generate(ctx, &llm.Request{Messages: []llm.Message{question, resp.Message, llm.NewMessage(llm.RoleUser, results...)}})
+			results = append(results, llm.NewTextPart(
+				"Also find the smallest prime p above 200 where p+2 and p+6 are also prime. Give only the number."))
+			history := []llm.Message{question, resp.Message, llm.NewMessage(llm.RoleUser, results...)}
+
+			resp, err = model.Generate(ctx, &llm.Request{Messages: history})
+			require.NoError(t, err)
+			assert.NotEmpty(t, resp.TextContent())
+
+			history = slices.Concat(history, []llm.Message{resp.Message, llm.NewMessage(llm.RoleUser, llm.NewTextPart("Thanks. Say bye."))})
+
+			resp, err = model.Generate(ctx, &llm.Request{Messages: history, Tools: tools})
 			require.NoError(t, err)
 			assert.NotEmpty(t, resp.TextContent())
 		})

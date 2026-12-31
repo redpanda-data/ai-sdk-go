@@ -399,9 +399,10 @@ func TestToConverseInput_EmptyToolResultWithCachingDoesNotProduceInvalidMessage(
 	assert.True(t, ok, "cache point must still be appended after flattening")
 }
 
-// An agent loses its only tools between two messages of one chat, as in
-// INC-3127: the MCP server refused the user, so the agent dropped its tools.
-func TestAgent_ChatContinuesAfterToolsDisappear(t *testing.T) {
+// An agent loses its only tools between two messages of one chat and later gets
+// them back, as in INC-3127: the MCP server refused the user until they signed
+// in again.
+func TestAgent_ChatContinuesWhileToolsComeAndGo(t *testing.T) {
 	t.Parallel()
 
 	const toolName = "servicenow__get_incident"
@@ -447,32 +448,45 @@ func TestAgent_ChatContinuesAfterToolsDisappear(t *testing.T) {
 			sess.Messages = append(sess.Messages, llm.NewMessage(llm.RoleUser, llm.NewTextPart("Any update?")))
 			require.Equal(t, agent.FinishReasonStop, runAgent(t, ag, sess).FinishReason)
 
+			require.NoError(t, registry.Register(&echoTool{name: toolName}))
+
+			sess.Messages = append(sess.Messages, llm.NewMessage(llm.RoleUser, llm.NewTextPart("And now?")))
+			require.Equal(t, agent.FinishReasonStop, runAgent(t, ag, sess).FinishReason)
+
 			peer.mu.Lock()
 			defer peer.mu.Unlock()
 
 			require.Zero(t, peer.rejected)
-			require.Len(t, peer.requests, 3)
+			require.Len(t, peer.requests, 4)
 
-			withTools, withoutTools := peer.requests[1], peer.requests[2]
+			withoutTools := peer.requests[2]
 
-			assert.NotNil(t, withTools.Messages[1].Content[1].ToolUse, "blocks stay structured while the agent has the tool")
-			assert.NotNil(t, withTools.Messages[2].Content[0].ToolResult)
-			assert.Empty(t, withTools.AdditionalModelRequestFields)
+			for _, withTools := range []converseRequest{peer.requests[1], peer.requests[3]} {
+				assert.NotNil(t, withTools.Messages[1].Content[1].ToolUse, "blocks stay structured while the agent has the tool")
+				assert.NotNil(t, withTools.Messages[2].Content[0].ToolResult)
 
+				for _, block := range withTools.System {
+					assert.NotEqual(t, toolsUnavailableNote, block.Text)
+				}
+			}
+
+			assert.Equal(t, toolsUnavailableNote, withoutTools.System[len(withoutTools.System)-1].Text)
 			assert.Equal(t, `[Called servicenow__get_incident with parameters: {"number":"INC1"}]`, withoutTools.Messages[1].Content[1].Text)
 			assert.Equal(t, `[Tool output: {"ok":true}]`, withoutTools.Messages[2].Content[0].Text)
 
-			if wantFields == "" {
-				assert.Empty(t, withoutTools.AdditionalModelRequestFields)
-			} else {
-				assert.JSONEq(t, wantFields, string(withoutTools.AdditionalModelRequestFields))
+			for _, req := range peer.requests {
+				if wantFields == "" {
+					assert.Empty(t, req.AdditionalModelRequestFields)
+				} else {
+					assert.JSONEq(t, wantFields, string(req.AdditionalModelRequestFields))
+				}
 			}
 		})
 	}
 }
 
 // The binding joins the configured thinking fields instead of replacing them.
-func TestStaleToolHistory_KeepsConfiguredThinking(t *testing.T) {
+func TestThinkingBlockBinding_KeepsConfiguredThinking(t *testing.T) {
 	t.Parallel()
 
 	p, err := NewProvider(context.Background(), WithAWSConfig(aws.Config{Region: "us-east-1"}))
@@ -485,8 +499,7 @@ func TestStaleToolHistory_KeepsConfiguredThinking(t *testing.T) {
 	require.True(t, ok)
 
 	input, err := m.requestMapper.ToConverseInput(&llm.Request{Messages: []llm.Message{
-		llm.NewMessage(llm.RoleAssistant, llm.NewToolRequestPart("call_1", "ping", json.RawMessage(`{}`))),
-		llm.NewMessage(llm.RoleUser, llm.NewToolResponsePart("call_1", "ping", json.RawMessage(`{}`), false)),
+		llm.NewMessage(llm.RoleUser, llm.NewTextPart("hi")),
 	}})
 	require.NoError(t, err)
 

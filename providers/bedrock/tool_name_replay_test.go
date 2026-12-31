@@ -226,6 +226,9 @@ type bedrockPeer struct {
 //
 //nolint:tagliatelle // Converse wire names
 type converseRequest struct {
+	System []struct {
+		Text string `json:"text"`
+	} `json:"system"`
 	Messages []struct {
 		Role    string `json:"role"`
 		Content []struct {
