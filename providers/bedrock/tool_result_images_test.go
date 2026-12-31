@@ -27,6 +27,11 @@ import (
 	"github.com/redpanda-data/ai-sdk-go/llm"
 )
 
+// historyTool declares a tool the history calls, which keeps its blocks structured.
+func historyTool(name string) []llm.ToolDefinition {
+	return []llm.ToolDefinition{{Name: name, Description: "d", Parameters: json.RawMessage(`{"type":"object"}`)}}
+}
+
 func toolResultContent(t *testing.T, mapper *RequestMapper, resp *llm.ToolResponsePart) []types.ToolResultContentBlock {
 	t.Helper()
 
@@ -34,7 +39,7 @@ func toolResultContent(t *testing.T, mapper *RequestMapper, resp *llm.ToolRespon
 		{Role: llm.RoleUser, Content: []llm.Part{llm.NewTextPart("read it")}},
 		{Role: llm.RoleAssistant, Content: []llm.Part{llm.NewToolRequestPart(resp.ID, resp.Name, json.RawMessage(`{}`))}},
 		{Role: llm.RoleUser, Content: []llm.Part{resp}},
-	}})
+	}, Tools: historyTool(resp.Name)})
 	require.NoError(t, err)
 
 	last := input.Messages[len(input.Messages)-1]
@@ -126,7 +131,7 @@ func TestToolResultImagesPerRequestLimit(t *testing.T) {
 			llm.NewToolRequestPart("call_2", "screenshot", json.RawMessage(`{}`)),
 		}},
 		{Role: llm.RoleUser, Content: []llm.Part{older, newer}},
-	}})
+	}, Tools: historyTool("screenshot")})
 	require.NoError(t, err)
 
 	last := input.Messages[len(input.Messages)-1]

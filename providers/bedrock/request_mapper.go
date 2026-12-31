@@ -116,6 +116,10 @@ func (rm *RequestMapper) buildConverseParams(req *llm.Request) (*converseParams,
 		additional = rm.buildThinkingFields()
 	}
 
+	if offering, ok := lookupModel(rm.config.APIModelID); ok && offering.Reasoning.ThinkingPrefixCheck && rm.config.BudgetTokens == 0 {
+		additional = withThinkingBlockBinding(additional)
+	}
+
 	if len(req.Tools) > 0 {
 		toolConfig, err := rm.mapToolConfig(req.Tools, req.ToolChoice)
 		if err != nil {
@@ -123,6 +127,16 @@ func (rm *RequestMapper) buildConverseParams(req *llm.Request) (*converseParams,
 		}
 
 		p.tools = toolConfig
+	}
+
+	// Converse rejects tool blocks in the history when the request has no
+	// toolConfig, so a chat would fail once its agent has no tools. Send the old
+	// blocks as text. A toolConfig rebuilt from the history would offer the model
+	// tools that the agent no longer has.
+	// https://github.com/langchain-ai/langchain-aws/pull/595
+	if p.tools == nil && hasToolUseOrResultBlocks(p.messages) {
+		p.messages = convertToolBlocksToText(p.messages)
+		p.system = append(p.system, &types.SystemContentBlockMemberText{Value: toolsUnavailableNote})
 	}
 
 	if req.ResponseFormat != nil {
@@ -616,4 +630,145 @@ func validateStreamingResponseFormat(modelID string, format *llm.ResponseFormat)
 	}
 
 	return nil
+}
+
+// toolsUnavailableNote goes with a flattened history. Without it the model
+// imitates the flattened calls and answers with text that looks like a tool call.
+const toolsUnavailableNote = "The tools used earlier in this conversation are not available right now. " +
+	"Do not write tool calls as text. If a request needs one of those tools, tell the user that it is unavailable."
+
+// withThinkingBlockBinding asks Bedrock to drop, rather than reject, replayed
+// reasoning whose prefix changed. Models with ThinkingPrefixCheck bind each
+// thinking block to the tools and messages before it, and both change when an
+// agent loses its tools or gets them back. The Anthropic provider does the same
+// in applyThinkingBlockBinding. These models think adaptively by default, so
+// naming that type changes nothing.
+// https://platform.claude.com/docs/en/build-with-claude/preserved-thinking
+func withThinkingBlockBinding(additional map[string]any) map[string]any {
+	if additional == nil {
+		additional = make(map[string]any)
+	}
+
+	thinking, ok := additional["thinking"].(map[string]any)
+	if !ok {
+		thinking = map[string]any{"type": "adaptive"}
+		additional["thinking"] = thinking
+	}
+
+	thinking["block_binding"] = map[string]any{"prefix_mismatch_behavior": "drop_block"}
+	additional["anthropic_beta"] = []string{"thinking-binding-controls-2026-08-01"}
+
+	return additional
+}
+
+// hasToolUseOrResultBlocks reports whether any message contains a ToolUse or
+// ToolResult content block.
+func hasToolUseOrResultBlocks(messages []types.Message) bool {
+	for _, msg := range messages {
+		for _, block := range msg.Content {
+			switch block.(type) {
+			case *types.ContentBlockMemberToolUse, *types.ContentBlockMemberToolResult:
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+// convertToolBlocksToText flattens ToolUse/ToolResult content blocks to plain
+// text, preserving only the information needed to keep the transcript
+// readable. Images in a tool result follow its text as image blocks.
+func convertToolBlocksToText(messages []types.Message) []types.Message {
+	converted := make([]types.Message, len(messages))
+
+	for i, msg := range messages {
+		out := types.Message{Role: msg.Role}
+
+		for _, block := range msg.Content {
+			switch b := block.(type) {
+			case *types.ContentBlockMemberToolUse:
+				out.Content = append(out.Content, &types.ContentBlockMemberText{
+					Value: toolUseText(b.Value),
+				})
+
+			case *types.ContentBlockMemberToolResult:
+				out.Content = append(out.Content, &types.ContentBlockMemberText{
+					Value: toolResultText(b.Value),
+				})
+
+				for _, c := range b.Value.Content {
+					if img, ok := c.(*types.ToolResultContentBlockMemberImage); ok {
+						out.Content = append(out.Content, &types.ContentBlockMemberImage{Value: img.Value})
+					}
+				}
+
+			default:
+				out.Content = append(out.Content, block)
+			}
+		}
+
+		converted[i] = out
+	}
+
+	return converted
+}
+
+// toolUseText renders a ToolUseBlock as "[Called {name} with parameters: {json}]",
+// or "[Called {name}]" when there are no parameters.
+func toolUseText(tu types.ToolUseBlock) string {
+	name := "function"
+	if tu.Name != nil {
+		name = *tu.Name
+	}
+
+	if raw := marshalDocument(tu.Input); len(raw) > 0 && string(raw) != "{}" && string(raw) != "null" {
+		return fmt.Sprintf("[Called %s with parameters: %s]", name, raw)
+	}
+
+	return fmt.Sprintf("[Called %s]", name)
+}
+
+// toolResultText renders a ToolResultBlock as "[Tool output: {content}]", or
+// "[Tool error: {content}]" for a failed call. A void result renders as
+// "(empty)", because Bedrock rejects a message that has no content.
+func toolResultText(tr types.ToolResultBlock) string {
+	var parts []string
+
+	for _, c := range tr.Content {
+		switch v := c.(type) {
+		case *types.ToolResultContentBlockMemberText:
+			parts = append(parts, v.Value)
+
+		case *types.ToolResultContentBlockMemberJson:
+			parts = append(parts, string(marshalDocument(v.Value)))
+		}
+	}
+
+	content := strings.Join(parts, "\n")
+	if strings.TrimSpace(content) == "" {
+		content = "(empty)"
+	}
+
+	if tr.Status == types.ToolResultStatusError {
+		return fmt.Sprintf("[Tool error: %s]", content)
+	}
+
+	return fmt.Sprintf("[Tool output: %s]", content)
+}
+
+// marshalDocument returns nil, rather than an error, on a marshal failure:
+// callers treat that as "no parameters"/"no content", the same fallback used
+// when a document is absent entirely.
+func marshalDocument(doc document.Interface) []byte {
+	if doc == nil {
+		return nil
+	}
+
+	raw, err := doc.MarshalSmithyDocument()
+	if err != nil {
+		return nil
+	}
+
+	return raw
 }

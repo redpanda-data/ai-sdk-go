@@ -16,8 +16,10 @@ package bedrock_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -282,6 +284,68 @@ func TestBedrockAdaptiveThinking_Integration(t *testing.T) {
 
 	if resp == nil || resp.TextContent() == "" {
 		t.Fatal("Adaptive thinking Bedrock invocation returned no text")
+	}
+}
+
+// TestBedrockChatWithoutItsTools_Integration continues a chat after the agent
+// lost the tool that the history calls, and again after the tool is back. The
+// second question makes the model reason, so that a signed block from the turn
+// without tools is replayed.
+func TestBedrockChatWithoutItsTools_Integration(t *testing.T) {
+	t.Parallel()
+
+	fixture := NewBedrockFixture(t)
+
+	sonnet5 := bedrock.InferenceProfileRegion(fixture.region) + "." + bedrock.ModelClaudeSonnet5
+
+	for _, name := range []string{sonnet5, bedrocktest.TestModelName} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			testutil.SkipIfRetired(t, bedrock.Catalog(), name)
+
+			base, err := fixture.provider.NewModel(name, bedrock.WithReasoningEffort(bedrock.ReasoningEffortHigh))
+			require.NoError(t, err)
+
+			model := retry.WrapModel(base)
+
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+
+			tools := []llm.ToolDefinition{{
+				Name:        "get_ticket",
+				Description: "Reads a ticket by number.",
+				Parameters:  json.RawMessage(`{"type":"object","properties":{"number":{"type":"integer"}},"required":["number"]}`),
+			}}
+			question := llm.NewMessage(llm.RoleUser, llm.NewTextPart(
+				"Call get_ticket for ticket 11, then summarize it.",
+			))
+
+			resp, err := model.Generate(ctx, &llm.Request{Messages: []llm.Message{question}, Tools: tools})
+			require.NoError(t, err)
+
+			calls := resp.Message.ToolRequests()
+			require.NotEmpty(t, calls, "the model must call the tool to set up the history")
+
+			results := make([]llm.Part, 0, len(calls))
+			for _, call := range calls {
+				results = append(results, llm.NewToolResponsePart(call.ID, call.Name, json.RawMessage(`{"title":"VPN drops hourly"}`), false))
+			}
+
+			results = append(results, llm.NewTextPart(
+				"Also find the smallest prime p above 200 where p+2 and p+6 are also prime. Give only the number."))
+			history := []llm.Message{question, resp.Message, llm.NewMessage(llm.RoleUser, results...)}
+
+			resp, err = model.Generate(ctx, &llm.Request{Messages: history})
+			require.NoError(t, err)
+			assert.NotEmpty(t, resp.TextContent())
+
+			history = slices.Concat(history, []llm.Message{resp.Message, llm.NewMessage(llm.RoleUser, llm.NewTextPart("Thanks. Say bye."))})
+
+			resp, err = model.Generate(ctx, &llm.Request{Messages: history, Tools: tools})
+			require.NoError(t, err)
+			assert.NotEmpty(t, resp.TextContent())
+		})
 	}
 }
 
