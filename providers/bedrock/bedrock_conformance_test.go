@@ -16,6 +16,7 @@ package bedrock_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"strings"
@@ -282,6 +283,55 @@ func TestBedrockAdaptiveThinking_Integration(t *testing.T) {
 
 	if resp == nil || resp.TextContent() == "" {
 		t.Fatal("Adaptive thinking Bedrock invocation returned no text")
+	}
+}
+
+// TestBedrockChatWithoutItsTools_Integration continues a chat after the agent
+// lost the tool that the history calls.
+func TestBedrockChatWithoutItsTools_Integration(t *testing.T) {
+	t.Parallel()
+
+	fixture := NewBedrockFixture(t)
+
+	sonnet5 := bedrock.InferenceProfileRegion(fixture.region) + "." + bedrock.ModelClaudeSonnet5
+
+	for _, name := range []string{sonnet5, bedrocktest.TestModelName} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			testutil.SkipIfRetired(t, bedrock.Catalog(), name)
+
+			base, err := fixture.provider.NewModel(name, bedrock.WithReasoningEffort(bedrock.ReasoningEffortHigh))
+			require.NoError(t, err)
+
+			model := retry.WrapModel(base)
+
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+
+			question := llm.NewMessage(llm.RoleUser, llm.NewTextPart(
+				"Find the smallest prime p above 10 where p+2 and p+6 are also prime. Then call get_ticket with p as the number.",
+			))
+
+			resp, err := model.Generate(ctx, &llm.Request{Messages: []llm.Message{question}, Tools: []llm.ToolDefinition{{
+				Name:        "get_ticket",
+				Description: "Reads a ticket by number.",
+				Parameters:  json.RawMessage(`{"type":"object","properties":{"number":{"type":"integer"}},"required":["number"]}`),
+			}}})
+			require.NoError(t, err)
+
+			calls := resp.Message.ToolRequests()
+			require.NotEmpty(t, calls, "the model must call the tool to set up the history")
+
+			results := make([]llm.Part, 0, len(calls))
+			for _, call := range calls {
+				results = append(results, llm.NewToolResponsePart(call.ID, call.Name, json.RawMessage(`{"title":"VPN drops hourly"}`), false))
+			}
+
+			resp, err = model.Generate(ctx, &llm.Request{Messages: []llm.Message{question, resp.Message, llm.NewMessage(llm.RoleUser, results...)}})
+			require.NoError(t, err)
+			assert.NotEmpty(t, resp.TextContent())
+		})
 	}
 }
 

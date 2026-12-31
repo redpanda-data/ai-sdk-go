@@ -137,6 +137,10 @@ func (rm *RequestMapper) buildConverseParams(req *llm.Request) (*converseParams,
 	// https://github.com/langchain-ai/langchain-aws/pull/595
 	if p.tools == nil && hasToolUseOrResultBlocks(p.messages) {
 		p.messages = convertToolBlocksToText(p.messages)
+
+		if offering, ok := lookupModel(rm.config.APIModelID); ok && offering.Reasoning.ThinkingPrefixCheck {
+			additional = withThinkingBlockBinding(additional)
+		}
 	}
 
 	if req.ResponseFormat != nil {
@@ -632,6 +636,28 @@ func validateStreamingResponseFormat(modelID string, format *llm.ResponseFormat)
 	return nil
 }
 
+// withThinkingBlockBinding asks Bedrock to drop the signed reasoning that
+// flattening invalidates. Models with ThinkingPrefixCheck otherwise reject the
+// request, because each thinking block is bound to the messages before it.
+// They think adaptively by default, so naming that type changes nothing.
+// https://platform.claude.com/docs/en/build-with-claude/preserved-thinking
+func withThinkingBlockBinding(additional map[string]any) map[string]any {
+	if additional == nil {
+		additional = make(map[string]any)
+	}
+
+	thinking, ok := additional["thinking"].(map[string]any)
+	if !ok {
+		thinking = map[string]any{"type": "adaptive"}
+		additional["thinking"] = thinking
+	}
+
+	thinking["block_binding"] = map[string]any{"prefix_mismatch_behavior": "drop_block"}
+	additional["anthropic_beta"] = []string{"thinking-binding-controls-2026-08-01"}
+
+	return additional
+}
+
 // hasToolUseOrResultBlocks reports whether any message contains a ToolUse or
 // ToolResult content block.
 func hasToolUseOrResultBlocks(messages []types.Message) bool {
@@ -649,7 +675,7 @@ func hasToolUseOrResultBlocks(messages []types.Message) bool {
 
 // convertToolBlocksToText flattens ToolUse/ToolResult content blocks to plain
 // text, preserving only the information needed to keep the transcript
-// readable.
+// readable. Images in a tool result follow its text as image blocks.
 func convertToolBlocksToText(messages []types.Message) []types.Message {
 	converted := make([]types.Message, len(messages))
 
@@ -667,6 +693,12 @@ func convertToolBlocksToText(messages []types.Message) []types.Message {
 				out.Content = append(out.Content, &types.ContentBlockMemberText{
 					Value: toolResultText(b.Value),
 				})
+
+				for _, c := range b.Value.Content {
+					if img, ok := c.(*types.ToolResultContentBlockMemberImage); ok {
+						out.Content = append(out.Content, &types.ContentBlockMemberImage{Value: img.Value})
+					}
+				}
 
 			default:
 				out.Content = append(out.Content, block)
@@ -695,30 +727,22 @@ func toolUseText(tu types.ToolUseBlock) string {
 }
 
 // toolResultText renders a ToolResultBlock as "[Tool output: {content}]", or
-// "[Tool error: {content}]" for a failed call, with "(empty)" standing in for
-// a void result. It must never return "": an empty return would drop the
-// block entirely, and a ToolResult is often the only content in its message —
-// mapUserMessage never mixes it with anything mapAssistantMessage-side would
-// need — so a dropped block can leave the message with no content at all,
-// which Bedrock rejects exactly like it rejects the empty-assistant-turn case
-// this file already guards elsewhere.
-//
-// Only Text and Json content blocks are handled: mapToolResultBlock, the only
-// producer of ToolResultBlock in this package, never emits anything else.
+// "[Tool error: {content}]" for a failed call. A void result renders as
+// "(empty)", because Bedrock rejects a message that has no content.
 func toolResultText(tr types.ToolResultBlock) string {
-	var sb strings.Builder
+	var parts []string
 
 	for _, c := range tr.Content {
 		switch v := c.(type) {
 		case *types.ToolResultContentBlockMemberText:
-			sb.WriteString(v.Value)
+			parts = append(parts, v.Value)
 
 		case *types.ToolResultContentBlockMemberJson:
-			sb.Write(marshalDocument(v.Value))
+			parts = append(parts, string(marshalDocument(v.Value)))
 		}
 	}
 
-	content := sb.String()
+	content := strings.Join(parts, "\n")
 	if strings.TrimSpace(content) == "" {
 		content = "(empty)"
 	}
