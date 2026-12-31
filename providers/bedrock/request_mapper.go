@@ -125,15 +125,10 @@ func (rm *RequestMapper) buildConverseParams(req *llm.Request) (*converseParams,
 		p.tools = toolConfig
 	}
 
-	// Bedrock's Converse API rejects a request whose message history contains
-	// toolUse/toolResult blocks unless toolConfig is set on that same request,
-	// even when the current turn has nothing to offer — e.g. a tool used
-	// earlier in the conversation has since been removed from the agent.
-	// Mirror langchain-aws's fix for the same constraint: flatten the stale
-	// blocks to text instead of failing the whole request. Reconstructing a
-	// synthetic toolConfig from the tool names in history was considered and
-	// rejected: it would keep the blocks structured, but it re-advertises a
-	// tool the agent no longer has, inviting the model to call it again.
+	// Converse rejects tool blocks in the history when the request has no
+	// toolConfig, so a chat would fail once its agent has no tools. Send the old
+	// blocks as text. A toolConfig rebuilt from the history would offer the model
+	// tools that the agent no longer has.
 	// https://github.com/langchain-ai/langchain-aws/pull/595
 	if p.tools == nil && hasToolUseOrResultBlocks(p.messages) {
 		p.messages = convertToolBlocksToText(p.messages)

@@ -146,6 +146,7 @@ func TestBedrockReplayAfterAttachmentEviction(t *testing.T) {
 
 	msgs := []llm.Message{llm.NewMessage(llm.RoleUser, llm.NewTextPart("check page"))}
 	b := bedrock.NewRequestMapper(&bedrock.Config{APIModelID: bedrock.ModelClaudeFable52Global})
+	tools := []llm.ToolDefinition{{Name: "page", Description: "d", Parameters: json.RawMessage(`{"type":"object"}`)}}
 
 	for i := range 21 {
 		id := strconv.Itoa(i)
@@ -160,7 +161,7 @@ func TestBedrockReplayAfterAttachmentEviction(t *testing.T) {
 			continue
 		}
 
-		input, err := b.ToConverseInput(&llm.Request{Messages: a.sentHistory(msgs)})
+		input, err := b.ToConverseInput(&llm.Request{Messages: a.sentHistory(msgs), Tools: tools})
 		require.NoError(t, err)
 		require.IsType(t, &types.ContentBlockMemberReasoningContent{}, input.Messages[1].Content[0])
 
